@@ -56,3 +56,25 @@ dialog.k-confirm.k-anchored::backdrop { background: transparent; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 0 6px; margin-left: 4px; white-space: nowrap; font-size: 12px; font-weight: 500; }
 /* In a row's meta line: stalled, or waiting a week (stale.ts). */
 .k-meta .k-stale { color: var(--st-stuck); font-weight: 600; }
+
+/* The picture viewer (viewImages): one picture over everything, dark around it in both themes. */
+dialog.k-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / .74); color: #fff; overflow: hidden; }
+dialog.k-viewer::backdrop { background: transparent; }
+.k-viewer figure { margin: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-8) 64px calc(var(--sp-8) + 16px); box-sizing: border-box; }
+.k-viewer img { max-width: 100%; min-height: 0; flex: 0 1 auto; object-fit: contain; border-radius: var(--r-md); background: var(--card); box-shadow: 0 8px 40px rgb(0 0 0 / .5); }
+.k-viewer figcaption { flex: none; font-size: var(--fs-13); color: rgb(255 255 255 / .8); text-align: center; max-width: 70ch; overflow-wrap: anywhere; }
+.k-viewer button { position: absolute; border: 0; background: rgb(255 255 255 / .12); color: #fff; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.k-viewer button:hover { background: rgb(255 255 255 / .24); }
+.k-viewer button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.k-vw-x { top: var(--sp-3); right: var(--sp-3); width: 40px; height: 40px; border-radius: 50%; font-size: 26px; line-height: 1; }
+.k-vw-nav { top: 50%; translate: 0 -50%; width: 44px; height: 64px; border-radius: var(--r-md); font-size: 34px; line-height: 1; }
+.k-vw-prev { left: var(--sp-3); }
+.k-vw-next { right: var(--sp-3); }
+.k-vw-dots { position: absolute; left: 50%; bottom: var(--sp-3); translate: -50% 0; display: flex; gap: var(--sp-2); }
+.k-vw-dots button { position: static; width: 8px; height: 8px; border-radius: 50%; background: rgb(255 255 255 / .35); }
+.k-vw-dots button[aria-current="true"] { background: #fff; }
+@media (max-width: 600px) {
+	.k-viewer figure { padding: 56px var(--sp-2) 48px; }
+	.k-vw-nav { top: auto; bottom: var(--sp-2); translate: none; width: 44px; height: 44px; border-radius: 50%; }
+	.k-vw-dots { bottom: 26px; }
+}

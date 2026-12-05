@@ -142,3 +142,68 @@ function confirmIn(anchorOrText, { text, yes = "OK", no = "Cancel", danger = fal
 		dlg.querySelector('[value="yes"]').focus();
 	});
 }
+
+/**
+ * Shows pictures in the page, one at a time over everything else (the reader included), in place of opening them in a
+ * new tab. `pics` are `{ src, caption }`; `start` is the one shown first. With more than one: arrows, ← and →, a swipe
+ * and the dots move between them; Escape, a click outside the picture or × closes it.
+ *   viewImages([{ src: "/api/images/12", caption: "Sign-up screen" }]);
+ * A link marked `data-view` opens it from a click, with the other `data-view` links in its `data-view-group` around
+ * it; its `href` stays, so a middle click still opens a new tab.
+ *   <div data-view-group><a href="/api/images/12" data-view data-caption="…"><img …></a> …</div>
+ */
+function viewImages(pics, start = 0) {
+	if (!pics.length) return;
+	let at = Math.max(0, Math.min(start, pics.length - 1));
+	const many = pics.length > 1;
+	const dlg = document.createElement("dialog");
+	dlg.className = "k-viewer";
+	dlg.setAttribute("aria-label", "Picture");
+	dlg.innerHTML = `<figure><img alt=""><figcaption></figcaption></figure>
+		<button type="button" class="k-vw-x" data-vw="close" aria-label="Close" title="Close (Esc)">×</button>
+		${many ? `<button type="button" class="k-vw-nav k-vw-prev" data-vw="-1" aria-label="Previous picture" title="Previous (←)">‹</button>
+		<button type="button" class="k-vw-nav k-vw-next" data-vw="1" aria-label="Next picture" title="Next (→)">›</button>
+		<div class="k-vw-dots">${pics.map((_, n) => `<button type="button" data-vw-to="${n}" aria-label="Picture ${n + 1} of ${pics.length}"></button>`).join("")}</div>` : ""}`;
+	const img = dlg.querySelector("img"), cap = dlg.querySelector("figcaption");
+	const show = () => {
+		const p = pics[at];
+		img.src = p.src;
+		img.alt = p.caption || "";
+		cap.textContent = [p.caption, many ? `${at + 1} of ${pics.length}` : ""].filter(Boolean).join(" · ");
+		cap.hidden = !cap.textContent;
+		dlg.querySelectorAll("[data-vw-to]").forEach((b, n) => b.setAttribute("aria-current", String(n === at)));
+	};
+	const move = (by) => { if (many) { at = (at + by + pics.length) % pics.length; show(); } };
+	const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
+	dlg.addEventListener("click", (e) => {
+		const b = e.target.closest("[data-vw], [data-vw-to]");
+		if (b?.dataset.vwTo) { at = Number(b.dataset.vwTo); return show(); }
+		if (b) return b.dataset.vw === "close" ? close() : move(Number(b.dataset.vw));
+		// Anywhere but the picture itself closes it.
+		if (e.target !== img) close();
+	});
+	dlg.addEventListener("keydown", (e) => {
+		if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); move(e.key === "ArrowLeft" ? -1 : 1); }
+	});
+	dlg.addEventListener("close", () => dlg.remove());
+	let x0 = null;
+	dlg.addEventListener("touchstart", (e) => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+	dlg.addEventListener("touchend", (e) => {
+		if (x0 == null) return;
+		const dx = e.changedTouches[0].clientX - x0;
+		x0 = null;
+		if (Math.abs(dx) > 50) move(dx < 0 ? 1 : -1);
+	});
+	document.body.append(dlg);
+	show();
+	dlg.showModal();
+	dlg.querySelector(many ? ".k-vw-next" : ".k-vw-x").focus();
+}
+
+document.addEventListener("click", (e) => {
+	const a = e.target.closest?.("a[data-view]");
+	if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+	e.preventDefault();
+	const links = [...(a.closest("[data-view-group]") ?? a.parentElement).querySelectorAll("a[data-view]")];
+	viewImages(links.map((l) => ({ src: l.href, caption: l.dataset.caption ?? l.querySelector("img")?.alt ?? "" })), Math.max(0, links.indexOf(a)));
+});

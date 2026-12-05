@@ -210,11 +210,11 @@ function createReader(host, opts = {}) {
 		return `${body}<div class="rd-tools"><button type="button" class="rd-link" data-rd-edit-brief>Edit ${rdKey("E")}</button><button type="button" class="rd-link" data-rd-add-image>Add image</button></div>`;
 	}
 	function imagesHtml(i) {
-		const saved = (i.images || []).map((m) => `<figure><a href="/api/images/${m.id}" target="_blank" rel="noreferrer" title="Open full size"><img src="/api/images/${m.id}" alt="${esc(m.caption)}"${m.width && m.height ? ` width="${m.width}" height="${m.height}"` : ""}></a>
+		const saved = (i.images || []).map((m) => `<figure><a href="/api/images/${m.id}" target="_blank" rel="noreferrer" title="View full size" data-view><img src="/api/images/${m.id}" alt="${esc(m.caption)}"${m.width && m.height ? ` width="${m.width}" height="${m.height}"` : ""}></a>
 			<figcaption><input class="cap" data-cap="${m.id}" value="${esc(m.caption)}" placeholder="Add a caption" aria-label="Caption"><button type="button" class="rd-link" data-rd-unimage="${m.id}">Remove</button></figcaption></figure>`);
-		const pending = r.pending.map((p, n) => `<figure class="${p.busy ? "pending" : ""}"><a href="${p.url}" target="_blank" rel="noreferrer"><img src="${p.url}" alt=""></a>
+		const pending = r.pending.map((p, n) => `<figure class="${p.busy ? "pending" : ""}"><a href="${p.url}" target="_blank" rel="noreferrer" data-view><img src="${p.url}" alt=""></a>
 			<figcaption><input class="cap" data-pending="${n}" value="${esc(p.caption)}" placeholder="Add a caption" aria-label="Caption">${p.busy ? "" : `<button type="button" class="rd-link" data-rd-unpend="${n}">Remove</button>`}</figcaption></figure>`);
-		return saved.length || pending.length ? `<div class="rd-images">${[...saved, ...pending].join("")}</div>` : "";
+		return saved.length || pending.length ? `<div class="rd-images" data-view-group>${[...saved, ...pending].join("")}</div>` : "";
 	}
 	function quietHtml(i) {
 		if (r.compose) return `<div class="rd-quiet rd-create"><button type="button" class="primary" data-rd-create>Create</button><button type="button" class="rd-link" data-rd-cancel>Cancel</button><span class="rd-muted rd-keyhint">${rdKey("Ctrl")} ${rdKey("Enter")} creates it</span></div>`;
