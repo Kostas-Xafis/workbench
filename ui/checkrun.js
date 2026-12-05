@@ -118,7 +118,7 @@ function ckOverview() {
 function ckStep(at) {
 	const d = ck.data, s = d.steps[at], r = d.results[at], n = d.steps.length;
 	const words = ck.draft[at] ?? r.words;
-	const photos = r.images.map((m) => `<div class="ck-ph"><a href="/api/images/${m.id}" target="_blank" rel="noreferrer"><img src="/api/images/${m.id}" alt="${esc(m.caption)}"></a>
+	const photos = r.images.map((m) => `<div class="ck-ph"><a href="/api/images/${m.id}" target="_blank" rel="noreferrer" data-view><img src="/api/images/${m.id}" alt="${esc(m.caption)}"></a>
 		<button type="button" data-ck-rm="${m.id}" aria-label="Remove this photo">×</button></div>`).join("");
 	const last = at === n - 1;
 	const detail = s.detail ? `<div class="ck-detail">${md(s.detail)}</div>` : "";
@@ -128,7 +128,7 @@ function ckStep(at) {
 		<div class="ck-step">${ckPlain(s.title)}</div>${detail}${ckExpect(last)}
 		<textarea class="ck-words${need ? " need" : ""}" data-ck-words rows="2" placeholder="A few words (needed if it fails)" aria-label="A few words about this step">${esc(words)}</textarea>
 		${need ? '<p class="ck-need">Say what went wrong, or add a photo.</p>' : ""}
-		<div class="ck-photos">${photos}<label class="ck-add">${ckIc("camera")}<span>Add photo</span><input type="file" accept="image/*" capture="environment" data-ck-photo></label><label class="ck-add ck-pick">${ckIc("image")}<span>From gallery</span><input type="file" accept="image/*" data-ck-photo></label></div>
+		<div class="ck-photos" data-view-group>${photos}<label class="ck-add">${ckIc("camera")}<span>Add photo</span><input type="file" accept="image/*" capture="environment" data-ck-photo></label><label class="ck-add ck-pick">${ckIc("image")}<span>From gallery</span><input type="file" accept="image/*" data-ck-photo></label></div>
 	</div>
 	<footer class="ck-bar"><div class="ck-nav"><button type="button" data-ck-step="${at}" ${at ? "" : "disabled hidden"}>← Step ${at}</button><button type="button" class="mid" data-ck-over>All steps</button>
 		<button type="button" data-ck-step="${at + 2}" ${last ? "disabled hidden" : ""}>Step ${at + 2} →</button></div>
