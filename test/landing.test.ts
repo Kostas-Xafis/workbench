@@ -247,4 +247,16 @@ describe("open items whose work is on a branch", () => {
 		expect(after.open).toBeUndefined();
 		expect(after.land.allowed).toBe(true);
 	});
+
+	test("lost looks back two weeks only: an older branch that's gone was more likely deleted after its merge", async () => {
+		forgetLanding();
+		expect((await agentsView(db, { project: "repo" }, here)).lost.map((x) => x.item.id)).toEqual([ids.lost]);
+		db.query("UPDATE items SET done_at = datetime('now', '-20 days') WHERE id = ?").run(ids.lost);
+		// An unmerged branch that's still there stays in sight that long, and longer.
+		db.query("UPDATE items SET done_at = datetime('now', '-20 days') WHERE id = ?").run(ids.clean);
+		forgetLanding();
+		const v = await agentsView(db, { project: "repo" }, here);
+		expect(v.lost).toEqual([]);
+		expect(v.ready.some((x) => x.item.id === ids.clean)).toBe(true);
+	});
 });

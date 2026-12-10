@@ -271,6 +271,9 @@ export const forgetLanding = () => memo.clear();
 /** How far back "waiting to be merged" looks (agents.ts), and the daily pass with it: long enough that finished work
  * nobody merged is still in sight weeks later (it was 14 days, after which it quietly left the board). */
 export const READY_DAYS = 60;
+/** How far back "lost" looks: a branch that's gone with nothing in main naming the item. Past this it's far more
+ * often a branch deleted after a merge that didn't name the item than lost work, so it isn't shown. */
+export const LOST_DAYS = 14;
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 
 /** The branches agent items name as their own: open ones, and those done in the last READY_DAYS. The branch the
