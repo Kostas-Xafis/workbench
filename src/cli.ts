@@ -89,6 +89,7 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
+import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 
 const ATTACH_CLI = 'wb image add <ref> <file> "what to look at"';
 
@@ -213,6 +214,17 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb continue <run> "message"      send that run's agent a message: a new run resumes its session (same folder,
                                    what it knows), as Continue on the board; a done item's too. Limits apply
   wb stop <run>                    stop one (its number from wb runs)
+  wb job run "what it is" [--project P] [--item wb-xxxx] [--eta 40m] -- <command…>
+                                   run a long command here (a build, a training run) as a job the board shows per
+                                   computer: its output as usual, a heartbeat with its last line (and progress, 37%
+                                   or 12/40) every 30 s, its end; wb exits with the command's code. --eta: 40m, 2h, 1h30m
+  wb job start "what it is" [--project P] [--item wb-xxxx] [--eta 40m] [--pid N]   report one you run yourself;
+                                   prints its id. No word from it for 10 minutes and the board says so
+  wb job update <id> [--progress 40] [--note "…"] [--eta 20m]   how far (0..1, or a percentage above 1); any update
+                                   says it's alive
+  wb job done <id> [--failed "why"] [--stopped] [--note "…"]   how it ended
+  wb jobs [--all]                  per computer: jobs running (how long, progress, when they should end) and the
+                                   ones that finished in the last day (--all: the last 100)
   wb devices                       phones paired with the board, and when each was last seen
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
@@ -1093,6 +1105,40 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				upsertProject(db, { slug, path: path.replace(/\/$/, ""), name: name ?? slug });
 				if (o.icon !== undefined) setProjectIcon(db, slug, o.icon);
 				out(`project ${slug} → ${path}`);
+				break;
+			}
+			// Jobs (jobs.ts): `wb job run` runs on the computer (jobrun.ts, from wb.ts or cloudcli.ts); these report and read.
+			case "job": {
+				const sub = args[1];
+				// Where it runs: the device whose token runs this on the cloud board, else this computer.
+				const device = ctx.device
+					? ((db.query("SELECT name FROM devices WHERE id = ?").get(ctx.device) as { name: string } | null)?.name ?? ctx.device)
+					: thisComputer();
+				const jobId = () => {
+					const n = Number(String(args[2] ?? "").replace(/^#/, ""));
+					if (!Number.isInteger(n) || n < 1) die(`usage: wb job ${sub} <id> (its number from wb jobs)`);
+					return n;
+				};
+				const eta = o.eta === undefined ? undefined : parseEta(o.eta);
+				if (sub === "start") {
+					if (!args[2]) die('usage: wb job start "what it is" [--project P] [--item wb-xxxx] [--eta 40m] [--pid N]');
+					const pid = o.pid === undefined ? undefined : Number(o.pid);
+					const j = startJob(db, { title: args[2], device, project: o.project ? currentProject() : undefined, item: o.item, command: o.command, eta_minutes: eta, pid, by: author, cwd: ctx.cwd });
+					out(String(j.id));
+				} else if (sub === "update") {
+					const id = jobId();
+					out(jobLines(updateJob(db, id, { progress: o.progress, note: o.note, eta_minutes: eta })).join("\n"));
+				} else if (sub === "done") {
+					const id = jobId();
+					const status = o.stopped ? "stopped" : o.failed !== undefined ? "failed" : "done";
+					out(jobLines(endJob(db, id, { status, note: o.failed || o.note })).join("\n"));
+				} else if (sub === "show") out(jobLines(getJob(db, jobId()) ?? die(`no job ${args[2]}`)).join("\n"));
+				else if (sub === "run") die("wb job run runs the command on the computer, where wb is: the board only hears about it");
+				else die('usage: wb job run "what it is" -- <command…> · wb job start|update|done (wb help)');
+				break;
+			}
+			case "jobs": {
+				out(jobsText(jobsView(db, o.all ? { since: "1970-01-01T00:00:00Z", recent: 100 } : {})));
 				break;
 			}
 			case "devices": {

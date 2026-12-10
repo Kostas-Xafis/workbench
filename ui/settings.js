@@ -23,6 +23,8 @@ async function loadSettings() {
 		const changed = JSON.stringify(values) !== JSON.stringify(state.settings);
 		state.settingDefs = defs;
 		state.settings = values;
+		// The nav and the tab's title name the organization (router.js), known only now.
+		if (values.org) retitle();
 		if (changed) { runSettingsHooks(); renderSettings(); }
 	} catch {}
 }

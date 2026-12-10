@@ -80,6 +80,8 @@ a { color: var(--accent); }
 	code.addEventListener("input", () => { const at = code.selectionStart === code.value.length; code.value = fmt(code.value); if (at) code.setSelectionRange(code.value.length, code.value.length); });
 	// Paired already (a link from another site opens this page without the cookie; this fetch sends it), or the computer itself.
 	fetch("/api/pair", { cache: "no-store" }).then((r) => r.json()).then((s) => {
+		// The organization the board belongs to, when it has one: what this device is joining.
+		if (s.org) { document.querySelector("h1").textContent = `Add this device to ${s.org}`; document.title = `Add this device · ${s.org}`; }
 		if (s.paired) return go();
 		if (s.local) { $("#local").hidden = false; }
 		if (!name.value) name.value = s.name || "";

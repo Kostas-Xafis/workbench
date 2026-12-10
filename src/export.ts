@@ -12,7 +12,7 @@
  *
  * The tables are the board's own, every one that `wb sync on` moves (sync.ts: all but devices and the cloud board's
  * own keys), parents before children, rows in rowid order with their ids. So refs, links, history, every report
- * version (a long page as its report_parts), pictures, trackers, goals, rulings, settings, runs and the vault (still
+ * version (a long page as its report_parts), pictures, trackers, goals, rulings, settings, runs, jobs and the vault (still
  * encrypted: only your password opens it) come back exactly. Data sources' headers stay sealed with the key of the
  * board that exported them.
  *

@@ -6,6 +6,7 @@
  * - `wb mcp`: relays the MCP server's stdio to the cloud board's /mcp (relay.ts), so agents keep their tools.
  * - `wb open`: the desktop app when it's installed (it opens the cloud board itself), else the browser, paired.
  * - `wb serve`, `wb run`, `wb runs`, `wb stop`, `wb helper`: the computer helper (helper.ts) and agents on the cloud board.
+ * - `wb job run`: the command runs here, and only its reports go to the cloud board (jobrun.ts).
  * - The commands that read and change the board's data (`wb ls`, `wb add`, `wb done`, `wb report`, …) run on the cloud
  *   board by the same code as here (cli.ts): they send the args, the folder `wb` runs in and the files they name, and
  *   print what comes back, so they print what they would on this computer.
@@ -197,7 +198,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		} else if (sub === "pair") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const p = await cloudPairing(cfg);
-			out(`Pairing code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
+			const org = ((await (await cloudFetch(cfg, "/api/pair")).json().catch(() => ({}))) as { org?: string }).org;
+			out(`${org ? `${org}: pairing` : "Pairing"} code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
 		} else if (sub === "sources") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const r = await resealUp(cfg);
@@ -281,6 +283,12 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			return 0;
 		}
 		// ---- end of the computer helper ----
+		case "job": {
+			if (args[1] !== "run") return runOnCloud(cfg, args, o);
+			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
+			const { httpReporter, jobRunCommand } = await import("./jobrun");
+			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
+		}
 		case "export":
 			return exportFromCloud(cfg);
 		case "import":
@@ -300,6 +308,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			out("wb land <ref>                          start an agent that merges a done item's branch by the project's rules");
 			out('wb continue <n> "message"             send a run\'s agent a message: it carries on in the same session');
 			out("wb helper [allow]                     which computers are online; allow the new commands that wait here");
+			out('wb job run "what it is" -- <command>  run a long command here, reported to the cloud board as a job');
 			out(`While this computer syncs, wb ${Object.keys(COMPUTER_ONLY_SAYS).join(", ")} need this computer: they say so and what to use instead (wb sync off brings the board back).`);
 			return code;
 		}

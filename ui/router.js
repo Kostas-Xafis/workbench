@@ -84,10 +84,14 @@ function retitle() {
 	if (!v) return;
 	let t = "";
 	try { t = (typeof v.title === "function" ? v.title(router.params) : v.title) ?? ""; } catch (e) { console.error(e); }
-	document.title = t ? `${t} · Workbench` : "Workbench";
+	// The organization the board belongs to (Settings → About), where there is one.
+	const board = (typeof setting === "function" && state.settings && setting("org")) || "Workbench";
+	document.title = t ? `${t} · ${board}` : board;
+	const brand = document.querySelector(".nav-brand");
+	if (brand) { brand.title = board; brand.querySelector(".nav-t").textContent = board; }
 	const nav = currentNav();
 	const p = nav?.startsWith("project:") ? state.allProjects.find((x) => x.slug === nav.slice(8)) : null;
-	paint($("#here"), `${p ? logo(p) : ""}<b>${esc(t || "Workbench")}</b>`);
+	paint($("#here"), `${p ? logo(p) : ""}<b>${esc(t || board)}</b>`);
 	if (typeof renderNav === "function") renderNav();
 }
 

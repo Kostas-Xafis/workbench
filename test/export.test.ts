@@ -17,6 +17,7 @@ import { waitOn } from "../src/links";
 import { addTracker, recordReading } from "../src/trackers";
 import { addRuling } from "../src/rulings";
 import { addGoal } from "../src/goals";
+import { endJob, startJob } from "../src/jobs";
 import { getSettings, updateSettings } from "../src/settings";
 import { tableNames } from "../src/sync";
 import { runCli } from "../src/cli";
@@ -69,6 +70,9 @@ function fullBoard(): Db {
 	updateSettings(db, { "keep.tracker-history": 500 });
 	db.query("INSERT INTO vault (id, salt, iterations, auth_hash) VALUES (1, 'salt', 1000, 'hash')").run();
 	db.query("INSERT INTO secrets (project, meta, value) VALUES ('demo', 'iv.meta', 'iv.cipher')").run();
+	// Jobs on a computer: one that ended, on an item, and one still running.
+	endJob(db, startJob(db, { title: "Release build", device: "laptop", item: a, command: "make", pid: 42, eta_minutes: 5 }).id, { exit_code: 1, note: "linker failed" });
+	startJob(db, { title: "Training", device: "gpu box", project: "two" });
 	return db;
 }
 
@@ -145,6 +149,7 @@ describe("import", () => {
 		const r = await importExport(await exportFileLines(Bun.file(file), into), localTarget(into), { schema: into });
 		expect(r.left).toEqual([]);
 		expect(r.rows.items).toBe(3);
+		expect(r.rows.jobs).toBe(2);
 		expect(contents(into)).toEqual(contents(db));
 		const long = (db.query("SELECT id FROM reports WHERE name = 'long'").get() as { id: number }).id;
 		expect(reportHtml(into, long)!.html).toBe(reportHtml(db, long)!.html);

@@ -103,6 +103,7 @@ import { briefText } from "./today";
 import { latestRun, runLine } from "./dispatch";
 import { askPermission, permissionResult, waitPermission } from "./live";
 import { FILE_MINUTES, getForAgent, getReply, listForAgent, listReply, type Delivery } from "./vaultask";
+import { endJob, startJob, thisComputer, updateJob, type Job } from "./jobs";
 /** A run id as an environment variable or header gives it, or undefined. */
 const runOf = (s: string | null | undefined) => (s && /^\d{1,9}$/.test(s.trim()) ? Number(s.trim()) : undefined);
 
@@ -133,7 +134,7 @@ const INSTRUCTIONS = `{{name}}'s local board of open work across projects. Open 
 - Blocked on {{name}}? add_item with blocks: <your item> files the ask and waits in one call (or wait_item on). Your item returns to todo when it's answered: don't poll. The board may run you unwatched: put questions on the board, not in the chat. Agents never start agents.
 - {{name}} reads on a phone: an item stands alone, in plain words, with a screenshot (attach_image) for anything on screen.
 - Rulings are {{name}}'s standing answers (project_overview, list_rulings): read before you ask, and follow them. Picking up an answered decision: rewrite its drafted ruling as one clear line (update_ruling). add_ruling only for a rule {{name}} states.
-- Goals: give the items you file the goal they serve (add_item goal); don't create goals unless asked. Trackers (quotas): list before using one up, refresh after. Reports need their own colour icon.
+- Goals: give the items you file the goal they serve (add_item goal); don't create goals unless asked. Trackers (quotas): list before using one up, refresh after. Reports need their own colour icon. Long local work (a build, a training run): \`wb job run "what it is" -- <command>\` (or job), so the board shows it.
 - Secrets: never ask {{name}} to paste one. vault_get opens a password window on their computer and hands you a private .env file; vault_list shows names. If they say no, don't ask again.
 - Tools default to this folder's project; project (a slug, "*" for all where a tool lists) works elsewhere.`;
 
@@ -195,6 +196,8 @@ type Conn = {
 	header?: string;
 	/** The board run this serves (WB_RUN, x-wb-run): it lists and answers the permission tool. */
 	run?: number;
+	/** Where the client runs, for the jobs it reports: this computer, or on the cloud board the device whose token it has. */
+	device?: string;
 };
 
 /** What a request speaks: the revision, and whether results get the 2026-07-28 shape. */
@@ -1451,7 +1454,62 @@ const TOOLS: Tool[] = [
 			},
 		}),
 	},
+	{
+		name: "job",
+		description:
+			'Long local work (a build, a training run), shown per computer on the board. Best run as `wb job run "title" -- <command>`, which reports itself. Else start (gives its id), update now and then, finish.',
+		input: obj(
+			{
+				action: action(["start", "update", "finish"]),
+				id: { type: "integer", description: "update, finish." },
+				title: str("start."),
+				ref: str("start: the item it serves."),
+				project: PROJECT,
+				command: { type: "string" },
+				pid: { type: "integer" },
+				eta_minutes: { type: "number", description: "Minutes left." },
+				progress: { type: "number", description: "0..1, or a percentage above 1." },
+				note: str("What it's at, one line."),
+				exit_code: { type: "integer" },
+				status: { type: "string", enum: ["done", "failed", "stopped"], description: "finish: default by exit_code." },
+			},
+			["action"],
+		),
+		hints: WRITE,
+		run: byAction({
+			start: {
+				need: ["title"],
+				run(a, c) {
+					const j = startJob(c.db, {
+						title: a.title,
+						device: c.device || thisComputer(),
+						project: projectOf(c, a.project, false) ?? "",
+						item: a.ref,
+						command: a.command,
+						pid: a.pid,
+						eta_minutes: a.eta_minutes,
+						by: "agent",
+					});
+					return jobOut(j, `Job #${j.id} started on ${j.device}`);
+				},
+			},
+			update: {
+				need: ["id"],
+				run: (a, c) => jobOut(updateJob(c.db, a.id, { progress: a.progress, note: a.note, eta_minutes: a.eta_minutes }), `Job #${a.id}`),
+			},
+			finish: {
+				need: ["id"],
+				run: (a, c) => jobOut(endJob(c.db, a.id, { status: a.status, exit_code: a.exit_code, note: a.note }), `Job #${a.id}`),
+			},
+		}),
+	},
 ];
+
+/** A job tool's answer: what it is now, in a line, and as data. */
+const jobOut = (j: Job, head: string): Out => ({
+	text: `${head}: ${j.title} · ${j.status}${j.progress !== null ? ` · ${Math.round(j.progress * 100)}%` : ""}${j.eta_at ? ` · ends ~${j.eta_at} UTC` : ""}`,
+	data: { job: j },
+});
 
 /**
  * Claude Code's permission prompt for a run the board started (--permission-prompt-tool mcp__wb__permission, live.ts):
@@ -1864,7 +1922,7 @@ export async function serveStdio() {
 			stopRuns(db);
 			process.exit(0);
 		});
-	const conn: Conn = { transport: "stdio", db, project: defaultProject(db), session: process.env.CLAUDE_CODE_HOST_SESSION_ID, run: runOf(process.env.WB_RUN) };
+	const conn: Conn = { transport: "stdio", db, project: defaultProject(db), session: process.env.CLAUDE_CODE_HOST_SESSION_ID, run: runOf(process.env.WB_RUN), device: thisComputer() };
 	const write = (msg: Json) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 	// Requests still running, so a notifications/cancelled can stop their answer, and open subscriptions/listen.
 	const running = new Map<Id, { cancelled: boolean }>();
@@ -1976,7 +2034,7 @@ function checkHeaders(req: Request, m: Rpc) {
  * POST /mcp on the board. Answers with application/json (never a session id); notifications get 202. GET and
  * DELETE get 405: there is no standalone stream and no session to end.
  */
-export async function mcpHttp(req: Request, db: Db, { loopback, cloud = false }: { loopback: boolean; cloud?: boolean }): Promise<Response> {
+export async function mcpHttp(req: Request, db: Db, { loopback, cloud = false, device }: { loopback: boolean; cloud?: boolean; device?: string }): Promise<Response> {
 	const refuse = (status: number, message: string) => httpJson(errorReply(null, new RpcError(-32600, message)), status);
 	const origin = req.headers.get("origin");
 	if (cloud) {
@@ -2009,7 +2067,7 @@ export async function mcpHttp(req: Request, db: Db, { loopback, cloud = false }:
 	const session = req.headers.get("x-wb-session")?.trim();
 	// The run the board started that this connection serves (the relay sends WB_RUN as x-wb-run): its permission prompt.
 	const run = runOf(req.headers.get("x-wb-run"));
-	const conn: Conn = { transport: "http", db, project, header: hv ?? undefined, ...(session && /^[\w.:-]{1,120}$/.test(session) ? { session } : {}), ...(run ? { run } : {}) };
+	const conn: Conn = { transport: "http", db, project, header: hv ?? undefined, ...(session && /^[\w.:-]{1,120}$/.test(session) ? { session } : {}), ...(run ? { run } : {}), ...(device ? { device } : {}) };
 
 	const one = async (m: unknown): Promise<{ reply: Json | null; status: number }> => {
 		if (!validRpc(m)) return answer(m, conn);
