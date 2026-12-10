@@ -11,7 +11,7 @@ wb reports                                # list, with versions
 wb unreport <id>
 ```
 
-Publishing a file with the same name again adds a version. The viewer has a version picker and offers a newer version instead of reloading what you're looking at. `--name` publishes under another name than the file's.
+Publishing a file with the same name again adds a version. The viewer has a version picker and offers a newer version instead of reloading what you're looking at. The bar also has a zoom (− 100% +, or the keys `-`, `+` and `0`) that resizes the page's content for as long as that report is open; it is not saved, so every report opens at 100%. `--name` publishes under another name than the file's.
 
 - **Icons:** every report has its own icon, in colour. Agents have to give one: `report` with `publish`, and `wb report` run by an agent, refuse a report that would be left without, and the `icon` action changes it but won't remove it. Day pages keep their date. An icon is one emoji or a small SVG (up to 8 KB, with a viewBox, in its own colours rather than `currentColor`).
 - **Groups:** the pencil in the Pages tab puts arrows on each group heading. The order is kept per project. A new group starts at the bottom; reports without a group stay below.
