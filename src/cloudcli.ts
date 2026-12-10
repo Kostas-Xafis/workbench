@@ -23,9 +23,11 @@ type Options = Opts;
 
 export const SYNC_HELP = `wb sync on <url> --key <owner key>     this computer uses the cloud board at <url>; an empty one gets this board
          [--name "This laptop"] [--replace]   --replace: send this board up even when the cloud one has items
-wb sync on <url> --code <XXXX-XXXX>   the same with a pairing code from a device already on it
+wb sync on <pairing link>             the same with the link a device already on it shows (Settings → Data → Add a
+                                      device, or wb sync pair): the address and a one-time code in one
+wb sync on <url> --code <XXXX-XXXX>   the same with the code typed apart
 wb sync status                        where the board is, and the cloud board's counts
-wb sync pair                          a code (and link) to pair a phone or a browser with the cloud board
+wb sync pair                          a code and its link, to add a phone, a browser or another computer
 wb sync sources                       seal this computer's data sources again with the cloud board's key, so
                                       reports' wb.fetch works there (wb sync on does it by itself)
 wb sync off [--keep-local]            back to this computer: the cloud board's data comes down first
@@ -183,7 +185,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		if (sub === "help") out(SYNC_HELP);
 		else if (sub === "status") await status(cfg, o);
 		else if (sub === "on") {
-			if (!args[2]) throw new Error("usage: wb sync on <url> --key <owner key> | --code <XXXX-XXXX>");
+			if (!args[2]) throw new Error("usage: wb sync on <pairing link> | <url> --code <XXXX-XXXX> | <url> --key <owner key>");
 			const { cfg: now, uploaded } = await syncOn(args[2], { key: o.key, code: o.code, name: o.name, replace: o.replace, log: out });
 			out(`Sync is on: this computer uses ${now.url}${uploaded ? ", which now has this board" : ""}.`);
 			out("Restart the desktop app (or the board's service) so it opens the cloud board. wb sync pair pairs a phone.");
@@ -195,7 +197,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		} else if (sub === "pair") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const p = await cloudPairing(cfg);
-			out(`Pairing code ${p.code}, for ${p.minutes} minutes and one device. On the phone or browser open:\n  ${p.url}`);
+			out(`Pairing code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
 		} else if (sub === "sources") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const r = await resealUp(cfg);

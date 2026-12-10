@@ -265,7 +265,7 @@ describe("the gate", () => {
 	test("the pairing page and what it needs answer without a token", async () => {
 		const page = await call(PHONE, "/pair");
 		expect(page.status).toBe(200);
-		expect(page.body).toContain("Pair this phone");
+		expect(page.body).toContain("Add this device");
 		expect(page.body).toContain("only on a network you trust");
 		expect((await call(PHONE, "/api/pair")).json()).toMatchObject({ paired: false, local: false });
 		const manifest = await call(PHONE, "/manifest.webmanifest");

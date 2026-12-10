@@ -26,7 +26,7 @@ import { refreshUsage } from "./usage";
 import { runDue } from "./trackers";
 import { landingNightly } from "./landing";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "./routes";
-import { readSync, type SyncConfig } from "./sync";
+import { linkCode, readSync, syncOn, type SyncConfig } from "./sync";
 import { startHelper } from "./helper";
 
 export const PORT = Number(process.env.WB_PORT ?? 4321);
@@ -203,7 +203,7 @@ export function serve({ lan = false } = {}) {
 		hostname: lan ? "0.0.0.0" : "127.0.0.1",
 		// The first look at pull requests per project can take gh several seconds.
 		idleTimeout: 30,
-		routes: gate.routes(boardRoutes(host)),
+		routes: gate.routes({ ...boardRoutes(host), "/api/sync/join": joinRoute(localRead, boardOnly) }),
 		fetch: (req, srv) => gate.check(req, srv) ?? new Response("not found", { status: 404 }),
 	});
 	// Shares outlive the board (see share.ts): take back the ones still running, close the expired ones.
@@ -236,6 +236,31 @@ export function serveMoved(cfg: SyncConfig, { helper = true } = {}) {
 	});
 	const running = helper ? startHelper(cfg) : null;
 	return server;
+}
+
+/**
+ * Settings → Data → Join a shared board, on a board that's on this computer: what `wb sync on <pairing link>` does,
+ * from the page. GET says whether this computer has joined one since this server started (it serves its own board
+ * until it's restarted); POST { link, name } joins. From this computer's own page only.
+ */
+function joinRoute(localRead: (req: Request, srv: Server<unknown>) => boolean, boardOnly: (req: Request, srv: Server<unknown>) => boolean) {
+	const no = () => Response.json({ error: "a board is joined only from the board's own page on this computer" }, { status: 403 });
+	return {
+		GET: (req: Request, srv: Server<unknown>) => (localRead(req, srv) ? Response.json({ joined: readSync()?.url ?? "" }, { headers: { "cache-control": "no-store" } }) : no()),
+		POST: async (req: Request, srv: Server<unknown>) => {
+			if (!boardOnly(req, srv)) return no();
+			try {
+				const { link, name } = (await req.json()) as { link?: unknown; name?: unknown };
+				if (typeof link !== "string" || !link.trim()) throw new Error("paste the pairing link from a device that's on the board (Settings → Data → Add a device)");
+				if (!linkCode(link)) throw new Error("That address has no pairing code in it. Copy the whole link from Add a device: it ends in /pair?code=…");
+				const lines: string[] = [];
+				const { cfg, uploaded } = await syncOn(link.trim(), { name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : undefined, log: (l) => lines.push(l) });
+				return Response.json({ joined: cfg.url, uploaded, said: lines }, { status: 201 });
+			} catch (e) {
+				return Response.json({ error: (e as Error).message }, { status: 400 });
+			}
+		},
+	};
 }
 
 if (import.meta.main) {

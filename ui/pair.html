@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pair this phone · Workbench</title>
-<!-- What a phone shows before it's paired (devices.ts). Everything is in this file: the board's own styles and scripts
+<title>Add this device · Workbench</title>
+<!-- What a phone, or a browser on any computer, shows before it's paired (devices.ts). Everything is in this file: the board's own styles and scripts
      need a paired phone. -->
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -48,24 +48,27 @@ a { color: var(--accent); }
 </head>
 <body>
 <main>
-	<div class="head"><img src="/favicon.svg" alt=""><div><h1>Pair this phone with the board</h1><small>Once, and it stays paired</small></div></div>
+	<div class="head"><img src="/favicon.svg" alt=""><div><h1>Add this device to the board</h1><small>Once, and it stays on it</small></div></div>
 	<div id="local" hidden><p>This is the computer the board runs on, which needs no pairing. <a href="/">Open the board</a></p></div>
 	<form id="form" autocomplete="off">
 		<ol>
-			<li>On the computer, open the board's <b>Settings → Data</b> and click <b>Pair a phone</b>.</li>
-			<li>Scan the QR code it shows with this phone's camera, or type the code here.</li>
+			<li>On a device that's already on the board, open <b>Settings → Data</b> and click <b>Add a device</b> (<b>Pair a phone</b>, on a board that runs on a computer).</li>
+			<li>Open the link it shows on this device, scan its QR code with this device's camera, or type the code here.</li>
 		</ol>
 		<label>Code<input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="11" placeholder="XXXX-XXXX" required></label>
-		<label>Name for this phone<input id="name" name="name" maxlength="60" placeholder="My phone"><span class="muted" style="font-weight:400">Shown in Settings on the computer, where you can remove it.</span></label>
+		<label>Name for this device<input id="name" name="name" maxlength="60" placeholder="My phone"><span class="muted" style="font-weight:400">Shown in the board's Settings, where it can be removed.</span></label>
 		<p id="error" class="error" role="alert" hidden></p>
-		<button type="submit" id="go">Pair this phone</button>
+		<button type="submit" id="go">Add this device</button>
 	</form>
 	<p id="paired" class="done" hidden>Paired. Opening the board…</p>
-	<p class="note">The board talks to phones over plain http, without encryption: pair only on a network you trust.</p>
+	<p class="note" id="plain" hidden>The board talks to this device over plain http, without encryption: pair only on a network you trust.</p>
 </main>
 <script>
 (() => {
 	const $ = (s) => document.querySelector(s);
+	// Over https (the cloud board) nothing is in the clear; a keyboard and a mouse are more likely a computer's browser.
+	$("#plain").hidden = location.protocol === "https:";
+	if (!matchMedia("(pointer: coarse)").matches) $("#name").placeholder = "My laptop's browser";
 	const q = new URLSearchParams(location.search);
 	// Where the phone was going (and its #…, which the redirect kept): only this board's own pages.
 	const want = q.get("next") || "/";
@@ -98,7 +101,7 @@ a { color: var(--accent); }
 			$("#error").textContent = err.message;
 			$("#error").hidden = false;
 			$("#go").disabled = false;
-			$("#go").textContent = "Pair this phone";
+			$("#go").textContent = "Add this device";
 		}
 	});
 })();
