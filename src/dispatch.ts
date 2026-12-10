@@ -1655,10 +1655,14 @@ export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error
 	// Moved to Claude Desktop: stopped here, and it carries on there.
 	const moved = !!was?.moved;
 	const status: RunStatus = r.status === "stopped" ? "stopped" : code === 0 && !l.isError ? "done" : "failed";
+	// What the agent itself reported, when it ended with an error and said why ("Failed to authenticate: …"): that's
+	// what the card and the history show, not the output's last line, which only says that it ended with one.
+	const said = l.isError ? oneLine(l.result, 300) : "";
 	const error =
 		status === "stopped" ? "" : code === null
 			? r.error || "It ended without an exit code: the computer restarted, or it was killed."
-			: code !== 0 ? `exit ${code}${l.lines.length ? `: ${oneLine(l.lines.at(-1)!, 200)}` : ""}` : l.isError ? "The agent ended with an error." : "";
+			: code !== 0 ? (said ? `${said} (exit ${code})` : `exit ${code}${l.lines.length ? `: ${oneLine(l.lines.at(-1)!, 200)}` : ""}`)
+				: l.isError ? said || "The agent ended with an error." : "";
 	save(db, r, l, true);
 	const changed = db
 		.query("UPDATE runs SET status = ?, exit_code = ?, ended_at = datetime('now'), result = ?, error = ? WHERE id = ? AND ended_at IS NULL")

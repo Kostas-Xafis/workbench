@@ -81,6 +81,11 @@ echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading '
 echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Permission to use Edit was denied"}]}}'
 echo "a plain line on stderr" >&2
 sleep "\${FAKE_SLEEP:-0}"
+# The agent itself failing, as Claude Code reports it: an error result that says why, and exit 1.
+if [ -n "$FAKE_ERROR" ]; then
+  echo '{"type":"result","subtype":"success","is_error":true,"num_turns":1,"duration_ms":300,"total_cost_usd":0,"result":"'"$FAKE_ERROR"'","session_id":"'"$sid"'"}'
+  exit 1
+fi
 echo '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":4000,"total_cost_usd":0.42,"result":"All done.","session_id":"'"$sid"'"}'
 exit "\${FAKE_EXIT:-0}"
 `,
@@ -407,6 +412,23 @@ describe("what a run couldn't do, and where it shows", () => {
 		expect(r.refused).toBe("Edit");
 		expect(runLine(r)).toContain("refused Edit");
 		expect(getItem(db, t)!.notes.some((n) => n.text.includes("Its permissions refused Edit (Settings → Agents → The command)"))).toBe(true);
+	});
+
+	test("an agent that failed and said why: its own words are the run's error, on its line and in the history", async () => {
+		await clear();
+		const why = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login to sign in again";
+		set({ "agents.command": cmd(`FAKE_ERROR='${why}'`) });
+		const t = task("Signed out");
+		const r = await ended((await startRun(db, t, here)).id);
+		expect(r.status).toBe("failed");
+		expect(r.error).toBe(`${why} (exit 1)`);
+		expect(runLine(r)).toContain("Failed to authenticate");
+		expect(getItem(db, t)!.notes.some((n) => n.text.includes(`failed after under a minute · $0.00 at API prices · ${why} (exit 1)`))).toBe(true);
+		// With nothing said, the exit code and the output's last line, as before.
+		set({ "agents.command": cmd("FAKE_EXIT=3") });
+		const plain = await ended((await startRun(db, task("Just broke"), here)).id);
+		expect(plain.error).toStartWith("exit 3: — finished");
+		set({ "agents.command": cmd() });
 	});
 
 	test("which tool a refusal names; other failures aren't refusals", () => {
