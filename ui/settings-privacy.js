@@ -172,7 +172,7 @@ function pvSources(info) {
 
 function setPrivacyRender() {
 	const info = privacy.info;
-	return `${privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : ""}${pvVault(info)}${pvSharing()}${pvPhones()}${pvReach(info)}${pvSources(info)}`;
+	return `${privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : ""}${pvVault(info)}${pvSharing()}${pvJoin()}${pvPhones()}${pvReach(info)}${pvSources(info)}`;
 }
 
 // The Data tab: the database and its copies (settings-data.js), then what's kept private and who can reach the board.

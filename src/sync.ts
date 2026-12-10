@@ -155,6 +155,17 @@ export function cleanUrl(input: string) {
 	return u.origin;
 }
 
+/** The pairing code in a pairing link (`https://board…/pair?code=XXXX-XXXX`, what Settings and `wb sync pair` show),
+ * or '' for an address without one. The link is all a new device needs: where the board is, and the code. */
+export function linkCode(input: string): string {
+	try {
+		const u = new URL(/^[a-z]+:\/\//i.test(input.trim()) ? input.trim() : `https://${input.trim()}`);
+		return u.pathname.replace(/\/+$/, "") === "/pair" ? (u.searchParams.get("code") ?? "").trim() : "";
+	} catch {
+		return "";
+	}
+}
+
 /** A call to the cloud board as this computer's device. Throws its error, in its words, when it says no. */
 export async function cloudFetch(cfg: Pick<SyncConfig, "url" | "token">, path: string, init: RequestInit = {}): Promise<Response> {
 	const headers = new Headers(init.headers);
@@ -302,14 +313,16 @@ export type SyncOnOptions = { key?: string; code?: string; name?: string; replac
 
 /**
  * Turns sync on: this computer gets a device on the cloud board at `url` (with the owner key set on the Worker, or a
- * pairing code from a device already on it), and, when that board is empty (or with `replace`), this computer's
+ * pairing code from a device already on it: given apart, or in the pairing link itself as the address), and, when that board is empty (or with `replace`), this computer's
  * board goes up to it. A board that already has items is used as it is: this computer's own stays here, untouched.
  */
 export async function syncOn(input: string, o: SyncOnOptions): Promise<{ cfg: SyncConfig; uploaded: boolean }> {
 	const log = o.log ?? (() => {});
 	const now = readSync();
 	if (now) throw new Error(`this computer already syncs with ${now.url} (wb sync off first)`);
-	if (!o.key === !o.code) throw new Error("give the owner key (--key) or a pairing code from a device on the cloud board (--code)");
+	// A pairing link pasted whole carries its code.
+	if (!o.key && !o.code && linkCode(input)) o = { ...o, code: linkCode(input) };
+	if (!o.key === !o.code) throw new Error("give a pairing link from a device on the cloud board (Settings → Data → Add a device), a pairing code (--code), or the owner key (--key)");
 	const url = cleanUrl(input);
 	await cloudPing(url);
 	const name = (o.name ?? hostname()).trim() || "Computer";

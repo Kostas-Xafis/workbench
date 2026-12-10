@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { addItem, addNote, getItem, listItems, open, publishReport, reportHtml, upsertProject, PART_CHARS, DB_PATH } from "../../src/db";
 import { addImage } from "../../src/images";
-import { cloudLogin, readSync, syncOff, syncOn, type SyncConfig } from "../../src/sync";
+import { cloudLogin, linkCode, readSync, syncOff, syncOn, type SyncConfig } from "../../src/sync";
 import { deriveVault, dialog, resetCooldown } from "../../src/vaultask";
 import { vaultHere } from "../../src/cloudvault";
 import { permissionHere } from "../../src/relay";
@@ -232,6 +232,25 @@ describe("sync on and off", () => {
 		back.close();
 		// This computer's device on the cloud board went with it.
 		expect((await api("/api/items", {}, cfg.token)).status).toBe(401);
+	});
+
+	test("a pairing link is all a new computer needs: the address and the code in one", async () => {
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: "{}" })).json()) as { pairing: { code: string } };
+		const link = `${BASE}/pair?code=${made.pairing.code}`;
+		expect(linkCode(link)).toBe(made.pairing.code);
+		expect(linkCode(BASE)).toBe("");
+		expect(linkCode(`${BASE}/items?code=XXXX-XXXX`)).toBe("");
+		// With no link, code or key there's nothing to join with.
+		expect(syncOn(BASE, { name: "No way in" })).rejects.toThrow("give a pairing link");
+		const { cfg, uploaded } = await syncOn(link, { name: "Joined by link" });
+		expect(uploaded).toBe(false);
+		expect(readSync()?.url).toBe(BASE);
+		const devices = (await (await api("/api/devices", {}, cfg.token)).json()) as { devices: { name: string }[] };
+		expect(devices.devices.some((d) => d.name === "Joined by link")).toBe(true);
+		// Once: the code is used up.
+		await syncOff({ keepLocal: true });
+		expect(syncOn(link, { name: "Again" })).rejects.toThrow();
+		expect(readSync()).toBeNull();
 	});
 
 	test("a ticket for `wb open` comes from this computer's token", async () => {

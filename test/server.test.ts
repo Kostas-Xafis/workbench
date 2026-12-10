@@ -136,6 +136,21 @@ describe("server", () => {
 		expect((await fetch(`${BASE}/api/settings/folders`, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
 	});
 
+	test("Join a shared board: this computer's page only, and it wants a pairing link", async () => {
+		expect(await (await fetch(`${BASE}/api/sync/join`)).json()).toEqual({ joined: "" });
+		const post = (body: unknown, headers: Record<string, string> = {}) => fetch(`${BASE}/api/sync/join`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+		const empty = await post({});
+		expect(empty.status).toBe(400);
+		expect(((await empty.json()) as { error: string }).error).toContain("paste the pairing link");
+		// An address with no code in it, and no other way in: nothing to join with.
+		const bare = await post({ link: "https://board.example" });
+		expect(bare.status).toBe(400);
+		expect(((await bare.json()) as { error: string }).error).toContain("no pairing code in it");
+		// Another site's page can't make this computer join a board.
+		expect((await post({ link: "https://board.example/pair?code=AAAA-CCCC" }, { origin: "https://elsewhere.example" })).status).toBe(403);
+		expect(await (await fetch(`${BASE}/api/sync/join`)).json()).toEqual({ joined: "" });
+	});
+
 	test("queue mode: the queue, deferring and giving back, as JSON only", async () => {
 		const add = async (title: string) =>
 			((await (await post("/api/items", JSON.stringify({ title, project: "demo", kind: "review", owner: "kostas" }), "application/json")).json()) as { id: number }).id;

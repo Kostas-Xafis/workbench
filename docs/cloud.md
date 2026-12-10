@@ -23,12 +23,12 @@ wb sync on https://workbench.<you>.workers.dev --key <the owner key>
 
 - **An empty cloud board gets this computer's board:** every table but the paired phones, row by row with its ids, so refs, links, history, reports, pictures and the vault (still encrypted) stay what they were. Every table's count is checked at the end.
 - **A cloud board that already has items is used as it is.** A second computer that runs `wb sync on` gets a device and uses the cloud board; its own board stays untouched. `--replace` sends this computer's board up anyway, over the cloud board's.
-- **A second computer without the owner key:** `wb sync on <url> --code XXXX-XXXX`, with a code from `wb sync pair` or Settings → Data on a device that's already on the cloud board.
+- **A second computer, without the owner key or a terminal:** on a device that's already on the cloud board, Settings → Data → **Add a device** → **Copy the link**. On the new computer, in the Workbench app (which starts with a board of its own), Settings → Data → **Join a shared board**: paste the link, then quit the app from its tray and open it again. Its own board stays there, untouched. From a terminal the same link works as it is: `wb sync on "https://…/pair?code=XXXX-XXXX"` (or `wb sync on <url> --code XXXX-XXXX`); `wb sync pair` prints one.
 - **Afterwards:** restart the desktop app (and the board's service, if it runs). `wb sync status` says where the board is.
 
 ## Using it
 
-- **Phones and browsers** pair once, from anywhere: `wb sync pair` prints a code and the link that takes it, or Settings → Data → Pair a phone. The phone keeps a cookie for 400 days, renewed whenever it opens the board.
+- **Phones and browsers** pair once, from anywhere, with the same link: Settings → Data → Add a device shows it with a QR code (`wb sync pair` prints it). A phone scans the code; a browser on any computer opens the link. The phone keeps a cookie for 400 days, renewed whenever it opens the board.
 - **Installing on an Android phone:** open the cloud board in Chrome once paired, then ⋮ → **Install app**. It gets its own icon and window. The cloud board is on https, which Chrome needs for this and for notifications.
 - **Push notifications on a phone:** Settings → Notifications → turn Notifications on and allow them in Chrome. The cloud board then sends them itself, with the board closed, as chosen there, with that phone's quiet hours in its own time zone. None comes for a change made on that phone, or while the board is on its screen. Tapping one opens what it's about. Each device turns them on for itself; removing a device in Settings → Data stops its notifications. The keys are the board's own (Web Push with VAPID, made on first use): no Firebase or other account. The desktop app keeps its own notifications.
 - **The desktop app** opens the cloud board in its window and signs in by itself. Behind the window it runs the computer helper (below).
