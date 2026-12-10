@@ -14,8 +14,8 @@
  *   run's output as it comes and how it ended; dispatch.ts writes them (save, endRun). Stop asks that computer.
  * - **Idle costs nothing.** The helper's pings are answered without waking the board, and it ticks (trackers that
  *   are due, unblocked work) only when the board says something will be due.
- * - **What the page polls** (git state, commits and pull requests, logos, Usage) is kept in `helper_cache` and
- *   asked again in the background when it's old, so the page never waits on a computer twice.
+ * - **What the page polls** (git state, commits and pull requests, GitHub runs, logos, Usage) is kept in
+ *   `helper_cache` and asked again in the background when it's old, so the page never waits on a computer twice.
  */
 import { getItem, logVaultAccess, projects, resolveItem, type Db, type VaultAccess } from "../../src/db";
 import {
@@ -46,6 +46,7 @@ import { autopilotAny, runAutopilot } from "../../src/autopilot";
 import { agentGit, agentsView, landItem, type GitRead } from "../../src/agents";
 import type { CodeLinks, RepoState } from "../../src/git";
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
+import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
 
 export const NO_COMPUTER =
@@ -137,6 +138,7 @@ export class Helpers {
 		agentGit.read = (list) => this.gitForAgents(list);
 		landingGit.facts = (asks, maxAge, fresh) => this.landingFor(asks, maxAge, fresh);
 		landingGit.diff = (p, branch) => this.diffFor(p, branch);
+		ghRuns.all = (list) => this.ghRunsFor(list);
 		desktop.here = false;
 		reader.read = (t, folder) =>
 			this.ask<Reading>("tracker", { tracker: { id: t.id, kind: t.kind, command: t.command, options: t.options, name: t.name, project: t.project }, folder }, { prefer: folder, timeout: RUN_TIMEOUT_MS + 15e3 });
@@ -400,6 +402,37 @@ export class Helpers {
 			throw new NoComputer(any ? `Update the Workbench app on ${any.name} to see what a branch changes.` : `No computer that's online has ${p.path}.`);
 		}
 		return this.ask<DiffStat>("diffstat", { project: p, branch }, { device: h.device, timeout: 20e3 });
+	}
+
+	/* ---------- GitHub runs (src/ghruns.ts) ---------- */
+
+	/** A helper that reads GitHub runs (an app from before them doesn't), the one with the most folders first. */
+	private ghReader(): Computer | null {
+		const fit = this.online().filter((h) => h.caps?.includes("ghruns"));
+		return fit.sort((a, b) => b.folders.length - a.folders.length || (b.via === "ws" ? 1 : 0) - (a.via === "ws" ? 1 : 0))[0] ?? null;
+	}
+
+	/**
+	 * Projects' GitHub runs as a computer read them, kept in helper_cache like git state: asked again after 30 s while
+	 * one of them has a run queued or going, after 5 minutes otherwise. What couldn't be read is said in words.
+	 */
+	private async ghRunsFor(list: { slug: string; path: string }[]): Promise<RunsAll> {
+		const key = `ghruns:${list.map((p) => p.slug).sort().join(",")}`;
+		const row = this.db.query("SELECT value, at FROM helper_cache WHERE key = ?").get(key) as { value: string; at: number } | null;
+		const kept = row ? (JSON.parse(row.value) as RunsRead[]) : null;
+		const h = this.ghReader();
+		if (!h) {
+			const online = this.online();
+			const limits = online.length
+				? [`Update the Workbench app on ${online[0].name} to see projects' GitHub runs.`]
+				: row
+					? [`No computer is online: GitHub runs are as one last read them, ${Math.max(1, Math.round((Date.now() - row.at) / 60e3))} min ago.`]
+					: ["No computer is online to read GitHub runs."];
+			return { reads: kept ?? [], limits };
+		}
+		const maxAge = kept?.length ? Math.min(...kept.map(maxAgeOf)) : IDLE_MS;
+		const reads = (await this.cached<RunsRead[]>(key, maxAge, "ghruns", { projects: list }, [], 5e3, h.device)) ?? [];
+		return { reads, limits: limitsOf(reads, h.name) };
 	}
 
 	/** When the daily landing pass last ran here (helper_cache, so a board that slept doesn't run it again). */

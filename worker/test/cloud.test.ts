@@ -266,6 +266,10 @@ describe("the computer helper", () => {
 	const repo = join(dir, "helper-repo");
 	const fake = join(dir, "fake-claude");
 	const command = `${fake} -p "$WB_PROMPT" --output-format stream-json --verbose`;
+	// The helpers' gh for GitHub runs (src/ghruns.ts, WB_GH): it answers with what the test put in these files.
+	const fakeGh = join(dir, "fake-gh");
+	writeFileSync(fakeGh, `#!/usr/bin/env bash\ncase "$1 $2" in "run list") cat ${join(dir, "gh-runs.json")};; "run view") cat ${join(dir, "gh-jobs.json")};; *) exit 1;; esac\n`);
+	chmodSync(fakeGh, 0o755);
 	type RunRow = { id: number; status: string; ended_at: string | null; tail: string; pid: number; cost: number | null; result: string; started_from: string };
 	const json = async <T>(res: Response | Promise<Response>) => (await res) .json() as Promise<T>;
 	const get = <T>(path: string) => json<T>(api(path));
@@ -295,6 +299,7 @@ describe("the computer helper", () => {
 				WB_RUNS_SCOPE: "0",
 				WB_HELPER_ASK: "0",
 				CLAUDE_CONFIG_DIR: join(home, "claude"),
+				WB_GH: fakeGh,
 				...(via === "poll" ? { WB_HELPER_WS: "0" } : {}),
 				...env,
 			},
@@ -421,6 +426,44 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		const diff = await get<{ files: { path: string }[]; base: string }>(`/api/items/${ready.id}/diff`);
 		expect(diff).toMatchObject({ base: "main", files: [{ path: "ready.txt" }] });
 		for (const x of [landed, lost, ready]) await api(`/api/items/${x.id}`, { method: "PATCH", body: JSON.stringify({ status: "dropped" }) });
+	}, 60e3);
+
+	test("GitHub runs come from the computer's gh, for the projects whose origin is on GitHub, with the jobs", async () => {
+		const gh = join(dir, "helper-widgets");
+		mkdirSync(gh, { recursive: true });
+		Bun.spawnSync(["git", "init", "-q"], { cwd: gh });
+		Bun.spawnSync(["git", "remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: gh });
+		expect((await post("/api/projects", { slug: "widgets", name: "Widgets", path: gh })).status).toBe(201);
+		const id = (await json<{ id: number }>(post("/api/items", { project: "widgets", title: "Ship the release" }))).id;
+		const ref = (await get<{ ref: string }>(`/api/items/${id}`)).ref;
+		const at = (minutes: number) => new Date(Date.now() - minutes * 60e3).toISOString();
+		const run = (n: number, o: Record<string, unknown>) => ({
+			databaseId: n, workflowName: "Release", displayTitle: "Release", headBranch: "main", headSha: "d4382d37a3ac", event: "push", number: n, url: `https://github.com/acme/widgets/actions/runs/${n}`, ...o,
+		});
+		writeFileSync(join(dir, "gh-runs.json"), JSON.stringify([
+			run(2, { displayTitle: `Release (wb-${ref})`, status: "in_progress", conclusion: "", createdAt: at(3), startedAt: at(3), updatedAt: at(1) }),
+			run(1, { status: "completed", conclusion: "success", createdAt: at(60), startedAt: at(60), updatedAt: at(50) }),
+		]));
+		writeFileSync(join(dir, "gh-jobs.json"), JSON.stringify({ jobs: [{ name: "Build", status: "in_progress", steps: [{ name: "Set up", status: "completed" }, { name: "Make", status: "in_progress" }] }] }));
+		type Github = { projects: { project: string; repo: string; running: Record<string, unknown>[]; recent: Record<string, unknown>[] }[]; counts: { running: number }; limits: string[] };
+		const v = await until("the runs", async () => {
+			const v = await get<{ devices: unknown[]; github: Github }>("/api/jobs");
+			return v.github.projects.length ? v : null;
+		});
+		expect(v.devices).toBeDefined();
+		expect(v.github.counts).toEqual({ running: 1 });
+		expect(v.github.limits).toEqual([]);
+		expect(v.github.projects).toEqual([
+			expect.objectContaining({
+				project: "widgets",
+				repo: "acme/widgets",
+				url: "https://github.com/acme/widgets/actions",
+				running: [expect.objectContaining({ id: 2, status: "running", progress: 0.5, step: "Build · Make", eta_from: "history", item: { id, ref, title: "Ship the release" } })],
+				recent: [expect.objectContaining({ id: 1, status: "done", ended_at: expect.any(String) })],
+			}),
+		]);
+		// Out of the way of the tests after this one.
+		await api("/api/projects/widgets", { method: "PATCH", body: JSON.stringify({ archived: true }) });
 	}, 60e3);
 
 	test("Run starts the agent on the computer; its output comes back, and how it ended", async () => {

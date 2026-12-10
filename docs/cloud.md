@@ -54,6 +54,7 @@ The cloud board has no computer. What needs one is done by a **helper on a compu
 | Git state, commits and pull requests | From the project folders on a computer (and its `gh`), kept on the board for when none is online. The Agents place says how old it is or what's missing |
 | The landing desk (what landed, what's lost, what a branch changes) | From a computer whose app has it (its `landing` and `diffstat` jobs, read-only git); the daily pass runs on the helper's tick ([agents.md](agents.md#the-landing-desk)) |
 | Whether an agent is alive | As on a computer: the relay and `wb` send the session to the cloud board |
+| GitHub runs (with the jobs on the Agents page, `wb jobs`) | Read with `gh` on a computer whose app has it (its `ghruns` job, read-only), kept on the board: again after 30 s while a run is going, 5 minutes otherwise. With no such computer online the page says so, and an older app is asked to update ([GitHub runs](agents.md#github-runs)) |
 | Jobs (`wb job run`, the MCP tool `job`) | The command runs on the computer; its reports go to the cloud board, under that computer's device name ([Jobs](agents.md#jobs)) |
 | The vault's password window for agents | `wb mcp` answers itself: the window opens on the computer where the agent runs, and the `.env` file is written there. The cloud board hands over the sealed secrets and keeps the log |
 | Usage, what agents cost today, logos, project folders, Add project's suggestions, Test the command | From a computer |

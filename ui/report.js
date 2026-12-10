@@ -1,6 +1,48 @@
 /* ---------- Reports: the report view (#report/<id>, #report/<id>/v<n>) ---------- */
 
 const frame = $("#r-frame");
+
+// Zoom: the page is sandboxed without allow-same-origin, so its document can't be reached to set CSS zoom. Instead the
+// frame is made 1/z as large in both directions and scaled by z from its top left inside a clipping stage, which
+// leaves it filling the stage exactly, with its own scrollbars. The level belongs to the report open now: nothing is saved.
+const ZOOMS = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200];
+let reportZoom = 100;
+const stage = document.createElement("div");
+stage.id = "r-stage";
+frame.before(stage);
+stage.append(frame);
+const zoomBox = document.createElement("div");
+zoomBox.className = "r-zoom";
+zoomBox.setAttribute("role", "group");
+zoomBox.setAttribute("aria-label", "Zoom");
+zoomBox.innerHTML = `<button type="button" class="ghost sm" id="r-zoom-out" title="Smaller" aria-label="Smaller">\u2212</button>`
+	+ `<button type="button" class="ghost sm" id="r-zoom-reset" title="Back to 100%" aria-label="Back to 100%"></button>`
+	+ `<button type="button" class="ghost sm" id="r-zoom-in" title="Larger" aria-label="Larger">+</button>`;
+$("#r-reload").before(zoomBox);
+function setReportZoom(z) {
+	reportZoom = z;
+	stage.style.setProperty("--rz", z / 100);
+	$("#r-zoom-reset").textContent = `${z}%`;
+	$("#r-zoom-out").disabled = z <= ZOOMS[0];
+	$("#r-zoom-in").disabled = z >= ZOOMS.at(-1);
+}
+const stepReportZoom = (d) => setReportZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(reportZoom) + d))]);
+$("#r-zoom-out").onclick = () => stepReportZoom(-1);
+$("#r-zoom-in").onclick = () => stepReportZoom(1);
+$("#r-zoom-reset").onclick = () => setReportZoom(100);
+setReportZoom(100);
+// Plain keys only: Ctrl/Cmd with + and - stay the browser's (and the app's) own zoom.
+document.addEventListener("keydown", (e) => {
+	if (router.view?.name !== "report" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+	if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable || document.querySelector("dialog[open]")) return;
+	if (e.key === "+" || e.key === "=") stepReportZoom(1);
+	else if (e.key === "-") stepReportZoom(-1);
+	else if (e.key === "0") setReportZoom(100);
+	else return;
+	e.preventDefault();
+});
+hooks.shortcuts.push([[["+"], ["\u2212"]], "In a report: larger or smaller (not saved)"]);
+hooks.shortcuts.push([[["0"]], "In a report: back to 100%"]);
 // ← Back goes to the place the report was opened from (a project's Pages, the search), else where the board opens.
 let reportFrom = "";
 defineView({
@@ -12,6 +54,7 @@ defineView({
 		return showReport(p.id, p.v);
 	},
 	hide() {
+		setReportZoom(100);
 		state.report = null;
 		frame.removeAttribute("src");
 		delete frame.dataset.src;
@@ -24,6 +67,7 @@ async function showReport(id, v) {
 	let r;
 	try { r = await api(`/api/reports/${id}`); } catch { return go("", { replace: true }); }
 	if (router.view?.name !== "report") return; // left while it loaded
+	if (state.report?.id !== r.id) setReportZoom(100); // another report starts at 100%; another version of this one keeps its level
 	state.report = r;
 	state.reportV = v;
 	const shown = v ?? r.version;
