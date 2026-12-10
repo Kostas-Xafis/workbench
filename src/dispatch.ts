@@ -29,7 +29,7 @@ import { deliverQueued, pendingPermissions } from "./live";
 
 export { AGENT_COMMAND };
 export type RunStatus = "running" | "done" | "failed" | "stopped";
-export type RunKind = "run" | "land";
+export type RunKind = "run" | "land" | "explain";
 export type Run = {
 	id: number;
 	item_id: number;
@@ -48,7 +48,9 @@ export type Run = {
 	cwd: string;
 	/** The run whose session this one continues (POST /api/runs/:id/continue); null for a fresh session. */
 	continues: number | null;
-	/** "run": work on the item (Run, Answer & send, Continue). "land": merge a done item's branch (Merge it, startLand). */
+	/** "run": work on the item (Run, Answer & send, Continue). "land": merge a done item's branch (Merge it, startLand).
+	 * "explain": tell you what the item is and what it asks of you (Explain this); it changes nothing, and the board
+	 * leaves the item as it is when it ends. */
 	kind: RunKind;
 	/** `claude://resume?session=…`, which opens the session in Claude Desktop on whatever computer the page is on
 	 * (it imports it there); '' while it runs, or with no session. Not a column: getRun and listRuns add it. */
@@ -158,7 +160,12 @@ export function listRuns(db: Db, { item, limit = 20 }: { item?: number; limit?: 
 		db.query(`SELECT ${COLS} FROM ${FROM} ${item ? "WHERE r.item_id = $item" : ""} ORDER BY r.id DESC LIMIT $limit`).all({ limit, ...(item ? { item } : {}) }) as Run[]
 	).map(withLink);
 }
-export const latestRun = (db: Db, item: number) => listRuns(db, { item, limit: 1 })[0];
+/** The newest run that worked on the item (or merged it). An explanation isn't one: it says nothing of how the work
+ * goes, so what reads this (restart, stuck, autopilot, `wb show`) never takes a failed one for failed work. */
+export const latestRun = (db: Db, item: number) => {
+	const r = db.query(`SELECT ${COLS} FROM ${FROM} WHERE r.item_id = ? AND r.kind != 'explain' ORDER BY r.id DESC LIMIT 1`).get(item) as Run | null;
+	return r ? withLink(r) : undefined;
+};
 export const liveRuns = (db: Db) => running(db);
 const running = (db: Db) => (db.query(`SELECT ${COLS} FROM ${FROM} WHERE r.ended_at IS NULL ORDER BY r.id`).all() as Run[]).map(withLink);
 
@@ -249,6 +256,27 @@ export function resumeCommand(command: string): string {
 		const at = print >= 0 ? print : out.findIndex((w) => !(w.plain && /^\w+=/.test(w.raw))) + 1;
 		if (at <= 0) return "";
 		out.splice(at, 0, ...resume);
+	}
+	return out.map((w) => w.raw).join(" ");
+}
+/**
+ * The start command without a git worktree of its own (`-w` / `--worktree` with its name, and `--tmux`, as
+ * resumeCommand drops them): what an explanation runs with, since it changes nothing and a worktree per question
+ * would only pile up. The command as it is when it has none, or can't be split safely.
+ */
+export function noWorktree(command: string): string {
+	const words = shellWords(command);
+	if (!words?.length || !inWorktree(command)) return command;
+	const out: Word[] = [];
+	for (let n = 0; n < words.length; n++) {
+		const w = words[n];
+		const next = words[n + 1];
+		if (w.plain && (w.text === "-w" || w.text === "--worktree")) {
+			if (next && !next.text.startsWith("-")) n++;
+			continue;
+		}
+		if (/^(-w|--worktree|--tmux)=/.test(w.raw) || (w.plain && w.text === "--tmux")) continue;
+		out.push(w);
 	}
 	return out.map((w) => w.raw).join(" ");
 }
@@ -444,8 +472,9 @@ export function commandWith(command: string, choices: Choices): string {
 
 /**
  * Whether the computer helper may run `command` as `base`, a command it allowed: it is exactly base (or the continue
- * command made from it, resumeCommand) with `choices` in it, and none of them is Bypass permissions (SAFE_MODES).
- * So a model, an effort or a safe mode chosen on the cloud board needs no new OK on the computer, and nothing else does.
+ * command made from it, resumeCommand, or base without its worktree, noWorktree: an explanation) with `choices` in
+ * it, and none of them is Bypass permissions (SAFE_MODES). So a model, an effort or a safe mode chosen on the cloud
+ * board needs no new OK on the computer, and nothing else does.
  */
 export function madeFrom(base: string, command: string, choices: unknown = {}, live: unknown = {}): boolean {
 	let c: Choices;
@@ -456,7 +485,7 @@ export function madeFrom(base: string, command: string, choices: unknown = {}, l
 	}
 	if (c.mode !== undefined && !SAFE_MODES.includes(c.mode)) return false;
 	const l = checkLive(live);
-	return [base, resumeCommand(base)].some((b) => {
+	return [base, resumeCommand(base), noWorktree(base)].some((b) => {
 		const made = b ? withChoices(b, c) : undefined;
 		return made !== undefined && withLive(made, l) === command;
 	});
@@ -539,6 +568,7 @@ export function runLine(r: Run): string {
 		`#${r.id} ${r.status}`,
 		r.continues && `continues #${r.continues}`,
 		r.kind === "land" && "merging the branch",
+		r.kind === "explain" && "explaining it",
 		`started ${r.started_at.slice(0, 16)} UTC from ${r.started_from}`,
 		`${r.ended_at ? "" : "for "}${minutes(end - fromSql(r.started_at).getTime())}`,
 		r.uses,
@@ -591,15 +621,31 @@ const folderOf = (db: Db, slug: string) => {
 	return p?.path && places.has(p.path) ? p.path : "";
 };
 
+/** The kinds of your own items an agent can take over and work (Run with an agent): the rest are asks, which you
+ * answer, and checks and setup steps, which were filed because only you can do them. */
+export const TAKE_KINDS = ["task", "bug", "idea"];
+/** Whether Run with an agent applies to the item (`take`): one of yours an agent can work, or an idea, which
+ * becomes a task on the way. An agent's own task doesn't need it. */
+export const takes = (i: Pick<Item, "owner" | "kind">) => (i.owner === "kostas" ? TAKE_KINDS.includes(i.kind) : i.kind === "idea");
+
 /** Why this item can't get an agent (its state, its folder, a run on it), or undefined. `answering`: it's an ask
- * of Kostas's that the same call answers first, so it is checked as it will be once handed back. */
-export function itemRefusal(db: Db, i: Item, answering = false): string | undefined {
+ * of Kostas's that the same call answers first, so it is checked as it will be once handed back. `taking`: the same
+ * call hands it to the agent first (takeItem), so it is checked as the agent's to-do it will be. */
+export function itemRefusal(db: Db, i: Item, answering = false, taking = false): string | undefined {
 	const name = yourName(db);
 	if (i.status === "done" || i.status === "dropped") return `wb-${i.ref} is ${i.status}`;
 	if (answering) {
 		if (i.owner !== "kostas" || !ASK_KINDS.includes(i.kind)) return `wb-${i.ref} isn't a decision, review or notice waiting on ${name}`;
+	} else if (taking && takes(i)) {
+		// Yours in any open state, or an agent's idea not yet begun: it starts as a to-do either way.
+		if (i.owner === "agent" && i.status !== "todo") return `wb-${i.ref} is ${i.status} already`;
 	} else {
-		if (i.owner === "kostas") return `wb-${i.ref} waits on ${name}: answer it first (Answer & send does both)`;
+		if (i.owner === "kostas")
+			return ASK_KINDS.includes(i.kind)
+				? `wb-${i.ref} waits on ${name}: answer it first (Answer & send does both)`
+				: TAKE_KINDS.includes(i.kind)
+					? `wb-${i.ref} is ${name}'s own: Run with an agent hands it over first (wb run --take)`
+					: `wb-${i.ref} is a ${i.kind} only ${name} can do: Explain this walks through it (wb run --explain)`;
 		if (i.kind === "idea") return `wb-${i.ref} is an idea: make it a task first`;
 		// Restart: an item whose last run failed or was stopped, or that sat "doing" for days, can get a fresh agent
 		// (the live-run check below still holds). Else it's work in progress, or it waits on something.
@@ -609,6 +655,25 @@ export function itemRefusal(db: Db, i: Item, answering = false): string | undefi
 	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
 	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
 	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id})`;
+}
+
+/** Why this item can't be explained now, or undefined: any open item can, whoever has it and however far along it
+ * is, while no agent runs on it (that one can be asked instead). */
+export function explainRefusal(db: Db, i: Item): string | undefined {
+	if (i.status === "done" || i.status === "dropped") return `wb-${i.ref} is ${i.status}`;
+	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
+	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
+	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id}): ask it, or wait for it to end`;
+}
+
+/** Hands one of your items to the agent as a to-do, an idea as a task (Run with an agent, before the run starts). */
+function takeItem(db: Db, i: Item, by: string) {
+	const patch = { ...(i.owner === "kostas" ? { owner: "agent" as const, status: "todo" as const } : {}), ...(i.kind === "idea" ? { kind: "task" as const } : {}) };
+	db.transaction(() => {
+		// As when it's given back (queue.ts): a deferral or a deadline was yours, and ends with your turn.
+		db.query("UPDATE items SET decide_by = NULL, deferred_until = NULL WHERE id = ?").run(i.id);
+		updateItem(db, i.id, patch, by, i.owner === "kostas" ? "Handed to an agent to work on" : "An agent works on it: the idea is a task now");
+	})();
 }
 
 /** Whether a doing or waiting item may get a fresh agent anyway: its last run ended failed or stopped (a waiting one
@@ -657,6 +722,22 @@ export function runPrompt(db: Db, i: Pick<Item, "ref" | "title">, command = limi
 2. Do it, by this project's own rules (its CLAUDE.md or AGENTS.md).
 3. Done: finish_item with a note on what changed and where (commit, branch). Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
 Without the MCP server, the wb command does the same: wb show, wb start, wb done, wb wait.`;
+}
+/** What an explaining agent is told (Explain this): read the item and what it names, change nothing, and reply
+ * with what it is and what it asks of you. The board files the reply on the item (endRun). */
+export function explainPrompt(db: Db, i: Pick<Item, "ref" | "title">): string {
+	const name = yourName(db);
+	return `Explain wb-${i.ref} (${i.title}) from the workbench to ${name}, who is looking at it on the board, maybe on a phone, and needs a refresher before doing anything about it: ${name} has several projects going and doesn't remember the details. Nobody watches this session, so don't ask questions here.
+1. Read it with the wb MCP server's get_item: its body, answer, notes and pictures, and the items it waits on or blocks. Look at the code, commits and documents it names, as far as it takes to be sure of what you say.
+2. Change nothing: no file edits, no commits, no new items, and leave this item as it is (no start_item, finish_item, wait_item or add_note).
+3. Reply with the explanation and nothing else: the board puts your reply on the item as a note. Plain words and short sentences, readable on a phone without the repository: no internal codes, and no file paths unless ${name} has to type them. In this order, skipping what doesn't apply:
+   - What this is, in one or two sentences, and what larger piece of work it belongs to.
+   - Where it stands: who has it now, what happened last, what it waits on.
+   - What ${name} has to do next, as numbered steps when there are steps, and roughly how long it takes. If there's nothing to do, say so and who has it.
+   - For a decision: each option in one line with what follows from it, then which one you'd pick and why.
+   - Anything in the item that's out of date or doesn't match the code any more.
+   Keep it under 250 words unless the steps need more.
+Without the MCP server, the wb command reads the same: wb show wb-${i.ref}.`;
 }
 /** Whether a run's command gives the agent a git worktree of its own (Claude Code's -w / --worktree). */
 export const inWorktree = (command: string) => /(^|\s)(-w|--worktree)(?=\s|=|$)/.test(command);
@@ -720,21 +801,32 @@ export async function startRun(
 	db: Db,
 	itemId: number,
 	from: From,
-	how: { answer?: string | string[]; object?: string; choices?: Choices } = {},
+	how: { answer?: string | string[]; object?: string; choices?: Choices; take?: boolean; explain?: boolean } = {},
 ): Promise<Run> {
 	let i = getItem(db, itemId);
 	if (!i) throw new Error(`no item #${itemId}`);
 	const answering = how.answer !== undefined || how.object !== undefined;
+	if (how.explain) {
+		if (answering || how.take) throw new Error("an explanation changes nothing: start it without an answer");
+		return startExplain(db, itemId, from, how.choices);
+	}
+	if (how.take && answering) throw new Error("answer it, or hand it to an agent: not both");
+	// Only where it applies: an agent's own to-do starts as it always did.
+	const taking = !!how.take && takes(i);
 	const once = checkChoices(how.choices);
 	const no = await startRefusal(db, from);
 	if (no) throw new Error(no.why);
 	// Checked again with nothing awaited from here to the insert, so two clicks at once can't both get through.
 	i = getItem(db, itemId)!;
-	const now = countRefusal(db, from)?.why ?? itemRefusal(db, i, answering);
+	const now = countRefusal(db, from)?.why ?? itemRefusal(db, i, answering, taking);
 	if (now) throw new Error(now);
 	const base = limits(db).command;
 	// Before the ask is answered: a command that can't take the choices refuses the run, and answers nothing.
 	const command = commandWith(base, runChoices(db, i, once));
+	if (taking) {
+		takeItem(db, i, from.by ?? "kostas");
+		i = getItem(db, itemId)!;
+	}
 	if (how.answer !== undefined) i = resolveAsk(db, itemId, { answer: how.answer }, from.by ?? "kostas")!;
 	else if (how.object !== undefined) {
 		if (i.kind === "decision") throw new Error("answer a decision instead");
@@ -759,6 +851,37 @@ export async function startRun(
 	const how2 = `run #${id}${pilot ? "" : `, from ${from.label}`}${uses ? `, with ${uses}` : ""}`;
 	const started = pilot ? "Agent started by autopilot" : "Agent started";
 	addNote(db, i.id, again ? `${pilot ? "Agent restarted by autopilot" : "Agent restarted"} (${how2}): run #${again.id} had ${again.status === "failed" ? "failed" : "been stopped"}` : `${started} (${how2})`, "workbench");
+	return getRun(db, id)!;
+}
+
+/**
+ * Explain this: a run of kind "explain" on any open item, yours or an agent's, whose job is to say what the item is
+ * and what it asks of you (explainPrompt). The same limits, command and launcher as Run. It changes nothing: the
+ * item keeps its owner and status, and when it ends its reply goes on the item as a note (endRun).
+ */
+async function startExplain(db: Db, itemId: number, from: From, choices?: Choices): Promise<Run> {
+	const once = checkChoices(choices);
+	const no = await startRefusal(db, from);
+	if (no) throw new Error(no.why);
+	// Checked again with nothing awaited from here to the insert, as in startRun.
+	const i = getItem(db, itemId)!;
+	const now = countRefusal(db, from)?.why ?? explainRefusal(db, i);
+	if (now) throw new Error(now);
+	const base = limits(db).command;
+	const picked = runChoices(db, i, once);
+	// In the project's folder itself: it only reads, so it gets no worktree (and leaves none behind).
+	const command = commandWith(noWorktree(base), picked);
+	const session = crypto.randomUUID();
+	const id = await launchNew(db, i, from, {
+		session: command.includes("WB_SESSION") ? session : "",
+		command,
+		cwd: folderOf(db, i.project),
+		...madeOf(base, command, picked),
+		kind: "explain",
+		vars: { WB_PROMPT: explainPrompt(db, i), WB_SESSION: session },
+	});
+	const uses = chosen(base, command);
+	addNote(db, i.id, `Agent asked to explain it (run #${id}, from ${from.label}${uses ? `, with ${uses}` : ""})`, "workbench");
 	return getRun(db, id)!;
 }
 
@@ -890,8 +1013,13 @@ export async function startLand(db: Db, itemId: number, from: From, branch: (i: 
 }
 
 /** What a continuation is told: the message, and that nobody watches (as runPrompt says for a fresh one). */
-export function continuePrompt(db: Db, i: Pick<Item, "ref">, message: string): string {
+export function continuePrompt(db: Db, i: Pick<Item, "ref">, message: string, kind: RunKind = "run"): string {
 	const name = yourName(db);
+	// A question on an explanation: answered the same way, with nothing changed.
+	if (kind === "explain")
+		return `${message}
+
+(${name} asks this from the workbench board, on wb-${i.ref}, after your explanation. Nobody watches this session. Reply with the answer and nothing else, in plain words: the board puts your reply on the item as a note. As before, change nothing: no file edits, no commits, and leave the item as it is.)`;
 	return `${message}
 
 (${name} sent this from the workbench board, on wb-${i.ref}. Nobody watches this session: put any question on the board, and finish_item or wait on what you need as before.)`;
@@ -928,10 +1056,12 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 		folder,
 		resume: r.session,
 		continues: r.id,
+		// A question on an explanation is one too: the item stays as it is when it ends.
+		...(r.kind === "explain" ? { kind: "explain" as const } : {}),
 		// A continue command made from the start command: the computer helper allows it as that one (helper.ts); with
 		// choices in it, as the command they were put in (madeFrom).
 		...(derived ? { base: l.command, choices } : command !== l.continueCommand ? { base: l.continueCommand, choices } : {}),
-		vars: { WB_PROMPT: continuePrompt(db, i, text), WB_RESUME: r.session, WB_SESSION: r.session },
+		vars: { WB_PROMPT: continuePrompt(db, i, text, r.kind), WB_RESUME: r.session, WB_SESSION: r.session },
 	});
 	db.query("INSERT OR REPLACE INTO run_events (run_id, n, at, kind, text, data) VALUES (?, 0, datetime('now'), 'message', ?, ?)").run(
 		id,
@@ -1545,12 +1675,19 @@ export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error
 		}${moved && status === "stopped" ? ": it carries on there" : ""}`,
 		"workbench",
 	);
+	// An explanation: what it said is the item's from now on, where a phone shows it too. It worked on nothing, so the
+	// item stays where it is.
+	if (done.kind === "explain") {
+		if (status === "done" && l.result.trim()) addNote(db, r.item_id, l.result.trim().slice(0, EXPLAIN_MAX), "agent");
+	}
 	// Moved: the work goes on in Claude Desktop, so the item stays as the agent left it.
-	if (!moved) unpark(db, r.item_id, r.id);
+	else if (!moved) unpark(db, r.item_id, r.id);
 	// Messages that waited for it to end (live.ts): its session goes on with them, or they're noted when it broke.
 	void deliverQueued(db, r.id).catch((e) => console.error(`agents: run #${r.id}'s queued message: ${(e as Error).message}`));
 }
 
+/** The most of an explanation that goes on the item (it was asked for 250 words). */
+const EXPLAIN_MAX = 12000;
 /** After a run: an item it left doing, or waiting on nothing, would sit there with nobody to bring it back (nobody
  * watched the run). It goes back to to-do, where Run is, with why in its history. */
 function unpark(db: Db, itemId: number, runId: number) {
@@ -1688,7 +1825,7 @@ export async function sendUnblocked(db: Db, now = new Date()): Promise<Run[]> {
 		.query(
 			`SELECT n.item_id AS id, MAX(n.at) AS at FROM notes n JOIN items i ON i.id = n.item_id
 			WHERE n.author = 'workbench' AND n.text LIKE 'Unblocked:%' AND n.at >= ? AND i.owner = 'agent' AND i.status = 'todo'
-			AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = n.item_id AND r.started_at >= n.at)
+			AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = n.item_id AND r.started_at >= n.at AND r.kind != 'explain')
 			GROUP BY n.item_id ORDER BY MIN(n.id)`,
 		)
 		.all(since) as { id: number; at: string }[];

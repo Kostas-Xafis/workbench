@@ -17,18 +17,19 @@ function linkGroups() {
 	}
 	return groups;
 }
-const inScope = (r) => state.project ? r.project === state.project : !isArchived(r.project);
+const inScope = (r, project = state.project) => project ? r.project === project : !isArchived(r.project);
 function reportOrder(slug) {
 	try { return JSON.parse(state.allProjects.find((p) => p.slug === slug)?.report_order || "[]"); } catch { return []; }
 }
 // A project's report groups as { label, grp, project, reports }: in the order set for them (the rest after those, by
 // name), reports without a group last. Under "All", project by project. Archived day pages aren't in here.
-function reportGroups() {
+// `project`: whose ("" for every project's, whatever project shows: the phone's Pages sheet, nav.js).
+function reportGroups(project = state.project) {
 	const groups = new Map();
 	for (const r of state.reports) {
-		if (!inScope(r) || r.archived) continue;
+		if (!inScope(r, project) || r.archived) continue;
 		const key = JSON.stringify([r.project, r.grp]);
-		if (!groups.has(key)) groups.set(key, { label: [!state.project ? projectName(r.project) : "", r.grp].filter(Boolean).join(" · "), grp: r.grp, project: r.project, reports: [] });
+		if (!groups.has(key)) groups.set(key, { label: [!project ? projectName(r.project) : "", r.grp].filter(Boolean).join(" · "), grp: r.grp, project: r.project, reports: [] });
 		groups.get(key).reports.push(r);
 	}
 	// Day pages newest first (by name, day-YYYY-MM-DD), not by title.

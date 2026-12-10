@@ -13,6 +13,10 @@ import {
 	places,
 	cleanEvents,
 	endRun,
+	explainPrompt,
+	explainRefusal,
+	madeFrom,
+	noWorktree,
 	save,
 	continueCommand,
 	continueRun,
@@ -238,8 +242,10 @@ describe("dispatch", () => {
 		}
 	});
 
-	test("a phone starts nothing unless allowed; it can still answer", async () => {
+	test("a phone starts nothing once that's turned off; it can still answer", async () => {
 		await clear();
+		expect(await startRefusal(db, phone)).toBeUndefined();
+		set({ "agents.phone": false });
 		expect((await startRefusal(db, phone))?.why).toContain("only from this computer");
 		const d = addItem(db, { title: "Pick", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
 		expect(startRun(db, d, phone, { answer: "B" })).rejects.toThrow("only from this computer");
@@ -777,7 +783,9 @@ describe("continuing a session", () => {
 		set({ "agents.on": false });
 		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("doesn't start agents");
 		set({ "agents.on": true });
+		set({ "agents.phone": false });
 		expect(continueRun(db, r.id, "more", phone)).rejects.toThrow("only from this computer");
+		set({ "agents.phone": null });
 		set({ "agents.per-day": 1 });
 		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("the most per day");
 		set({ "agents.per-day": 50 });
@@ -863,6 +871,149 @@ describe("restarting an item", () => {
 		expect(itemRefusal(db, getItem(db, hand)!)).toBeUndefined();
 		const r = await ended((await startRun(db, hand, here)).id);
 		expect(r.status).toBe("done");
+	});
+});
+
+describe("one of your own items, handed to an agent", () => {
+	test("a task, a bug or an idea of yours: it becomes the agent's to-do, then the run starts", async () => {
+		await clear();
+		set({ "agents.command": cmd(`FAKE_OUT=${join(dir, "take.txt")}`), "agents.at-once": 5 });
+		const mine = addItem(db, { title: "Tidy the logs", project: "repo", owner: "kostas", status: "doing" });
+		// Plain Run still says why not, and what does it.
+		expect(startRun(db, mine, here)).rejects.toThrow("Run with an agent hands it over first");
+		expect(getItem(db, mine)!.owner).toBe("kostas");
+		const r = await startRun(db, mine, here, { take: true });
+		const i = getItem(db, mine)!;
+		expect([i.owner, i.status, i.kind]).toEqual(["agent", "todo", "task"]);
+		expect(i.notes.map((n) => n.text).join("\n")).toContain("Handed to an agent to work on");
+		expect(i.notes.at(-1)!.text).toBe(`Agent started (run #${r.id}, from this computer)`);
+		await ended(r.id);
+		expect(readFileSync(join(dir, "take.txt"), "utf8")).toContain("Work on wb-");
+		// An idea, yours or an agent's, is a task once an agent works it.
+		const idea = addItem(db, { title: "Maybe a dark theme", project: "repo", owner: "kostas", kind: "idea" });
+		await ended((await startRun(db, idea, here, { take: true })).id);
+		expect([getItem(db, idea)!.owner, getItem(db, idea)!.kind]).toEqual(["agent", "task"]);
+		const theirs = task("An agent's idea", { kind: "idea" });
+		expect(startRun(db, theirs, here)).rejects.toThrow("is an idea");
+		await ended((await startRun(db, theirs, here, { take: true })).id);
+		expect(getItem(db, theirs)!.kind).toBe("task");
+	});
+
+	test("not what only you can do, not with an answer, and nothing changes when the run can't start", async () => {
+		await clear();
+		const check = addItem(db, { title: "Try it on the phone", project: "repo", owner: "kostas", kind: "check" });
+		expect(startRun(db, check, here, { take: true })).rejects.toThrow("only");
+		expect(getItem(db, check)!.owner).toBe("kostas");
+		const ask = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
+		expect(startRun(db, ask, here, { take: true })).rejects.toThrow("answer it first");
+		expect(startRun(db, ask, here, { take: true, answer: "A" })).rejects.toThrow("not both");
+		expect(getItem(db, ask)!.answer).toBe("");
+		// An agent's own to-do takes no handing over: the flag is ignored there.
+		const t = task("Theirs already");
+		const r = await startRun(db, t, here, { take: true });
+		expect(getItem(db, t)!.notes.map((n) => n.text).join("\n")).not.toContain("Handed");
+		await ended(r.id);
+		// Refused by a limit: it stays yours.
+		set({ "agents.at-once": 1, "agents.command": cmd("FAKE_SLEEP=20") });
+		const going = await startRun(db, task("Busy"), here);
+		const mine = addItem(db, { title: "Later", project: "repo", owner: "kostas" });
+		expect(startRun(db, mine, here, { take: true })).rejects.toThrow("the most at once");
+		expect(getItem(db, mine)!.owner).toBe("kostas");
+		await stopRun(db, going.id);
+		set({ "agents.at-once": null, "agents.command": cmd() });
+	});
+});
+
+describe("Explain this", () => {
+	test("any open item, whoever has it: nothing about it changes, and what the agent said is a note on it", async () => {
+		await clear();
+		set({ "agents.command": cmd(`FAKE_OUT=${join(dir, "explain.txt")}`), "agents.at-once": 5 });
+		const check = addItem(db, { title: "Try the pairing on a phone", project: "repo", owner: "kostas", kind: "check", status: "doing" });
+		const before = getItem(db, check)!;
+		const run = await startRun(db, check, here, { explain: true });
+		expect(run.kind).toBe("explain");
+		expect(getItem(db, check)!.notes.at(-1)!.text).toBe(`Agent asked to explain it (run #${run.id}, from this computer)`);
+		const r = await ended(run.id);
+		expect(r.status).toBe("done");
+		const prompt = readFileSync(join(dir, "explain.txt"), "utf8");
+		expect(prompt).toContain(`Explain wb-${before.ref} (Try the pairing on a phone)`);
+		expect(prompt).toContain("Change nothing");
+		expect(prompt).toBe(explainPrompt(db, before));
+		const after = getItem(db, check)!;
+		// Still yours, still doing: a work run would have put a "doing" item back in to-do.
+		expect([after.owner, after.status, after.kind]).toEqual(["kostas", "doing", "check"]);
+		const said = after.notes.find((n) => n.author === "agent");
+		expect(said?.text).toBe("All done.");
+		// It isn't the item's work: nothing reads it as its latest run.
+		expect(latestRun(db, check)).toBeUndefined();
+		// A decision of yours, a waiting item, an agent's item in progress: all the same.
+		const ask = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
+		await ended((await startRun(db, ask, here, { explain: true })).id);
+		expect(getItem(db, ask)!.answer).toBe("");
+		const theirs = task("In progress", { status: "doing" });
+		await ended((await startRun(db, theirs, here, { explain: true })).id);
+		expect(getItem(db, theirs)!.status).toBe("doing");
+	});
+
+	test("it gets no worktree: the start command without -w, which the computer helper takes as the one it allowed", async () => {
+		await clear();
+		expect(noWorktree(AGENT_COMMAND)).toBe(AGENT_COMMAND.replace(" -w", ""));
+		expect(noWorktree('claude -p "$WB_PROMPT" --worktree fix --tmux --verbose')).toBe('claude -p "$WB_PROMPT" --verbose');
+		expect(noWorktree("claude -p x")).toBe("claude -p x");
+		// Not split safely: left as it is.
+		expect(noWorktree("cd x && claude -w -p y")).toBe("cd x && claude -w -p y");
+		expect(madeFrom(AGENT_COMMAND, noWorktree(AGENT_COMMAND))).toBe(true);
+		expect(madeFrom(AGENT_COMMAND, noWorktree(AGENT_COMMAND).replace("claude", "claude --model opus"), { model: "opus" })).toBe(true);
+		expect(madeFrom(AGENT_COMMAND, `${noWorktree(AGENT_COMMAND)} --dangerously-skip-permissions`)).toBe(false);
+		const args = join(dir, "explain-args.txt");
+		set({ "agents.command": `${cmd(`FAKE_ARGS=${args}`)} -w` });
+		const t = task("Where does it run");
+		const r = await ended((await startRun(db, t, here, { explain: true })).id);
+		expect(readFileSync(args, "utf8")).not.toContain(" -w");
+		expect(r.cwd).toBe(folder);
+		// A work run on the same command still gets its own.
+		const w = await ended((await startRun(db, t, here)).id);
+		expect(w.cwd).toContain(".claude/worktrees/");
+		set({ "agents.command": cmd() });
+	});
+
+	test("a failed one doesn't make the item's work look broken; a question on it carries on the same way", async () => {
+		await clear();
+		set({ "agents.command": cmd("FAKE_EXIT=1") });
+		const t = task("Being built", { status: "doing" });
+		const failed = await ended((await startRun(db, t, here, { explain: true })).id);
+		expect(failed.status).toBe("failed");
+		expect(getItem(db, t)!.notes.some((n) => n.author === "agent")).toBe(false);
+		// Not restartable for it: the work itself didn't fail.
+		expect(itemRefusal(db, getItem(db, t)!)).toContain("being worked on already");
+		set({ "agents.command": cmd(`FAKE_OUT=${join(dir, "ask.txt")}`) });
+		const first = await ended((await startRun(db, t, here, { explain: true })).id);
+		const more = await continueRun(db, first.id, "And how long will it take?", here);
+		expect(more.kind).toBe("explain");
+		await ended(more.id);
+		expect(readFileSync(join(dir, "ask.txt"), "utf8")).toContain("after your explanation");
+		const i = getItem(db, t)!;
+		expect(i.status).toBe("doing");
+		expect(i.notes.filter((n) => n.author === "agent")).toHaveLength(2);
+	});
+
+	test("refused: a finished item, one an agent runs on, an answer along with it, and the limits", async () => {
+		await clear();
+		set({ "agents.command": cmd("FAKE_SLEEP=20"), "agents.at-once": 2 });
+		const done = task("Shipped", { status: "done" });
+		expect(explainRefusal(db, getItem(db, done)!)).toContain("is done");
+		const t = task("Running");
+		const going = await startRun(db, t, here);
+		expect(startRun(db, t, here, { explain: true })).rejects.toThrow("ask it, or wait");
+		const ask = addItem(db, { title: "Pick", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
+		expect(startRun(db, ask, here, { explain: true, answer: "A" })).rejects.toThrow("changes nothing");
+		expect(getItem(db, ask)!.answer).toBe("");
+		// It counts as a run: at-once holds for it too.
+		const one = await startRun(db, ask, here, { explain: true });
+		expect(startRun(db, task("Third"), here, { explain: true })).rejects.toThrow("the most at once");
+		await stopRun(db, going.id);
+		await stopRun(db, one.id);
+		set({ "agents.at-once": null, "agents.command": cmd() });
 	});
 });
 

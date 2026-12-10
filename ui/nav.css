@@ -45,10 +45,15 @@
 
 /* The phone's bar and its sheets; hidden on a computer. */
 #tabbar { display: none; }
-dialog.nav-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; max-height: 75dvh; }
+/* A long sheet (Pages) scrolls inside itself, and the view behind it stays where it was. */
+dialog.nav-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; max-height: 75dvh; overflow-y: auto; overscroll-behavior: contain; }
 .nav-sheet-in { padding: var(--sp-2) var(--sp-3) calc(var(--sp-4) + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: var(--sp-1); }
-.nav-sheet .nav-row { font-size: var(--fs-14); padding: 10px var(--sp-2); }
+.nav-sheet .nav-row { font-size: var(--fs-14); padding: 10px var(--sp-2); min-height: 40px; }
 .nav-sheet .nav-label { padding-top: var(--sp-2); }
+/* The Pages sheet: each project's logo and name over its reports, a report with how long ago it changed. */
+.nav-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-2) var(--sp-1); font-size: var(--fs-14); font-weight: 600; }
+.nav-age { flex: none; font-size: var(--fs-12); font-weight: 400; color: var(--muted); }
+.nav-ic span.rep-ic { display: grid; place-items: center; font-size: var(--fs-14); line-height: 1; }
 
 /* Narrower windows: icons only, with their tooltips; a count becomes a dot on the icon. */
 @media (min-width: 761px) and (max-width: 1100px) {
@@ -63,7 +68,7 @@ dialog.nav-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius
 		box-shadow: 0 0 0 1px var(--line); display: grid; place-items: center; font-size: var(--fs-11); line-height: 1; }
 }
 
-/* Phones: no column; a bar at the bottom with the views' entries, Projects and More. */
+/* Phones: no column; a bar at the bottom with the views' entries, Projects, Pages and More. */
 @media (max-width: 760px) {
 	body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 	#nav { display: none; }

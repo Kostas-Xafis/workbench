@@ -48,8 +48,10 @@ export function removeDevice(db: Db, id: string): boolean {
 	return db.query("DELETE FROM devices WHERE id = ?").run(id.trim().toLowerCase()).changes > 0;
 }
 
-export function removeAllDevices(db: Db): number {
-	return db.query("DELETE FROM devices").run().changes;
+/** Removes every device but `keep`: the one that asks, when it is one itself (on the cloud board every asker is,
+ * computers too, and removing them all would leave nobody able to get in). */
+export function removeAllDevices(db: Db, keep = ""): number {
+	return db.query("DELETE FROM devices WHERE id != ?").run(keep).changes;
 }
 
 /** A new device and its token. The token is returned once, here, and never stored. */

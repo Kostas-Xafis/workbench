@@ -212,7 +212,7 @@ export class Board extends DurableObject<Env> {
 			return this.push.route(req, path, device.id, this.host.boardOnly(req, srv));
 		}
 		if (path.startsWith("/api/sync/")) {
-			const res = await this.sync(req, url);
+			const res = await this.sync(req, url, this.host.gate.device(req, srv)?.id ?? "");
 			// A `wb` command (cloudcli.ts) is a write like any other. A board moved in or out isn't news: compare the
 			// next write with it, not with the board before.
 			if (path === "/api/sync/cli") this.pushAfter(this.host.gate.device(req, srv)?.id ?? null);
@@ -381,7 +381,7 @@ export class Board extends DurableObject<Env> {
 	}
 
 	/** Moving a board up and down (src/sync.ts). Only a tool with its token in a header, never a page. */
-	private async sync(req: Request, url: URL) {
+	private async sync(req: Request, url: URL, device: string) {
 		if (!/^Bearer\s/i.test(req.headers.get("authorization") ?? "") || req.headers.get("origin"))
 			return json({ error: "sync takes a device token in an Authorization header" }, 403);
 		const db = this.db;
@@ -423,7 +423,7 @@ export class Board extends DurableObject<Env> {
 				return json(resealSources(db, currentKeyring(), givenKeyring(key), false));
 			}
 			// `wb` over the network: the board's own command code runs here (cloudcli.ts).
-			if (what === "cli" && req.method === "POST") return await runCloudCli(db, req, url.origin);
+			if (what === "cli" && req.method === "POST") return await runCloudCli(db, req, url.origin, device);
 			return json({ error: "no such sync call" }, 404);
 		} catch (e) {
 			return json({ error: (e as Error).message }, 400);

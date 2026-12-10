@@ -61,16 +61,19 @@ function pvPhones() {
 			control: `<button type="button" class="primary sm" data-phones="pair"${phones.busy ? " disabled" : ""}>Pair a phone</button>`,
 		}));
 	const list = info.devices;
+	// The device this page is on (the cloud board: every browser and computer is one) stays: it's never removed here.
+	const others = list.filter((d) => d.id !== info.me);
 	rows.push(optRow({
 		label: `Paired phones${list.length ? ` <span class="pv-count">${list.length}</span>` : ""}`,
 		hint: "Each one can open and change the board until you remove it. Removing one stops it at once.",
-		control: list.length > 1 ? `<button type="button" class="ghost sm danger" data-phones="remove-all">Remove all</button>` : "",
+		control: others.length > 1 ? `<button type="button" class="ghost sm danger" data-phones="remove-all">${info.me ? "Remove all others" : "Remove all"}</button>` : "",
 	}));
 	if (!list.length) rows.push(`<div class="so-wide set-empty">No phones paired yet.</div>`);
 	for (const d of list)
 		rows.push(`<div class="so-wide ph-dev"><div class="ph-dev-main"><b>${esc(d.name)}</b>
 			<small>Paired ${esc(ago(d.paired_at))} · last seen ${d.last_seen_at ? esc(ago(d.last_seen_at)) : "never"}${d.last_ip ? ` from ${esc(d.last_ip)}` : ""}</small></div>
-			<button type="button" class="ghost sm danger" data-phones="remove" data-id="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button></div>`);
+			${d.id === info.me ? `<span class="rd-muted" title="The device you're on can't remove itself: it would lock you out">This device</span>`
+				: `<button type="button" class="ghost sm danger" data-phones="remove" data-id="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button>`}</div>`);
 	return optFold("Phones", rows, { key: "set-data-phones", open: !!p, meta: !info.lan ? "Off" : list.length ? `${list.length} paired` : "None paired", note: "Under <code>--lan</code>, only phones paired here get in. Anything else on the network gets the pairing page and nothing more." });
 }
 
@@ -94,10 +97,11 @@ $("#settings-view").addEventListener("click", async (e) => {
 			phones.info = await api(`/api/devices/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
 			toast("Removed");
 		} else if (act === "remove-all") {
-			const n = phones.info?.devices.length ?? 0;
-			if (!(await confirmIn(b, { text: `Remove all ${n} phones? They stop reaching the board at once, and each has to pair again.`, yes: "Remove all", danger: true }))) return;
+			const me = phones.info?.me;
+			const n = (phones.info?.devices ?? []).filter((d) => d.id !== me).length;
+			if (!(await confirmIn(b, { text: `Remove ${me ? `the ${n} other devices` : `all ${n} phones`}? They stop reaching the board at once, and each has to pair again.${me ? " This device stays." : ""}`, yes: me ? "Remove all others" : "Remove all", danger: true }))) return;
 			phones.info = await api("/api/devices", { method: "DELETE" });
-			toast("Removed every phone");
+			toast(phones.info.me ? "Removed every other device" : "Removed every phone");
 		} else return;
 	} catch (err) { toast(err.message); }
 	phones.busy = false;
