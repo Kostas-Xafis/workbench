@@ -4,11 +4,13 @@
 // project (its logo, name and how many asks wait on Kostas there), a chip for each tracker at warn or worse, and at
 // the foot Settings, Usage, Vault and notifications (their markup is index.html's, their clicks the files that own
 // them). Between 760 and 1100 px it folds to icons, each with its tooltip. On a phone the bar at the bottom has the
-// entries, Projects (a sheet of them) and More (Settings, Usage, Vault, notifications).
+// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Settings, Usage, Vault,
+// notifications).
 // navCount(name, n, state): the count beside a view's entry ("inbox", "agents", …), in a state's colour ("yours",
 // "running", "stuck", "failed", "done", or nothing for neutral); 0, "" or null hides it.
 const NAV_IC = {
 	projects: '<rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1"/><rect x="9" y="9" width="4.75" height="4.75" rx="1"/>',
+	pages: '<path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8.25h4M6 10.75h4"/>',
 	more: '<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>',
 	settings: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>',
 	usage: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
@@ -80,29 +82,53 @@ function renderNav() {
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
 	const mine = state.projects.reduce((n, p) => n + navMine(p.slug), 0);
+	// A report highlights its project (the nav's row); in the bar it's a page, so one tab is current, not two.
+	const page = router.view?.name === "report";
 	paint($("#tabbar"), navEntries().map((v) => tab(`href="${esc(entryHref(v))}"`, navSvg(v.entry.icon ?? ""), v.entry.label, on === v.name, navN(navCounts.get(v.name)))).join("")
-		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", on?.startsWith("project:"), navN(mine ? { n: mine, st: "yours" } : null))
+		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", !page && on?.startsWith("project:"), navN(mine ? { n: mine, st: "yours" } : null))
+		+ tab('data-sheet="pages"', navSvg(NAV_IC.pages), "Pages", page)
 		+ tab('data-sheet="more"', navSvg(NAV_IC.more), "More", foot));
 	if (navSheet.open) navSheetFill(navSheet.dataset.what);
 }
 // The older name, from when the projects were a strip.
 const renderProjects = () => renderNav();
 
-/* The phone's sheets: Projects and More. */
+/* The phone's sheets: Projects, Pages and More. */
 const navSheet = document.createElement("dialog");
 navSheet.id = "nav-sheet";
 navSheet.className = "nav-sheet";
 document.body.append(navSheet);
+// A report as a row (pages.js has what it's drawn with): its icon (or the page glyph), its title, how long ago it changed.
+const navPageRow = (r) => `<a class="nav-row" href="${reportHref(r)}"${isCurrent(r) ? ' aria-current="page"' : ""}>
+	<span class="nav-ic">${reportMark(r) || navSvg(NAV_IC.pages)}</span><span class="nav-t">${esc(r.title)}</span><small class="nav-age">${esc(ago(r.updated_at).replace(" ago", ""))}</small></a>`;
+// Every project's reports, whatever project shows: project by project, each as on its Pages tab (its groups in its own
+// order, the days after the pages people wrote), except that pages without a group go first, right under the project,
+// where nobody takes them for the last group's.
+// Of a project's day pages, the newest two: the rest are on its Pages tab, and a week of them per project is a long sheet.
+const NAV_DAYS = 2;
+function navPages() {
+	const all = reportGroups(""), days = (g) => g.reports.every(isDay);
+	if (!all.length) return emptyState("No pages yet", "Agents publish them, such as a status, a plan or release notes, and each day with activity gets a page of what moved.");
+	return [...new Set(all.map((g) => g.project))].map((slug) => {
+		const p = state.projects.find((x) => x.slug === slug), gs = all.filter((g) => g.project === slug);
+		return `<div class="nav-head">${p ? `<span class="nav-ic">${logo(p)}</span>` : ""}<span class="nav-t">${esc(projectName(slug))}</span></div>
+			<div class="nav-list">${[...gs.filter((g) => !g.grp), ...gs.filter((g) => g.grp && !days(g)), ...gs.filter((g) => g.grp && days(g))]
+				.map((g) => (g.grp ? `<div class="nav-label">${esc(g.grp)}</div>` : "") + (days(g) ? g.reports.slice(0, NAV_DAYS) : g.reports).map(navPageRow).join("")).join("")}</div>`;
+	}).join("");
+}
 function navSheetFill(what) {
 	const on = currentNav();
 	const row = (attrs, icon, label) => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="nav-row" ${attrs}><span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span></${attrs.startsWith("href") ? "a" : "button"}>`;
 	const body = what === "projects"
 		? `<div class="nav-label">Projects</div><div class="nav-list">${state.projects.map((p) => navProjectRow(p, on)).join("")}</div>${navWarnings()}`
+		: what === "pages" ? navPages()
 		: `<div class="nav-list">${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${row('data-more="usage"', navSvg(NAV_IC.usage), "Usage")}
 			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;
 	navSheet.dataset.what = what;
 	paint(navSheet, `<div class="nav-sheet-in">${body}</div>`);
 }
+// Reports that load while the Pages sheet is open show in it (their loader draws again, but not the nav).
+hooks.redraw.push(() => { if (navSheet.open && navSheet.dataset.what === "pages") navSheetFill("pages"); });
 $("#tabbar").addEventListener("click", (e) => {
 	const b = e.target.closest("[data-sheet]");
 	if (!b) return;

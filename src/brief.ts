@@ -7,7 +7,9 @@ import type { Item } from "./db";
 /** The rules for writing an item, for `wb guide` ({{name}} is filled in by whoever shows it). add_item carries BRIEF_RULES_SHORT instead. */
 export const BRIEF_RULES = `{{name}} reads items on the board, often on a phone, with no repo open, no memory of the work and no time to open files. An item has to make sense by itself:
 - Title: what to do or decide, in plain words. No internal codes (M7, R50, DBS-3).
-- First lines: what this is, why it's here, what you need from {{name}}.
+- First lines: what this is, why it's here, what you need from {{name}}. Then one line on the larger work it belongs to, as if {{name}} had forgotten it: with several projects going, they have.
+- Keep it short: what {{name}} needs to act, not how you got there. A decision, review or notice fits in about 200 words; the history, the things you tried and the details for the next agent go in a note, or after everything else.
+- Words {{name}} would use. A name you made up while working (a branch, a function, a short name for a feature) means nothing to them: say what it does.
 - Put the content in the item. Never point at a file or section to explain it (docs/x.md, PLAN §3): copy in the wording, the choices, the numbers that matter. A path may follow at the end, for the next agent.
 - Break it up: numbered lists for steps or anything in order, bullets for the rest (indent to nest). No walls of text.
 - Say where things are as a user finds them (Settings → Reader → Toolbar), not by source file.
@@ -22,7 +24,7 @@ Test: could {{name}} act on this from their phone without opening anything else?
 
 /** The same in fewer words, for add_item's description: every agent session loads it (the MCP size is tested). */
 export const BRIEF_RULES_SHORT = `{{name}} reads on a phone with no repo: the item stands alone.
-- Plain title, no codes. First lines: what this is, why, what you need from {{name}}. The content goes in the item, never "see docs/x.md". Numbered steps. Places as a user finds them (Settings → Data), not files. Anything on screen: a screenshot with caption.
+- Plain title, no codes. First lines: what this is, why, what you need from {{name}}, and the larger work it belongs to (assume it's forgotten). Short: what's needed to act, not how you got there. The content goes in the item, never "see docs/x.md". Numbered steps. Places as a user finds them (Settings → Data), not files. Anything on screen: a screenshot with caption.
 - check: phone steps, what right and wrong look like. decision: recommendation first, what each option changes. notice: what changed, where to see it. review: what to judge. setup: exact address, each click, what to copy back. bug: what happens, what should, how to reproduce.`;
 
 /** The longer form, for `wb guide`: how to get a picture, and how the rules look in practice. */
@@ -56,6 +58,9 @@ export type Draft = Pick<Item, "title" | "body" | "kind" | "owner"> & { options?
 const TOO_SHORT = 60;
 /** A paragraph longer than this is hard going on a phone. */
 const WALL = 500;
+/** An ask with more words than this buries what it asks (a check's or a setup's steps take what they take). */
+const LONG = 350;
+const BRIEF_KINDS = ["decision", "review", "notice"];
 const DOC = /[\w./*-]+\.md\b|\bPLAN\s*§|§\s*\d/g;
 const CODE = /\b[A-Z]{2,5}-\d+\b/g;
 const SOURCE = /[\w.-]+\/[\w./*-]+\.(?:tsx?|jsx?|mjs|py|go|rs|kt|java|swift|css|scss|html|vue|svelte)\b/g;
@@ -85,6 +90,9 @@ export function checkBrief(d: Draft, { name, images, attach }: { name: string; i
 	const sources = unique(body.matchAll(SOURCE));
 	if (forThem && sources.length >= 3) warnings.push(`It names source files (${sources.slice(0, 2).join(", ")}…). Say where each thing is in the app, and quote the wording, instead.`);
 	if (forThem && body.split("\n").some((line) => line.length > WALL)) warnings.push("It has a long paragraph. Break it into a list: numbered for steps or anything in order, bullets for the rest.");
+	const words = body.split(/\s+/).filter(Boolean).length;
+	if (forThem && BRIEF_KINDS.includes(d.kind) && words > LONG)
+		warnings.push(`It's long (${words} words). ${name} has many of these to read: keep what's needed to ${d.kind === "decision" ? "decide" : d.kind === "review" ? "judge it" : "know what changed"}, and move how you got there to a note.`);
 	if (d.kind === "check" && !/^\s*1[.)]\s/m.test(body)) warnings.push(`A check needs numbered steps (${name} runs them on the phone): where to go, what to do, what right and wrong look like.`);
 	if (d.kind === "decision" && !/recommend/i.test(body)) warnings.push("A decision needs your recommendation and why.");
 	if (!images && (forThem || d.kind === "bug") && ["check", "review", "notice", "bug"].includes(d.kind)) {

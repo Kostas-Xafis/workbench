@@ -77,6 +77,9 @@ export const OPTION_SPEC = {
 	model: { type: "string" },
 	effort: { type: "string" },
 	mode: { type: "string" },
+	// wb run: hand one of your own tasks to the agent first; or only explain the item
+	take: { type: "boolean" },
+	explain: { type: "boolean" },
 	// wb tidy (cli.ts)
 	"day-pages": { type: "boolean" },
 	help: { type: "boolean", short: "h" },

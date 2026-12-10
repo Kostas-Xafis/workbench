@@ -157,9 +157,9 @@ else
 				// Agents don't start agents: a run's own process, or an agent's shell, gets told so.
 				if (process.env.WB_RUN || process.env.CLAUDECODE)
 					die("agents don't start agents: leave it for the board (Run, or Answer & send)");
-				const r = await startRun(db, idArg(), { where: "cli", label: "wb run" }, { choices: runChoicesOf(o) });
+				const r = await startRun(db, idArg(), { where: "cli", label: "wb run" }, { choices: runChoicesOf(o), take: !!o.take, explain: !!o.explain });
 				console.log(
-					`run #${r.id} started on wb-${r.ref} in ${projects(db).find((p) => p.slug === r.project)?.path}. wb runs shows how it goes; wb stop ${r.id} stops it`,
+					`run #${r.id} ${r.kind === "explain" ? "explains" : "started on"} wb-${r.ref} in ${projects(db).find((p) => p.slug === r.project)?.path}. wb runs shows how it goes; wb stop ${r.id} stops it`,
 				);
 				break;
 			}

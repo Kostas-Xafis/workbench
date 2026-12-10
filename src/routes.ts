@@ -226,7 +226,10 @@ export function boardRoutes(h: BoardHost) {
 		const urls = h.pairUrls().map((u) => `${u}/pair?code=${open.code}`);
 		return { ...open, minutes: CODE_MINUTES, urls, qr: urls[0] ? qrSvg(urls[0]) : "" };
 	};
-	const devicesInfo = () => ({ lan: h.lan, cloud: h.cloud, devices: listDevices(db), pairing: pairingInfo() });
+	// The device that asks, when it is one: null for this computer's own page, which needs none.
+	const asker = (req: Request, srv: Server<unknown>) => (loopback(req, srv) ? null : gate.device(req, srv));
+	// `me`: the asking device's id ('' for this computer), which Settings marks and never offers to remove.
+	const devicesInfo = (req: Request, srv: Server<unknown>) => ({ lan: h.lan, cloud: h.cloud, devices: listDevices(db), pairing: pairingInfo(), me: asker(req, srv)?.id ?? "" });
 	// Agents the board starts (dispatch.ts). Who asks matters: the board's own page on this computer, or a paired
 	// phone, which Settings → Agents has to allow. Anything else starts nothing.
 	const runFrom = (req: Request, srv: Server<unknown>): From | null => {
@@ -355,12 +358,13 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Settings → Data → Phones: this computer only, like the rest of Settings.
 		"/api/devices": {
-			GET: (req, srv) => (localRead(req, srv) ? json(devicesInfo()) : json({ error: SETTINGS_LOCAL }, 403)),
-			// Remove all: every phone has to pair again.
+			GET: (req, srv) => (localRead(req, srv) ? json(devicesInfo(req, srv)) : json({ error: SETTINGS_LOCAL }, 403)),
+			// Remove all: every other device has to pair again. The one that asks stays: on the cloud board it's a
+			// device like the rest, and with none left only the owner key would get anyone back in.
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
-				removeAllDevices(db);
-				return json(devicesInfo());
+				removeAllDevices(db, asker(req, srv)?.id);
+				return json(devicesInfo(req, srv));
 			}),
 		},
 		"/api/devices/pairing": {
@@ -368,19 +372,23 @@ export function boardRoutes(h: BoardHost) {
 			POST: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
 				pairing.open();
-				return json(devicesInfo(), 201);
+				return json(devicesInfo(req, srv), 201);
 			}),
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
 				pairing.close();
-				return json(devicesInfo());
+				return json(devicesInfo(req, srv));
 			}),
 		},
 		"/api/devices/:id": {
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				// The page can't remove the device it's on (it would lock itself out, the whole board if it's the last).
+				// A tool with the device's own token can: that's `wb sync off`, taking this computer off the cloud board.
+				if (asker(req, srv)?.id === req.params.id.trim().toLowerCase() && !req.headers.get("authorization"))
+					return json({ error: "That's the device you're on. Remove it from another device, or take this computer off the cloud board with wb sync off." }, 400);
 				if (!removeDevice(db, req.params.id)) return json({ error: "no such device" }, 404);
-				return json(devicesInfo());
+				return json(devicesInfo(req, srv));
 			}),
 		},
 		"/api/projects": {
@@ -1131,7 +1139,8 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Pictures you add on the board: base64 in JSON, like every other write, checked and shrunk like an agent's.
 		// Agents the board starts (dispatch.ts): the limits and what's used, whether this client may start one,
-		// recent runs; one run with its output; start (on an agent's to-do, or answering an ask first); stop.
+		// recent runs; one run with its output; start (on an agent's to-do, one of yours handed over, answering an ask
+		// first, or only to explain the item); stop.
 		"/api/runs": {
 			GET: async (req, srv) => {
 				const item = new URL(req.url).searchParams.get("item");
@@ -1142,11 +1151,12 @@ export function boardRoutes(h: BoardHost) {
 				const from = runFrom(req, srv);
 				if (!from) return json({ error: "agents start only from the board on this computer, or a phone paired with it" }, 403);
 				try {
-					const { item, answer, object, choices } = await req.json();
+					// take: one of your own tasks, handed to the agent first. explain: a run that only says what the item is.
+					const { item, answer, object, choices, take, explain } = await req.json();
 					const how = answer !== undefined ? { answer: Array.isArray(answer) ? answer.map(String) : String(answer) } : object !== undefined ? { object: String(object) } : {};
 					const once = checkChoices(choices);
 					if (once.mode === "bypassPermissions" && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
-					const run = await startRun(db, itemId(String(item)), from, { ...how, choices: once });
+					const run = await startRun(db, itemId(String(item)), from, { ...how, choices: once, take: take === true, explain: explain === true });
 					return json({ run, item: getItem(db, run.item_id) }, 201);
 				} catch (e) {
 					return fail(e);

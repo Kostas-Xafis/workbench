@@ -202,6 +202,10 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
     --model fable|opus|sonnet|haiku|default   for this run only (the item's choice and Settings' are the others)
     --effort low|medium|high|xhigh|max|default
     --mode auto|acceptEdits|plan|dontAsk|bypassPermissions
+    --take                         one of your own tasks, bugs or ideas: hand it to the agent first (an idea becomes
+                                   a task)
+    --explain                      any open item: the agent changes nothing and writes what it is, where it stands
+                                   and what it asks of you, as a note on the item
   wb land <ref>                    start an agent that merges a done agent item's branch into the main branch, by the
                                    project's own rules (Merge it on the board), with Run's limits
   wb runs [--all]                  agents the board started: running ones and the latest (--all: the last 100),
@@ -254,6 +258,8 @@ export type CliCtx = {
 	tty: boolean;
 	/** Where the board is served, for the links `wb report` prints. */
 	base: string;
+	/** On the cloud board, the device whose token runs the command: `wb unpair` leaves it, so nobody locks the board. */
+	device?: string;
 	port: number;
 	out: (line: string) => void;
 	err: (line: string) => void;
@@ -1102,7 +1108,9 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				const { removeAllDevices, removeDevice } = await import("./devices");
 				const id = args[1];
 				if (!id) die("usage: wb unpair <id|all> (wb devices lists them)");
-				if (id === "all") out(`${removeAllDevices(db)} phones removed`);
+				// On the cloud board this computer is a device too: it stays, or nothing could get back in but the owner key.
+				if (id === "all") out(`${removeAllDevices(db, ctx.device)} ${ctx.device ? "other devices" : "phones"} removed`);
+				else if (ctx.device && id.trim().toLowerCase() === ctx.device) die("that's this computer's own device: wb sync off takes it off the cloud board");
 				else if (removeDevice(db, id)) out(`phone ${id} removed`);
 				else die(`no phone ${id} (wb devices lists them)`);
 				break;

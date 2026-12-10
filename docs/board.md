@@ -12,7 +12,7 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 - **The nav**, down the left: **Inbox** (where the board opens; its count is the asks that need you to do something), **Agents** (how many run now), then **Projects**, one row each with its logo and how many asks wait on you there. A tracker that runs low shows as a chip under the projects. At the foot: **Settings**, **Usage**, **Vault** and **Notifications**. Under 1100 px wide the nav keeps only its icons.
 - **The top bar:** the place you're in, search and **New**. Search (Ctrl K or `/`) finds items with their notes, goals, reports and links: on a project's page in that project, elsewhere in every project.
-- **On a phone:** a bar at the bottom in place of the nav: Inbox, Agents, **Projects** (a sheet of them) and **More** (Settings, Usage, Vault, notifications). Controls are at least 40 px, and nothing hides under the status bar or the home indicator.
+- **On a phone:** a bar at the bottom in place of the nav: Inbox, Agents, **Projects** (a sheet of them), **Pages** (a sheet of every project's reports, project by project; a tap opens one) and **More** (Settings, Usage, Vault, notifications). Controls are at least 40 px, and nothing hides under the status bar or the home indicator.
 - **Notifications:** the bell at the foot of the nav turns on desktop notifications for this browser; Settings → Notifications picks which. Before anything that can't be undone, the board asks in a small box beside the button.
 
 ## Inbox
@@ -158,7 +158,7 @@ Usage, at the foot of the nav (`/usage`): what Claude has used, for the project 
 - **Pairing:** Settings → Data → Phones → **Pair a phone** shows a QR code and a code (`XXXX-XXXX`) that work once, for 10 minutes. Scan it, or open the board's address on the phone and type the code. Name the phone and it stays paired.
 - **The token:** the phone keeps a random token in an HttpOnly cookie (400 days, renewed on each visit); the board keeps only its hash. Anything else on the network gets the pairing page and the icons. After 5 wrong codes from one address it waits 10 minutes; after 10 in all, the code stops working.
 - **What a phone can do:** use the board like this computer does (answers, notes, new items, pictures), except what answers only this computer: the vault, data sources, changing settings, shares, usage and MCP.
-- **Paired phones** are listed in Settings → Data; **Remove** shuts one out at once. `wb devices` and `wb unpair <id|all>` do the same.
+- **Paired phones** are listed in Settings → Data; **Remove** shuts one out at once. `wb devices` and `wb unpair <id|all>` do the same (on the cloud board, `all` leaves the computer that runs it).
 - **Plain http:** the token and everything the phone reads and sends cross the network unencrypted, so use `--lan` only on a network you trust. That's also why the vault never opens from the phone.
 - **As an app:** "Add to Home Screen" gives the board its own icon. Over plain http there's no offline use and no notifications. An iPhone's home-screen app keeps its own cookies: if it opens on the pairing page, pair it once more.
 - **Other web pages can't change the board:** every write must be JSON, which a browser won't send from another site. Anything else gets 415.

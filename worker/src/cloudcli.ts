@@ -10,7 +10,8 @@ import { runCli, type CliCtx } from "../../src/cli";
 
 const decode = (b64: string) => new Uint8Array(Buffer.from(b64, "base64"));
 
-export async function runCloudCli(db: Db, req: Request, origin: string): Promise<Response> {
+/** `device`: the id of the device whose token the command came with (`wb unpair` never removes it). */
+export async function runCloudCli(db: Db, req: Request, origin: string, device = ""): Promise<Response> {
 	const text = await req.text();
 	if (text.length > CLI_BODY_MAX)
 		return Response.json({ error: `the request is over ${CLI_BODY_MAX / 1024 / 1024} MB` }, { status: 413 });
@@ -44,6 +45,7 @@ export async function runCloudCli(db: Db, req: Request, origin: string): Promise
 		session: typeof body.session === "string" && body.session ? body.session : undefined,
 		tty: !!body.tty,
 		base: origin,
+		device,
 		port: Number(body.port) || 4400,
 		out: (line) => lines.push(["out", line]),
 		err: (line) => lines.push(["err", line]),

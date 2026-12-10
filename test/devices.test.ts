@@ -102,7 +102,10 @@ describe("devices", () => {
 		expect(removeDevice(db, a.device.id)).toBe(false);
 		expect(deviceByToken(db, a.token)).toBeNull();
 		expect(listDevices(db).map((d) => d.name).sort()).toEqual(["B", "C"]);
-		expect(removeAllDevices(db)).toBe(2);
+		// The device that asks stays (the cloud board, where every asker is one); with none named, all go.
+		expect(removeAllDevices(db, b.device.id)).toBe(1);
+		expect(deviceByToken(db, b.token)?.name).toBe("B");
+		expect(removeAllDevices(db)).toBe(1);
 		expect(deviceByToken(db, b.token)).toBeNull();
 	});
 

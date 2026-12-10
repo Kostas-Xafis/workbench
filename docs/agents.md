@@ -59,12 +59,15 @@ Answering a decision hands it back to the agent, but nothing runs until someone 
 ### Starting one
 
 - **Run**, on an agent's to-do (on its card and in the item): the board starts `claude -p` headless in the project's folder, told to read the item with `get_item`, `start_item` it, do it by the project's own rules, and `finish_item` it or file what it needs from you and wait. Nobody watches it, so it puts questions on the board.
+- **Run with an agent**, in one of your own tasks, bugs or ideas (and an agent's idea): the item becomes the agent's to-do (an idea becomes a task), with "Handed to an agent to work on" in its history, and Run starts on it. When the agent can't start, it stays yours. A check or a setup step is yours alone, and gets no such button. From a terminal: `wb run <ref> --take`.
+- **Explain this**, in every open item, yours or an agent's, whatever its state: an agent reads the item, the items it waits on and the code it names, changes nothing, and writes what it is, where it stands and what it asks of you. What it writes goes on the item as a note, so it's there on the phone too. The item keeps its owner and status, and a failed explanation doesn't count as the item's work failing. Ask more with **Tell the agent…**: the answer is a note as well. Not while an agent runs on the item (tell that one instead). It runs in the project's folder with the start command minus `-w`: it only reads, so it gets no worktree and leaves none behind. It counts towards the limits like any run. From a terminal: `wb run <ref> --explain`.
+- **Which agent:** the item's agent box has one line, "Which agent: board defaults (Opus · Auto)", that opens the model, the effort and the mode for that item's runs ([Model, effort and mode](#model-effort-and-mode)). It's there on every open item, before the first run too.
 - **Answer & send:** in an item that asks you something, tick **resume the agent** next to the answer (or the objection). Your answer, by a choice, ticks or your own words, then also starts the agent. When the agent can't start (off, a limit, no folder) nothing is answered, and you get the reason.
 - **Merge it** is below.
 - **When an agent's work is unblocked** (Settings → Agents): **Tell me** (the default) is the notification "An agent can carry on" and Run on its card. **Send it** starts the agent by itself, whoever answered, within the limits. What a limit holds back goes when the limit allows, the same day.
 - **Limits:** at most 1 at once and 5 a day unless changed, and optionally a day's usage: no new agent once today's runs come to that much at API prices, counted from their sessions as the Usage page does. A run already going isn't stopped. A day starts at the hour set in Settings → About.
 - **Autopilot**, per project: below.
-- **Only this computer starts agents.** A paired phone can answer, but starting needs "From a paired phone too" in Settings → Agents. Agents never start agents: there's no MCP tool for it, and `wb run` and `wb continue` refuse inside one.
+- **A paired phone starts agents too**, as this computer does, unless "From a paired phone too" is turned off in Settings → Agents; then it can only answer. Agents never start agents: there's no MCP tool for it, and `wb run` and `wb continue` refuse inside one.
 
 ### Autopilot
 
@@ -83,7 +86,7 @@ While a run goes, its card says "agent running · 4 min", and the item's agent s
 - the header: running, finished, failed or stopped, how long, what it cost at API prices, and where it ran (its worktree). With several runs on the item, #7 · #6 · #5 look at an earlier one ("continues #6").
 - the item's history gets a line when it starts and when it ends.
 
-Above its buttons, one quiet line says what the item's runs start with ("Opus · high · Auto", or "Board defaults: Auto"): see [Model, effort and mode](#model-effort-and-mode).
+Above its buttons, one quiet line says what the item's runs start with ("Which agent: Opus · high · Auto", or "Which agent: board defaults (Auto)"): see [Model, effort and mode](#model-effort-and-mode).
 
 Its buttons:
 

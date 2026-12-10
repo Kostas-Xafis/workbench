@@ -97,6 +97,32 @@ describe("getting in", () => {
 		// A page can't make one: it takes the token in a header, and no Origin.
 		expect((await api("/api/sync/ticket", { method: "POST", body: "{}", headers: { origin: BASE } })).status).toBe(403);
 	});
+
+	test("Remove all keeps the device that asks, and a page can't remove the device it's on: nobody locks the board", async () => {
+		type Info = { me: string; devices: { id: string; name: string }[] };
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: "{}" })).json()) as { pairing: { code: string } };
+		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing.code, name: "Tablet" }) }, "");
+		const cookie = (paired.headers.get("set-cookie") ?? "").split(";")[0];
+		const page = (path: string, init: RequestInit = {}) => api(path, { ...init, headers: { cookie } }, "");
+		const seen = (await (await page("/api/devices")).json()) as Info;
+		const tablet = seen.devices.find((d) => d.name === "Tablet")!;
+		expect(seen.me).toBe(tablet.id);
+		expect(seen.devices.length).toBeGreaterThan(1);
+		// Its own Remove: refused, and it still gets in.
+		const own = await page(`/api/devices/${tablet.id}`, { method: "DELETE", body: "{}" });
+		expect(own.status).toBe(400);
+		expect(((await own.json()) as { error: string }).error).toContain("the device you're on");
+		// Remove all, asked by the tablet: every other device goes, the computer's too, and the tablet stays.
+		const left = (await (await page("/api/devices", { method: "DELETE", body: "{}" })).json()) as Info;
+		expect(left.devices.map((d) => d.id)).toEqual([tablet.id]);
+		expect((await page("/api/items")).status).toBe(200);
+		expect(((await (await api("/api/ping", {}, "")).json()) as { claimed: boolean }).claimed).toBe(true);
+		expect((await api("/api/items")).status).toBe(401);
+		// The computer comes back with the owner key, as a new device, for the tests after this one.
+		const again = (await (await api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Test computer" }) }, "")).json()) as { token: string };
+		token = again.token;
+		expect((await api("/api/items")).status).toBe(200);
+	});
 });
 
 describe("the board", () => {

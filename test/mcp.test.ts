@@ -199,6 +199,13 @@ describe("add_item's brief checks", () => {
 		const r = await call("add_item", { title: "Do M7 now", body: BRIEF });
 		expect(r.data.warnings.join(" ")).toContain("M7");
 	});
+	test("an ask that buries what it asks is told to cut it down; a check's steps take what they take", async () => {
+		const long = Array.from({ length: 80 }, (_, n) => `Step ${n} of how I got here.`).join(" ");
+		const wordy = await call("add_item", { title: "Pick the retry policy", kind: "decision", options: ["Two", "Five"], priority: 1, body: `I recommend two retries.\n\n${long}` });
+		expect(wordy.data.warnings.join(" ")).toContain("It's long (");
+		const steps = await call("add_item", { title: "Try the retries", kind: "check", body: `1. Open the list and pull to refresh.\n2. ${long}` });
+		expect((steps.data.warnings ?? []).join(" ")).not.toContain("It's long (");
+	});
 });
 
 describe("answer_decision", () => {

@@ -53,6 +53,10 @@ function sendKind(i) {
 	if (i.owner === "kostas") return RUN_ASKS.includes(i.kind) ? "answer" : "";
 	return i.status === "todo" && i.kind !== "idea" ? "run" : "";
 }
+/** Run with an agent applies (dispatch.ts takes): one of yours an agent can work, or an idea, which becomes a task
+ * on the way. A check or a setup step is yours alone, and an ask is answered. */
+const TAKE_KINDS = ["task", "bug", "idea"];
+const takesItem = (i) => (i.owner === "kostas" ? TAKE_KINDS.includes(i.kind) : i.kind === "idea");
 /** Why it can't be sent now, in words; '' when it can. */
 function sendWhy(i) {
 	const info = runs.info;
@@ -209,11 +213,16 @@ async function continueAgent(item, text) {
 }
 /** A run that's going takes messages on its stdin (its command reads them: dispatch.ts, `tell`). */
 const runTells = (r) => !r.ended_at && String(r.live || "").split(",").includes("tell");
-/** Run again: an agent's to-do, or one whose last run failed or was stopped, or that stalled while doing. */
+/** The runs that worked on the item: an explanation didn't (dispatch.ts latestRun). */
+const workRuns = (i) => runsOf(i).filter((r) => r.kind !== "explain");
+/** Run again: an agent's to-do, or one whose last run failed or was stopped, or that stalled while doing. "take":
+ * one of yours (or an idea) that Run with an agent hands over first. */
 function restartKind(i) {
-	if (!i?.id || i.owner !== "agent" || i.kind === "idea" || !OPEN.includes(i.status) || runLive(i)) return "";
+	if (!i?.id || !OPEN.includes(i.status) || runLive(i)) return "";
+	if (takesItem(i)) return i.owner === "kostas" || i.status === "todo" ? "take" : "";
+	if (i.owner !== "agent") return "";
 	if (i.status === "todo") return "run";
-	const last = runsOf(i)[0];
+	const last = workRuns(i)[0];
 	// A run moved to Claude Desktop goes on there: nothing to restart.
 	const broke = !!last?.ended_at && !last.moved && ["failed", "stopped"].includes(last.status);
 	if (i.status === "doing" && (broke || i.stale?.why === "stalled")) return "restart";
@@ -249,7 +258,7 @@ function evHtml(e) {
 		case "tool": return `<div class="ev ev-tool" title="${esc(e.text)}">${glyph(evGlyph(e.tool))}<span>${esc(evTool(e))}</span></div>`;
 		case "error": return `<div class="ev ev-err">${e.refused ? `<b>refused${e.tool ? ` ${esc(e.tool)}` : ""}</b> ` : e.tool ? `<b>${esc(e.tool)}</b> ` : ""}${esc(e.text)}</div>`;
 		case "result": {
-			const facts = [e.is_error ? "ended with an error" : "finished", e.turns != null && `${e.turns} turn${e.turns === 1 ? "" : "s"}`, e.duration_ms != null && minsOf(e.duration_ms), e.cost != null && `$${e.cost.toFixed(2)} at API prices`].filter(Boolean).join(" · ");
+			const facts = [e.is_error ? "ended with an error" : "finished", e.turns != null && `${e.turns} turn${e.turns === 1 ? "" : "s"}`, e.duration_ms != null && minsOf(e.duration_ms), e.cost != null && `$${e.cost.toFixed(2)} at API prices`, e.noted && "what it said is in the history"].filter(Boolean).join(" · ");
 			return `<div class="ev ev-result${e.is_error ? " bad" : ""}"><div class="ev-facts">${esc(facts)}</div>${e.text ? md(e.text) : ""}</div>`;
 		}
 		default: return `<div class="ev ev-out">${esc(e.text)}</div>`;
@@ -263,17 +272,19 @@ function feedHtml(r) {
 	const all = runView.all.has(r.id), n = got.events.length;
 	const shown = all ? got.events : got.events.slice(-RUN_SHOWN);
 	const more = n > shown.length ? `<button type="button" class="rd-link run-all" data-run-all>Show all ${n}</button>` : "";
-	return `<div class="run-feed${r.ended_at ? "" : " live"}" aria-live="polite">${more}${shown.map(evHtml).join("")}</div>`;
+	// An explanation that finished is a note on the item (dispatch.ts endRun): said once, there.
+	const said = (e) => (e.kind === "result" && r.kind === "explain" && r.status === "done" && !e.is_error ? { ...e, text: "", noted: true } : e);
+	return `<div class="run-feed${r.ended_at ? "" : " live"}" aria-live="polite">${more}${shown.map((e) => evHtml(said(e))).join("")}</div>`;
 }
 function headHtml(item, r, list) {
 	const live = !r.ended_at;
-	const state = live ? `<span class="run-chip running">running · ${esc(took(r.started_at))}</span>`
+	const state = live ? `<span class="run-chip running">${r.kind === "explain" ? "explaining" : "running"} · ${esc(took(r.started_at))}</span>`
 		: `<span class="run-chip ${r.moved ? "moved" : r.status}">${r.status === "done" ? "finished" : runWord(r)}</span>`;
 	const facts = [!live && took(r.started_at, r.ended_at), runCost(r)].filter(Boolean).join(" · ");
 	const where = runWhere(r);
 	const pick = list.length > 1 ? `<span class="run-pick" role="group" aria-label="The item's runs">${list.slice(0, 6).map((x) => `<button type="button" class="${x.id === r.id ? "on" : ""}${x.ended_at ? "" : " live"}" data-run-pick="${x.id}" title="${esc(`${RUN_WORD[x.status]} · ${ago(x.started_at)}`)}"${x.id === r.id ? ' aria-current="true"' : ""}>#${x.id}</button>`).join("")}</span>` : "";
 	return `<div class="run-top"><h3>Agent</h3>${state}${facts ? `<span class="run-muted">${esc(facts)}</span>` : ""}${where ? `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>` : ""}<span class="spacer"></span>${pick}</div>
-		<div class="run-sub">${esc([`#${r.id}`, r.continues && `continues #${r.continues}`, `${ago(r.started_at)} from ${r.started_from}`, r.uses].filter(Boolean).join(" · "))}</div>`;
+		<div class="run-sub">${esc([`#${r.id}`, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, `${ago(r.started_at)} from ${r.started_from}`, r.uses].filter(Boolean).join(" · "))}</div>`;
 }
 /* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
    saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
@@ -281,7 +292,8 @@ function choiceHtml(item) {
 	if (!runs.info?.starts || !item?.id) return "";
 	const own = hasOwnChoice(item);
 	const now = choiceText((k) => itemChoice(item, k));
-	const text = own ? now || "Claude Code's defaults" : `Board defaults${now ? `: ${now}` : ""}`;
+	// Named for what it answers: which agent works this item.
+	const text = `Which agent: ${own ? now || "Claude Code's defaults" : `board defaults${now ? ` (${now})` : ""}`}`;
 	const open = runView.item === item.id && runView.choice;
 	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="What this item's agent runs start with: the model, the effort and the permission mode">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
 	if (!open) return `<div class="run-choice">${line}</div>`;
@@ -316,10 +328,19 @@ function actsHtml(item, r) {
 	const again = restartKind(item);
 	if (again) {
 		const why = restartWhy(item);
-		b.push(`<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${why ? ` disabled title="${esc(why)}"` : ` title="${esc(`A fresh agent on it in ${runFolder(item)}: it reads the item and works it`)}"`}>${glyph("play")}${r ? "Run again" : "Run"}</button>`);
+		const take = again === "take";
+		const what = take ? `It becomes the agent's task, and a fresh agent in ${runFolder(item)} reads it and works it` : `A fresh agent on it in ${runFolder(item)}: it reads the item and works it`;
+		b.push(`<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Run again" : "Run"}</button>`);
+	}
+	// Any open item, whoever has it, while no agent runs on it (that one can be told instead).
+	if (canExplain(item)) {
+		const why = restartWhy(item);
+		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="An agent reads the item and what it names, changes nothing, and writes here what it is, where it stands and what it asks of you"'}>Explain this</button>`);
 	}
 	return b.length ? `<div class="run-acts">${b.join("")}</div>` : "";
 }
+/** Explain this applies: an open item no agent runs on (dispatch.ts explainRefusal). */
+const canExplain = (i) => !!i?.id && OPEN.includes(i.status) && !runLive(i);
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 /** The run box for an item, as HTML ("" when there's no run and nothing to start). */
@@ -327,9 +348,13 @@ function runPanel(item) {
 	if (!item?.id) return "";
 	const r = runOf(item);
 	if (!r) {
-		if (!runs.info?.on || !restartKind(item)) return "";
-		const why = restartWhy(item);
-		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || `Starts Claude Code on it in ${runFolder(item)}, headless: it reads the item, works it, and finishes it or files what it needs from you and waits.`)}</p></div>`;
+		if (!runs.info?.on || !canExplain(item)) return "";
+		const why = restartWhy(item), kind = restartKind(item);
+		const explains = "Explain this changes nothing: an agent writes here what the item is, where it stands and what it asks of you.";
+		const hint = kind === "take" ? `Run with an agent makes it the agent's task and starts Claude Code on it in ${runFolder(item)}. ${explains}`
+			: kind ? `Run starts Claude Code on it in ${runFolder(item)}, headless: it reads the item, works it, and finishes it or files what it needs from you and waits. ${explains}`
+			: explains;
+		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || hint)}</p></div>`;
 	}
 	const list = runsOf(item);
 	return `<div class="run-box">${headHtml(item, r, list)}
@@ -497,7 +522,7 @@ async function runPanelClick(e, p) {
 		return;
 	}
 	const stop = q("[data-run-stop]");
-	const start = q("[data-run-start]");
+	const start = q("[data-run-start]") ?? q("[data-run-explain]");
 	if (!stop && !start) return;
 	try {
 		if (stop) {
@@ -506,10 +531,11 @@ async function runPanelClick(e, p) {
 			rvTake(await stopAgent(stop.dataset.runStop));
 		} else {
 			start.disabled = true;
-			const { run } = await sendItem(p.item.id);
+			const explain = start.matches("[data-run-explain]"), take = start.matches("[data-run-take]");
+			const { run } = await runAfter(p.item.id, explain ? { explain: true } : take ? { take: true } : {});
 			rvTake(run);
 			runView.sel = run.id;
-			toast("The agent is on it");
+			toast(explain ? "An agent is reading it: what it says lands here as a note" : take ? "It's the agent's now, and one is on it" : "The agent is on it");
 		}
 		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		runPanelDraw();
@@ -580,7 +606,7 @@ function runsSettings() {
 	return `<div class="agents-tab"><p class="set-intro">The board can start a Claude Code agent on an item: <b>Run</b> on an agent's to-do, <b>Answer &amp; send</b> on a decision (and <b>Object &amp; send</b> on a review or notice). It runs headless in the project's folder, with your Claude account, so it uses your plan's limits (or API credits) as any session does, and nobody watches it while it works: it reads the item, does it, then finishes it or files what it needs from you and waits. Off until you turn it on.</p>
 		${optGroup("Starting agents", [
 			optRow({ label: "Let the board start agents", hint: "Off: Run and Answer &amp; send don't show, and nothing starts by itself.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
-			optRow({ label: "From a paired phone too", hint: "Off: a phone can answer, but only this computer starts agents.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
+			optRow({ label: "From a paired phone too", hint: "On: a paired phone starts, stops and talks to agents as this computer does. Off: a phone can answer, but only this computer starts agents.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
 			optRow({ label: "Ask me on the board when an agent needs a permission", hint: `A tool call its mode would refuse asks you instead: in its agent box, at the top of the Inbox, and as a notification, with Allow, Allow for this run and Deny. Nobody answering within ${PERM_MIN} minutes is a no, as it would have been without this, and that run's later asks are a no at once. From the next run on.`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask me on the board when an agent needs a permission" }), off }),
 			optRow({ label: "When an agent's work is unblocked", hint: "Work that waited on your answer, or on another item, can carry on. <b>Tell me</b>: a notification (Notifications → An agent can carry on), and Run on its row in the project's page. <b>Send it</b>: the board starts the agent on it by itself, within the limits below.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Tell me"], ["send", "Send it"]], { label: "When an agent's work is unblocked" }), off }),
 		])}

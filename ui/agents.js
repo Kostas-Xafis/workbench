@@ -130,7 +130,7 @@ function agRunningCard(x) {
 		agBtn("open", i.id, "Open"),
 	].join("");
 	return agCard(x, "is-running", `${agTitle(i)}
-		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch), `<span class="ag-live" title="${live ? "A run the board started" : "It called the board in the last few minutes"}"><span class="ag-dot" aria-hidden="true"></span>${esc(took(x.started_at))}</span>`, r?.kind === "land" ? "merging" : "")}
+		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch), `<span class="ag-live" title="${live ? "A run the board started" : "It called the board in the last few minutes"}"><span class="ag-dot" aria-hidden="true"></span>${esc(took(x.started_at))}</span>`, r?.kind === "land" ? "merging" : r?.kind === "explain" ? "explaining" : "")}
 		${said ? `<div class="ag-said${ev?.kind === "tool" ? " is-tool" : ""}" title="${esc(said)}">${esc(said)}</div>` : ""}
 		<div class="ag-acts">${acts}</div>`);
 }
