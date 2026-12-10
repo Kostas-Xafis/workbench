@@ -26,7 +26,7 @@ import { getItem, listItems, projects, type Db, type Item, type Note, type Proje
 import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
 import { blockersOf } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
-import { itemBranches, landedNote, READY_DAYS, settleLanding, type ItemFacts } from "./landing";
+import { itemBranches, landedNote, LOST_DAYS, READY_DAYS, settleLanding, type ItemFacts } from "./landing";
 
 /** How far back "waiting to be merged" looks (landing.ts, with the daily pass). */
 export { READY_DAYS, itemBranches };
@@ -234,6 +234,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	// the same, and the ETag says 304 (fresh.ts) rather than sending it all again.
 	const since = sqlTime(Math.floor(sinceMs / 60e3) * 60e3);
 	const readyFrom = sqlTime(now - READY_DAYS * 86400e3);
+	const lostFrom = sqlTime(now - LOST_DAYS * 86400e3);
 	const limits: string[] = [];
 
 	// What's open, what finished lately, and the runs on them.
@@ -393,6 +394,8 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 			continue;
 		}
 		if (s.merged) continue;
+		// Gone for longer than "lost" looks back: not shown (LOST_DAYS).
+		if (s.lost && (i.done_at ?? "") < lostFrom) continue;
 		const last = latestRun(i.id);
 		const why = landWhy(i, s) || start?.why || "";
 		if (last?.kind === "land" && last.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped")) {
