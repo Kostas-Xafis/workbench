@@ -4,7 +4,9 @@
  * /api/items/:id/land, `wb land`), which starts a run that lands a done item's branch (dispatch.ts startLand).
  *
  * - **Running**: the runs the board started that are still going, and the agent items in doing that are alive (alive.ts).
- * - **Ready to land**: agent items done in the last READY_DAYS whose branch isn't merged into the project's main
+ * - **Waiting to be merged** (`ready`): open agent items nobody is on whose branch has commits the main branch hasn't
+ *   (or whose work is in main already, under their name: `open`), which Mark finished closes; and
+ *   agent items done in the last READY_DAYS whose branch isn't merged into the project's main
  *   branch, from the git state the board already reads (git.ts repoState and codeLinks; a merged pull request that
  *   names the item counts as merged).
  * - **Stuck**: open agent items whose last run failed or was stopped, that wait on Kostas, that have waited long, or
@@ -12,7 +14,7 @@
  * - **Finished**: agent items done since `since` (24 hours unless asked).
  *
  * The landing desk (landing.ts) settles what it can first: work found in the main branch (by its branch, or a commit
- * naming the item) gets "Landed: …" and leaves ready to land; a branch that's gone with nothing in main is **lost**
+ * naming the item) gets "Landed: …" and leaves the lane; a branch that's gone with nothing in main is **lost**
  * (its own group, with Ask the agent and Drop); a real one gets what it changes and whether it merges cleanly.
  *
  * Git comes through `agentGit.read`, only for the projects with finished work on a branch: on a computer it's read here
@@ -21,12 +23,12 @@
  * and says in `limits` what it couldn't know.
  */
 import { getItem, listItems, projects, type Db, type Item, type Note, type Project } from "./db";
-import { codeLinksOf, forgetGitReads, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
+import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
 import { blockersOf } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
 import { itemBranches, landedNote, READY_DAYS, settleLanding, type ItemFacts } from "./landing";
 
-/** How far back "ready to land" looks (landing.ts, with the daily pass). */
+/** How far back "waiting to be merged" looks (landing.ts, with the daily pass). */
 export { READY_DAYS, itemBranches };
 const OPEN = ["todo", "doing", "waiting"];
 
@@ -179,6 +181,9 @@ export type Ready = {
 	/** What the branch changes against the main branch and whether it merges without conflicts (`clean`; null: not
 	 * known), from the landing pass; null without one. */
 	diff: { ahead: number; files: number; added: number; removed: number; last: string; clean: boolean | null } | null;
+	/** Set when the item is still open (to-do, doing or waiting) though its branch has work nobody is on: `unmerged`
+	 * (commits the main branch hasn't) or `in-main` (a commit there names the item: `found`). Mark finished closes it. */
+	open?: { status: Item["status"]; state: "unmerged" | "in-main"; found: string };
 };
 export type Stuck = {
 	item: AgentItem;
@@ -253,8 +258,9 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		return (id: number) => by.get(id) ?? getItem(db, id)?.notes ?? [];
 	})();
 
-	// Git, for the projects whose finished work has a branch.
-	const withBranch = new Set(done.filter((i) => i.branch).map((i) => i.project));
+	// Git, for the projects whose work has a branch: finished, or still open (it may be finished in all but name).
+	const openBranch = open.filter((i) => i.branch);
+	const withBranch = new Set([...done, ...openBranch].filter((i) => i.branch).map((i) => i.project));
 	let git: GitRead = { repos: [], code: {}, limits: [] };
 	const gitProjects = list.filter((p) => withBranch.has(p.slug));
 	if (gitProjects.length) {
@@ -269,7 +275,8 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	let facts = new Map<number, ItemFacts>();
 	if (gitProjects.length)
 		try {
-			const pass = await settleLanding(db, gitProjects, done.filter((i) => i.branch && (i.done_at ?? "") >= readyFrom));
+			// Open items go through the same pass: it only reads for them (a "Landed" note is for finished work).
+			const pass = await settleLanding(db, gitProjects, [...done.filter((i) => i.branch && (i.done_at ?? "") >= readyFrom), ...openBranch.map((i) => ({ ...i, notes: notesOf(i.id) }))]);
 			facts = pass.by;
 			limits.push(...pass.limits);
 		} catch (e) {
@@ -319,16 +326,34 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		running.push({ item: brief(i), run: runBrief(latestRun(i.id)), note: firstLine(lastWords(notes)?.text ?? ""), branch: i.branch, started_at: began ?? i.alive_at ?? i.updated_at, alive_at: i.alive_at ?? null, event: null });
 	}
 
+	// ---- Open, with work on a branch nobody is on: finished in all but name, more often than not ----
+	// What the pass found for it: a commit in the main branch names the item, or its branch has commits main hasn't.
+	const workOf = (i: Item): NonNullable<Ready["open"]> | null => {
+		const f = i.branch ? facts.get(i.id) : undefined;
+		if (!f) return null;
+		if (f.landed && refsIn(f.landed.subject).has(i.ref.toLowerCase()))
+			return { status: i.status, state: "in-main", found: `${f.landed.short} ${f.landed.subject}`.trim() };
+		return !f.landed && f.where !== "gone" && (f.ahead ?? 0) > 0 ? { status: i.status, state: "unmerged", found: "" } : null;
+	};
+	const workWords = (i: Item, w: NonNullable<Ready["open"]>) => {
+		const f = facts.get(i.id)!;
+		return w.state === "in-main" ? `its work is in ${f.landed?.into || f.base || "the main branch"} already (${w.found})` : `${f.ahead} commit${f.ahead === 1 ? "" : "s"} on ${i.branch} ${f.ahead === 1 ? "isn't" : "aren't"} merged`;
+	};
+	const openReady: { i: Item; work: NonNullable<Ready["open"]> }[] = [];
+
 	// ---- Stuck ----
 	const stuck: Stuck[] = [];
 	for (const i of open) {
 		if (taken.has(i.id)) continue;
 		const last = latestRun(i.id);
+		const work = workOf(i);
 		const again = () => {
 			const why = itemRefusal(db, i) ?? start?.why ?? "";
 			return { kind: "run" as const, allowed: !why, why };
 		};
-		const add = (why: string, reason: Stuck["reason"], at: string) => stuck.push({ item: brief(i), why, reason, since: at, run: runBrief(last), again: again() });
+		// Why it's stuck, and what there is of it already: a run that failed after the work was done reads as such.
+		const add = (why: string, reason: Stuck["reason"], at: string) =>
+			stuck.push({ item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last), again: again() });
 		// A run moved to Claude Desktop goes on there: not stuck.
 		if (last?.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped")) {
 			const what = last.kind === "land" ? "its merge run" : "its run";
@@ -342,13 +367,18 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 				add(`waits on you: ${ask.title}`, "waits-on-you", i.stale?.since ?? i.updated_at);
 				continue;
 			}
-			if (i.stale?.why === "waiting") add(`waiting ${days(ageDays(i.stale.since, now))}`, "waiting", i.stale.since);
+			// Waiting on nothing of yours, with the work on its branch: that's waiting to be merged, said plainly.
+			if (work) openReady.push({ i, work });
+			else if (i.stale?.why === "waiting") add(`waiting ${days(ageDays(i.stale.since, now))}`, "waiting", i.stale.since);
 			continue;
 		}
-		if (i.status === "doing" && i.stale?.why === "stalled") add(`no sign of life for ${days(ageDays(i.stale.since, now))}`, "no-sign-of-life", i.stale.since);
+		// To-do with work on its branch, or doing with nobody on it: stalled, or its run has ended (a live agent was
+		// taken above; one in a session of its own that wrote in the last day is still at it).
+		if (work && (i.status !== "doing" || i.stale?.why === "stalled" || !!last?.ended_at)) openReady.push({ i, work });
+		else if (i.status === "doing" && i.stale?.why === "stalled") add(`no sign of life for ${days(ageDays(i.stale.since, now))}`, "no-sign-of-life", i.stale.since);
 	}
 
-	// ---- Ready to land, and merge runs that broke ----
+	// ---- Waiting to be merged, and merge runs that broke ----
 	const ready: Ready[] = [];
 	const lost: Ready[] = [];
 	for (const i of done) {
@@ -396,8 +426,29 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 					: null,
 		});
 	}
+	// Open items whose work is on a branch (or in main already): the same lane, said as what they are. Merge it needs a
+	// finished item, so the card's first step is Mark finished.
+	for (const { i, work } of openReady) {
+		const f = facts.get(i.id)!;
+		ready.push({
+			item: brief(i),
+			branch: i.branch,
+			base: f.base,
+			ahead: work.state === "unmerged" ? (f.ahead ?? null) : 0,
+			commits: git.code[i.ref]?.commits.length ?? 0,
+			pr: prOf(git.code[i.ref]?.prs),
+			worktree: "",
+			note: firstLine(lastWords(notesOf(i.id))?.text ?? ""),
+			land: { allowed: false, why: "Mark it finished first" },
+			last_land: null,
+			merged: false,
+			unknown: "",
+			diff: work.state === "unmerged" && f.ahead !== undefined ? { ahead: f.ahead, files: f.files ?? 0, added: f.added ?? 0, removed: f.removed ?? 0, last: f.last ?? "", clean: f.clean ?? null } : null,
+			open: work,
+		});
+	}
 	for (const [slug, u] of unknown)
-		limits.push(`${slug}: the board can't tell which branches are merged (${u.why}), so ${u.n} finished item${u.n === 1 ? "" : "s"} with a branch ${u.n === 1 ? "isn't" : "aren't"} under ready to land.`);
+		limits.push(`${slug}: the board can't tell which branches are merged (${u.why}), so ${u.n} finished item${u.n === 1 ? "" : "s"} with a branch ${u.n === 1 ? "isn't" : "aren't"} under waiting to be merged.`);
 
 	// ---- Finished ----
 	const finished: Finished[] = done

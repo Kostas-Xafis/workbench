@@ -361,7 +361,7 @@ export class Helpers {
 					? `No computer is online: git state is as a computer last sent it, ${Math.max(1, Math.round((Date.now() - row.at) / 60e3))} min ago.`
 					: "No computer is online, and none has sent git state yet: the board can't tell which branches are merged.",
 			);
-		else if (!row) limits.push(`${online[0].name} is reading git state for the first time: ready to land fills in on the next look.`);
+		else if (!row) limits.push(`${online[0].name} is reading git state for the first time: waiting to be merged fills in on the next look.`);
 		if ((repos ?? []).some((r) => r.ok && r.base === undefined))
 			limits.push("The computer that sends git state has an older Workbench app: no commit counts per branch, and the main branch is taken to be main or master. Update the app there.");
 		if (!(repos ?? []).length && list.length && row) limits.push("No computer has these projects' folders, so their git state isn't known.");

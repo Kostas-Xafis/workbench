@@ -194,3 +194,57 @@ describe("on the board", () => {
 		expect(await landingNightly(db, keep, now + NIGHT_MS)).toBe(0);
 	});
 });
+
+describe("open items whose work is on a branch", () => {
+	test("nobody on it and commits main hasn't, or a commit in main that names it: under waiting to be merged, as what it is", async () => {
+		const open = (k: string, branch: string, status: "todo" | "doing" | "waiting" = "todo") => {
+			ids[k] = addItem(db, { title: `Open ${k}`, project: "repo", owner: "agent", branch });
+			if (status !== "todo") updateItem(db, ids[k], { status }, "agent");
+		};
+		const old = (k: string) => {
+			db.query("UPDATE items SET updated_at = datetime('now', '-3 days') WHERE id = ?").run(ids[k]);
+			db.query("UPDATE notes SET at = datetime('now', '-3 days') WHERE item_id = ?").run(ids[k]);
+		};
+		const work = (k: string, branch: string) => {
+			git("checkout", "-q", "-b", branch, "master");
+			commit(`${k}.txt`, `${k}\n`, `${k} work (wb-${ref(k)})`);
+			git("checkout", "-q", "master");
+		};
+		open("left", "feat-left", "doing"); // finished on its branch three days ago, and left in doing
+		open("fresh", "feat-fresh", "doing"); // written to today: someone is still on it
+		open("parked", "feat-parked", "waiting"); // "waiting for the merge"
+		open("named", "feat-named"); // in master already, under its name
+		open("empty", "feat-empty"); // a branch with nothing on it yet
+		open("broke", "feat-broke"); // its run failed after the work was committed
+		for (const k of ["left", "fresh", "parked", "broke"]) work(k, `feat-${k}`);
+		commit("named.txt", "n\n", `named work (wb-${ref("named")})`);
+		git("branch", "feat-named");
+		git("branch", "feat-empty");
+		old("left");
+		db.query("INSERT INTO runs (item_id, project, status, ended_at, error) VALUES (?, 'repo', 'failed', datetime('now'), 'exit 1')").run(ids.broke);
+		forgetLanding();
+		forgetGit();
+		const v = await agentsView(db, { project: "repo" }, here);
+		const card = (k: string) => v.ready.find((x) => x.item.id === ids[k]);
+		expect(card("left")).toMatchObject({ branch: "feat-left", ahead: 1, open: { status: "doing", state: "unmerged" }, land: { allowed: false } });
+		expect(card("left")!.diff).toMatchObject({ ahead: 1, files: 1, last: `left work (wb-${ref("left")})` });
+		expect(card("parked")).toMatchObject({ open: { status: "waiting", state: "unmerged" } });
+		expect(card("named")).toMatchObject({ ahead: 0, open: { status: "todo", state: "in-main" } });
+		expect(card("named")!.open!.found).toContain(`named work (wb-${ref("named")})`);
+		expect(card("fresh")).toBeUndefined();
+		expect(card("empty")).toBeUndefined();
+		// Not under Stuck as "no sign of life" any more: it says what there is of it instead.
+		expect(v.stuck.some((x) => x.item.id === ids.left)).toBe(false);
+		// A run that failed keeps its card under Stuck, with the work that's there already.
+		const broke = v.stuck.find((x) => x.item.id === ids.broke)!;
+		expect(broke.why).toBe("its run failed: exit 1 · 1 commit on feat-broke isn't merged");
+		// Nothing is written on an open item: "Landed" is for finished work.
+		expect(getItem(db, ids.named)!.notes.some((n) => n.text.startsWith("Landed: "))).toBe(false);
+		// Marked finished, it's an ordinary card: Merge it applies.
+		updateItem(db, ids.left, { status: "done" }, "kostas");
+		forgetLanding();
+		const after = (await agentsView(db, { project: "repo" }, here)).ready.find((x) => x.item.id === ids.left)!;
+		expect(after.open).toBeUndefined();
+		expect(after.land.allowed).toBe(true);
+	});
+});
