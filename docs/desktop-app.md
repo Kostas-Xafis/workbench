@@ -30,7 +30,8 @@ The app checks GitHub for a new release when it starts and every 6 hours (Settin
 ## Linux notes
 
 - **Wayland (GNOME):** the window's position isn't remembered (only its size), and clicking the tray icon itself does nothing: use its menu.
-- **WebKit's DMA-BUF renderer is off:** with NVIDIA's driver it leaked a GPU fence on many frames, and after about a day the window froze with a CPU core at 100%. The app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` (`WEBKIT_DISABLE_DMABUF_RENDERER=0 workbench-app` turns it back on for a test) and raises its open-files limit. To check a running app: `ls -l /proc/$(pgrep -P $(pgrep -x workbench-app) -f WebKitWebProcess)/fd | grep -c sync_file` should stay near 0.
+- **WebKit's GPU renderer stays on, with a guard:** with NVIDIA's driver its DMA-BUF renderer leaks a GPU fence on many frames (about 4 a minute in use), and with the old limit of 1024 open files the window froze after about a day with a CPU core at 100%. Turning the renderer off (23 Nov – 10 Dec 2026) made the window sluggish, since every frame was then painted on the CPU. So the app raises its open-files limit to the hard limit, and checks the web process's fences every minute: past 4096 it restarts the web process (the page reloads) once the window has been out of use for a minute, and past 3/4 of the limit it restarts it anyway. `WEBKIT_DISABLE_DMABUF_RENDERER=1 workbench-app` still turns the renderer off. To see the count in a running app: `ls -l /proc/$(pgrep -P $(pgrep -x workbench-app) -f WebKitWebProcess)/fd | grep -c sync_file`.
+- **Mouse wheel:** WebKitGTK scrolls a fixed 78 px of screen per notch, half of what a browser does at 150% zoom. The app scales each mouse-wheel notch to about 100 px of page at the current zoom (touchpads and Ctrl + wheel are left alone).
 
 ## Development
 

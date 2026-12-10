@@ -9,7 +9,8 @@
 //! - `tray`, `notify`, `web` (system agent): tray icon and menu, notifications with click-back,
 //!   links/navigation/downloads.
 //! - `update`: updates of the app itself (tauri-plugin-updater), offered on the board and in the tray.
-//! - `webkit`: WebKitGTK settings that have to be in place before it starts (Linux).
+//! - `webkit`: WebKitGTK's GPU renderer kept on safely: open-files limit, leaked-fence guard (Linux).
+//! - `wheel`: mouse-wheel notches scaled to scroll as far as in a browser (Linux).
 //! - `probe` (debug builds only): answers the phase-1 questions; never compiled into a release.
 //!
 //! A new command means a line in [`with_commands`], one in build.rs, and a permission in
@@ -23,6 +24,7 @@ mod tray;
 mod update;
 mod web;
 mod webkit;
+mod wheel;
 mod zoom;
 
 use tauri::ipc::CapabilityBuilder;
@@ -62,7 +64,7 @@ const BOARD_PERMISSIONS: &[&str] = &[
 ];
 
 pub fn run() {
-    // First, before WebKit or any thread starts: its web process otherwise runs out of file descriptors (webkit.rs).
+    // First, before WebKit or any thread starts: its web process inherits the raised open-files limit (webkit.rs).
     webkit::prepare();
     let context = tauri::generate_context!();
     // The updater's settings (endpoints, pubkey) come with the release pipeline; a build without them has no updater.
@@ -83,6 +85,7 @@ pub fn run() {
             // capability (grant_board) and navigates to the board once it answers.
             server::setup(handle)?;
             main_window(handle)?;
+            webkit::guard(handle);
             tray::setup(handle)?;
             // Without a tray there would be no way to bring a hidden window back.
             if started_hidden() && !tray::is_up() {
@@ -205,6 +208,7 @@ fn main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
     let window = builder.build()?;
     // The zoom from the last run; WebKit keeps it across the window's navigations (fallback page → board).
     zoom::restore(&window);
+    wheel::attach(&window);
     // Devtools are available in debug builds (right click → Inspect); WB_APP_DEVTOOLS=1 opens them at start.
     #[cfg(debug_assertions)]
     if std::env::var("WB_APP_DEVTOOLS").as_deref() == Ok("1") {

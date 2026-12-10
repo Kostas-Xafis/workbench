@@ -30,7 +30,8 @@ semver = "1"
 # notify.rs: D-Bus signals through GIO and raising the window with an activation token. The debug-only probe
 # (src/probe.rs) uses them too: synthetic clicks on the webview.
 gtk = "0.18"
-webkit2gtk = "2.0"
+# v2_34: terminate_web_process (webkit.rs restarts a web process that has piled up leaked GPU fences).
+webkit2gtk = { version = "2.0", features = ["v2_34"] }
 
 [profile.release]
 codegen-units = 1
