@@ -13,7 +13,7 @@ import { projectForPath, projects, type Db } from "./db";
 import { yourName } from "./settings";
 
 /** Bump when RULES changes in a way projects should pick up. */
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 const START = (v: number) => `<!-- workbench rules v${v}: kept by \`wb integrate\`; run it again to update. Project notes go outside these markers. -->`;
 const END = "<!-- /workbench rules -->";
 const MARKER = /<!-- workbench rules v(\d+)\b[^>]*-->/;
@@ -30,6 +30,7 @@ const RULES = `## Open work lives on the workbench
 - **Decide open questions yourself and keep moving:** {{name}} has no time to explain. Ask only about money, accounts, stores, anything that can't be undone, or what the product should be. First read the rulings (\`wb rulings\`, list_rulings): what {{name}} already decided, one line each. Follow them. When you pick up an answered decision, rewrite its drafted ruling as one clear line (\`wb rule <id> "…"\`, update_ruling).
 - **When you must ask,** it's its own item: one \`decision\` for related questions (\`--pick many\`), its brief opening with your recommendation (\`--recommend\`), which goes ahead by itself unless {{name}} objects; a \`check\` (numbered steps, what right and wrong look like); a \`setup\` (each click, what to copy back). Changed something? A \`notice\` says what, never a wording or layout review. Reviews and notices go ahead by themselves after the usual wait. \`--blocks <your item>\` files the ask and waits on it in one step; \`--goal\` attaches it to the goal it serves. {{name}} reads it on a phone without the repo: the content in the body, plain words, no "see docs/x.md", no internal codes. Read \`wb guide\` before your first.
 - **Anything on screen gets a screenshot** on its item: \`wb image add <ref> shot.png "what to look at"\` (attach_image). Keep the file out of the repo.
+- **Long local work** (a build, a training run, a batch job) runs as \`wb job run "what it is" -- <command>\` (job), so the board shows what runs on which computer and when it ends.
 - **Item refs** go in commit messages and PR titles (the ref in brackets at the end of the title), which links them to the item on the board. They never go into code or committed docs (this block names none), and an item is never \`#12\` (that's a pull request).
 - **No \`wb\` and no MCP server** (a cloud session, CI)? End your report with a "For the workbench" list of what to add, start, finish or ask, and {{name}} files it.`;
 

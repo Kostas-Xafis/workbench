@@ -110,6 +110,7 @@ import { agentsView, landItem } from "./agents";
 import { itemDiff } from "./landing";
 import { checkChoices, continueRun, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
 import { answerPermission, askPermission, pendingPermissions, runPermissions, tellRun, waitPermission } from "./live";
+import { endJob, getJob, jobsView, startJob, thisComputer, updateJob } from "./jobs";
 
 /** Bypass permissions lets an agent do anything: chosen only where the board's own settings are changed. */
 const BYPASS_LOCAL = "Bypass permissions is chosen only on the board on this computer.";
@@ -237,6 +238,10 @@ export function boardRoutes(h: BoardHost) {
 		const d = loopback(req, srv) ? null : gate.device(req, srv);
 		return d ? { where: "phone", label: `phone (${d.name})` } : null;
 	};
+
+	// Where a job runs when its reporter doesn't say (jobs.ts): the device whose token made the call on the cloud
+	// board, this computer on a board on a computer.
+	const jobDevice = (req: Request, srv: Server<unknown>) => (h.cloud ? (gate.device(req, srv)?.name ?? "") : thisComputer());
 
 	// Every GET answers with an ETag, and 304 when the page already has it (fresh.ts).
 	return etagRoutes(defineRoutes({
@@ -886,7 +891,7 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		// MCP over Streamable HTTP, for agents on this computer (mcp.ts).
-		"/mcp": (req, srv) => mcpHttp(req, db, { loopback: loopback(req, srv), cloud: h.cloud }),
+		"/mcp": (req, srv) => mcpHttp(req, db, { loopback: loopback(req, srv), cloud: h.cloud, device: jobDevice(req, srv) }),
 		// Names and base URLs only; header values never leave the server.
 		"/api/sources": (req) => json(listSources(db, new URL(req.url).searchParams.get("project") || undefined)),
 		// The page itself, sandboxed: it reads the board only through the frame's postMessage bridge.
@@ -1159,6 +1164,60 @@ export function boardRoutes(h: BoardHost) {
 					if (once.mode === "bypassPermissions" && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
 					const run = await startRun(db, itemId(String(item)), from, { ...how, choices: once, take: take === true, explain: explain === true });
 					return json({ run, item: getItem(db, run.item_id) }, 201);
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// Jobs (jobs.ts): long work on a computer, reported by whoever runs it (`wb job run`, the MCP tool `job`). Read
+		// like items; written like items, from this computer or a paired device. Every report counts as a word from it.
+		"/api/jobs": {
+			GET: (req) => {
+				try {
+					return json(jobsView(db, { since: new URL(req.url).searchParams.get("since") }));
+				} catch (e) {
+					return fail(e);
+				}
+			},
+			POST: jsonOnly(async (req, srv) => {
+				try {
+					const b = await req.json();
+					const job = startJob(db, {
+						title: b.title,
+						device: typeof b.device === "string" && b.device.trim() ? b.device : jobDevice(req, srv),
+						project: b.project || undefined,
+						item: b.item,
+						command: b.command,
+						eta_minutes: b.eta_minutes ?? undefined,
+						pid: b.pid ?? undefined,
+						by: b.by,
+						cwd: typeof b.cwd === "string" ? b.cwd : undefined,
+					});
+					return json(job, 201);
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		"/api/jobs/:id": {
+			GET: (req) => {
+				const job = getJob(db, Number(req.params.id));
+				return job ? json(job) : json({ error: "no such job" }, 404);
+			},
+			PATCH: jsonOnly(async (req) => {
+				try {
+					const { progress, note, eta_minutes } = await req.json().catch(() => ({}));
+					return json(updateJob(db, Number(req.params.id), { progress, note, eta_minutes }));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		"/api/jobs/:id/end": {
+			POST: jsonOnly(async (req) => {
+				try {
+					const { status, exit_code, note } = await req.json().catch(() => ({}));
+					return json(endJob(db, Number(req.params.id), { status, exit_code, note }));
 				} catch (e) {
 					return fail(e);
 				}

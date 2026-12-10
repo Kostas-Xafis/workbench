@@ -52,6 +52,8 @@ async function agLoad() {
 	if (ag.loading) return ag.loading;
 	const since = agStamp();
 	ag.at = Date.now();
+	// Jobs (jobs.js) ride on the same poll, each with its own answer.
+	if (typeof jobsLoad === "function") jobsLoad();
 	ag.loading = (async () => {
 		try {
 			const data = await api(`/api/agents?project=*&since=${encodeURIComponent(new Date(since).toISOString())}`);
@@ -214,9 +216,10 @@ function agRender() {
 	const d = ag.data;
 	if (!d) return;
 	const v = agView();
+	const jobs = typeof jobsRunning === "function" ? jobsRunning() : 0;
 	const since = new Date(ag.since || Date.now() - 86400e3);
 	const sinceWords = ag.fromVisit && Date.now() - since.getTime() < 86400e3 - 60e3 ? `since ${when(since)}` : "in the last day";
-	paint(agEl.querySelector(".ag-counts"), esc([`${v.running.length} running`, `${v.ready.length} waiting to be merged`, v.lost.length ? `${v.lost.length} lost` : "", `${v.stuck.length} stuck`, `${v.finished.length} finished ${sinceWords}`].filter(Boolean).join(" · ")));
+	paint(agEl.querySelector(".ag-counts"), esc([`${v.running.length} running`, `${v.ready.length} waiting to be merged`, v.lost.length ? `${v.lost.length} lost` : "", `${v.stuck.length} stuck`, `${v.finished.length} finished ${sinceWords}`, jobs ? `${jobs} job${jobs === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
 	paint(agEl.querySelector(".ag-filters"), agFilters());
 	const lim = agEl.querySelector(".ag-limits");
 	lim.hidden = !d.limits.length;
@@ -253,6 +256,7 @@ function agRender() {
 	draw(agLane("stuck"), v.stuck, agStuckCard, empty.stuck, "stuck");
 	if (v.lost.length) draw(lostBox.querySelector(".ag-list"), v.lost, agLostCard, ["", ""], "lost");
 	draw(agEl.querySelector(".ag-log .ag-list"), v.finished, agLogRow, [`Nothing finished ${sinceWords}`, ""]);
+	if (typeof jobsRender === "function") jobsRender();
 }
 
 /* ---------- Acting ---------- */

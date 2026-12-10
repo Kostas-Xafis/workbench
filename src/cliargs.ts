@@ -82,11 +82,28 @@ export const OPTION_SPEC = {
 	explain: { type: "boolean" },
 	// wb tidy (cli.ts)
 	"day-pages": { type: "boolean" },
+	// wb job (cli.ts, jobrun.ts)
+	eta: { type: "string" },
+	pid: { type: "string" },
+	progress: { type: "string" },
+	failed: { type: "string" },
+	stopped: { type: "boolean" },
 	help: { type: "boolean", short: "h" },
 } as const;
 
 export const parseWb = (argv: string[]) => parseArgs({ args: argv, allowPositionals: true, options: OPTION_SPEC });
 export type Opts = ReturnType<typeof parseWb>["values"];
+
+/**
+ * `wb job run "Title" [options] -- <command…>`: what comes before `--` is wb's, everything after it the command's,
+ * options and all. Null when there's no `--` or no command after it.
+ */
+export function jobRunArgs(argv: string[]): { args: string[]; o: Opts; command: string[] } | null {
+	const cut = argv.indexOf("--");
+	if (cut < 0 || cut === argv.length - 1) return null;
+	const { values, positionals } = parseWb(argv.slice(0, cut));
+	return { args: positionals, o: values, command: argv.slice(cut + 1) };
+}
 
 /** `wb run`'s --model, --effort and --mode, for that run only ("default" for Claude Code's own model or effort). */
 export function runChoicesOf(o: Opts): { model?: string; effort?: string; mode?: string } {

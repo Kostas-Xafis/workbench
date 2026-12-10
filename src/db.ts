@@ -12,6 +12,7 @@ import { createTables as createTrackerTables } from "./trackers";
 import { backfillRulings, createTables as createRulingTables, draftRuling, listRulings } from "./rulings";
 import { createDeviceTables } from "./devices";
 import { createRunTables, desktopLink } from "./dispatch";
+import { createJobTables, KEEP_DAYS as JOB_KEEP_DAYS } from "./jobs";
 import { createLiveTables } from "./live";
 import { askChanges, cleanAsk, resolveAsk } from "./asks";
 import { createCheckRunTables } from "./checkruns";
@@ -297,6 +298,8 @@ export function createSchema(db: Db) {
 	// Agents the board started on items (see dispatch.ts).
 	createRunTables(db);
 	createLiveTables(db);
+	// Long work on a computer: builds, training runs (see jobs.ts).
+	createJobTables(db);
 	// When an MCP client last called the board, per transport, for the setup guide (see setup.ts). Here rather
 	// than in setup.ts, which reads health.ts and would make an import cycle.
 	db.run(`CREATE TABLE IF NOT EXISTS mcp_contact (
@@ -1297,7 +1300,7 @@ export function compactDb(db: Db): { before: number; after: number } {
 }
 
 export type TidyKeep = { backups: number; reportVersions: number; trackerHistory: number; closedItemsDays: number };
-export type TidyCounts = { backups: number; reportVersions: number; trackerReadings: number; items: number; notes: number };
+export type TidyCounts = { backups: number; reportVersions: number; trackerReadings: number; items: number; notes: number; jobs: number };
 
 /** What Settings → Data → "Keeping things tidy" keeps now. */
 export function tidyKeep(db: Db): TidyKeep {
@@ -1317,6 +1320,8 @@ const OLD_READINGS =
 // Closed longer ago than N days. done_at is set when an item closes; updated_at stands in for a row without it.
 const OLD_ITEMS =
 	"SELECT id FROM items WHERE status IN ('done', 'dropped') AND COALESCE(done_at, updated_at) < datetime('now', '-' || $days || ' days')";
+// Finished jobs (jobs.ts) keep a fixed JOB_KEEP_DAYS: they say what ran lately, not what the board is for.
+const OLD_JOBS = "SELECT id FROM jobs WHERE status != 'running' AND ended_at < datetime('now', '-' || $days || ' days')";
 
 /** What tidying with `keep` would remove right now. Changes nothing. */
 export function tidyCount(db: Db, keep: TidyKeep): TidyCounts {
@@ -1329,6 +1334,7 @@ export function tidyCount(db: Db, keep: TidyKeep): TidyCounts {
 		trackerReadings: count(OLD_READINGS, { keep: keep.trackerHistory }),
 		items: days ? count(OLD_ITEMS, { days }) : 0,
 		notes: days ? count(`SELECT id FROM notes WHERE item_id IN (${OLD_ITEMS})`, { days }) : 0,
+		jobs: count(OLD_JOBS, { days: JOB_KEEP_DAYS }),
 	};
 }
 
@@ -1344,6 +1350,7 @@ export function tidy(db: Db): TidyCounts {
 		// Notes first: counted here, rather than left to ON DELETE CASCADE.
 		notes: days ? run(`DELETE FROM notes WHERE item_id IN (${OLD_ITEMS})`, { days }) : 0,
 		items: days ? run(`DELETE FROM items WHERE id IN (${OLD_ITEMS})`, { days }) : 0,
+		jobs: run(`DELETE FROM jobs WHERE id IN (${OLD_JOBS})`, { days: JOB_KEEP_DAYS }),
 	}))();
 	out.backups = pruneBackups(keep.backups);
 	return out;

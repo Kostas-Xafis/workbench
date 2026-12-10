@@ -609,7 +609,9 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 			expect(more.status).toBe(201);
 			const next = ((await more.json()) as Live).run;
 			expect(next.continues).toBe(run.id);
-			await until("the continuation's end", async () => (await get<RunRow>(`/api/runs/${next.id}`)).ended_at);
+			// Its first turn waits 10 s for a message that doesn't come, and its stdin closes 15 s after the turn ends:
+			// 25 s before anything else, so the usual 30 s leaves no room on a busy computer.
+			await until("the continuation's end", async () => (await get<RunRow>(`/api/runs/${next.id}`)).ended_at, 75e3);
 
 			// A permission: the run's `wb mcp` (here its relay's call) files it in the cloud and waits; it's answered on the board.
 			const id2 = (await json<{ id: number }>(post("/api/items", { project: "repo", title: "Talk, and ask", owner: "agent" }))).id;
@@ -924,6 +926,24 @@ describe("wb over the network", () => {
 			expect(r.code).toBe(1);
 			expect(r.err).toContain(`the board is in the cloud (${BASE})`);
 		}
+	});
+
+	test("jobs: wb job run runs here and reports to the cloud board, under this computer's device; the API takes the token's", async () => {
+		type J = { id: number; title: string; status: string; exit_code: number | null; note: string; device: string };
+		const ran = await wb(["job", "run", "Cloud build", "--", "sh", "-c", "echo 2/4; exit 3"]);
+		expect(ran).toMatchObject({ code: 3, out: "2/4\n", err: "" });
+		const made = await api("/api/jobs", { method: "POST", body: JSON.stringify({ title: "Posted with the token" }) }, cfgToken);
+		expect(made.status).toBe(201);
+		const posted = (await made.json()) as J;
+		expect(posted.device).toBe("wb commands");
+		const v = (await (await api("/api/jobs")).json()) as { devices: { device: string; running: J[]; recent: J[] }[]; counts: { running: number } };
+		const mine = v.devices.find((d) => d.device === "wb commands")!;
+		expect(mine.running.map((j) => j.title)).toEqual(["Posted with the token"]);
+		expect(mine.recent.find((j) => j.title === "Cloud build")).toMatchObject({ status: "failed", exit_code: 3, note: "2/4" });
+		const listed = await wb(["jobs"]);
+		expect(listed.out).toContain("wb commands — 1 running");
+		expect((await wb(["job", "done", String(posted.id)])).code).toBe(0);
+		expect(((await (await api(`/api/jobs/${posted.id}`)).json()) as J).status).toBe("done");
 	});
 
 	test("everything went to the cloud board, nothing to this computer's", async () => {

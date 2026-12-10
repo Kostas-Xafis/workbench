@@ -21,7 +21,7 @@ claude mcp add -s user --transport http wb http://localhost:4321/mcp   # or thro
 
 - **stdio** (`wb mcp`) works without the board running. Its default project is the one whose folder the client starts it in (`WB_PROJECT=slug` pins one). While this computer syncs with the [cloud board](cloud.md), `wb mcp` relays every call to it.
 - **HTTP** (`POST /mcp`) is for this computer only: it refuses other addresses (so not the phone under `--lan`), a Host other than localhost, and any web page's Origin. `?project=slug` sets the default project.
-- **Tools:** `list_projects`, `project_overview` (open items, rulings, trackers, git state, reports, links and data sources of a project), `search`, `list_items`, `get_item`, `add_item`, `update_item`, `attach_image`, `start_item`, `wait_item` (with `on`: the items it waits on), `finish_item`, `drop_item`, `add_note`, `answer_decision` (only with an answer you gave in the conversation), `list_rulings`, `add_ruling`, `update_ruling` (also moves a ruling, or retires it), `add_link`, `vault_list`, `vault_get` ([the vault](vault.md)), and four that take an `action`: `goal` (list, add, update), `report` (list, read, publish, icon), `tracker` (list, get, record, refresh, define, remove, presets) and `image` (get, remove). A run the board started also has `permission`, which Claude Code calls for its permission prompts ([While it runs](#while-it-runs)). Every tool's definition is loaded into every agent session, so they are kept few and short: about 19.6 KB with the instructions, and a test fails if that grows 10%. Read-only tools are marked as such, so a client can let them run without asking.
+- **Tools:** `list_projects`, `project_overview` (open items, rulings, trackers, git state, reports, links and data sources of a project), `search`, `list_items`, `get_item`, `add_item`, `update_item`, `attach_image`, `start_item`, `wait_item` (with `on`: the items it waits on), `finish_item`, `drop_item`, `add_note`, `answer_decision` (only with an answer you gave in the conversation), `list_rulings`, `add_ruling`, `update_ruling` (also moves a ruling, or retires it), `add_link`, `vault_list`, `vault_get` ([the vault](vault.md)), and four that take an `action`: `goal` (list, add, update), `report` (list, read, publish, icon), `tracker` (list, get, record, refresh, define, remove, presets), `image` (get, remove) and `job` (start, update, finish: [Jobs](#jobs)). A run the board started also has `permission`, which Claude Code calls for its permission prompts ([While it runs](#while-it-runs)). Every tool's definition is loaded into every agent session, so they are kept few and short: about 21.1 KB with the instructions, and a test fails past 21.6 KB. Read-only tools are marked as such, so a client can let them run without asking.
 - **Resources:** `wb://projects`, `wb://project/{slug}`, `wb://item/{wb-xxxx}`, `wb://report/{id}`, `wb://rulings/{slug}`, `wb://trackers`, `wb://trackers/{slug}`. `@` in Claude Code can attach an open item or a report.
 - **Prompts** (slash commands in Claude Code): `/mcp__wb__work-on wb-k3f9` (the item's brief and how to track it), `/mcp__wb__next` (pick the next agent task), `/mcp__wb__status` (a short status of the project) and `/mcp__wb__today` (what waits on you, what finished and what's stuck, since a time you give or the last 24 hours).
 - **Not on MCP:** reading the vault without you, data sources' secrets, deleting items, reports or links, and starting agents (agents don't start agents). `image` with `remove` is there so an agent can replace a picture it got wrong; the item's history keeps a line.
@@ -51,6 +51,23 @@ The board tells a live agent from an item someone left in doing. An agent counts
 The cloud board works the same way.
 
 **Stalled** is "no sign of life for a day while doing": no note, no call, and no run going. A waiting item is stale after 7 days.
+
+## Jobs
+
+A job is long work that runs on one of your computers: a build, a model's training run, a batch job, anything that keeps a machine busy for a while. The board shows them per computer on the Agents page: what runs, for how long, how far it is, when it should end and what it last said, then what finished in the last day. The rules in each project (v6) and the MCP server's instructions tell agents to run long work this way.
+
+Three ways to report one:
+
+- **`wb job run "what it is" -- <command>`**, the usual one. It runs the command here as it would run anyway (its output on the terminal, its exit code `wb`'s), and reports its start, a heartbeat every 30 seconds with the last line it printed (and the progress in that line: `37%`, or `12/40`), and its end: done with exit code 0, failed otherwise, stopped on Ctrl-C or a SIGTERM (passed on to the command). `--project`, `--item wb-xxxx` (the item it serves) and `--eta 40m` (`2h`, `90s`, `1h30m`) are optional; without `--project` it's the project of the folder it runs in. If the board can't be reached the command runs all the same, and `wb` says so once.
+- **`wb job start "what it is"`** (prints its id), **`wb job update <id> --progress 40 --note "…"`** and **`wb job done <id>`** (`--failed "why"`, `--stopped`), for work started some other way. Progress is a fraction from 0 to 1, or a percentage above 1.
+- **The MCP tool `job`** (start, update, finish), and the API (`POST /api/jobs`, `PATCH /api/jobs/<id>`, `POST /api/jobs/<id>/end`).
+
+`wb jobs` lists them per computer (`--all`: the last 100 that finished).
+
+- **Which computer:** the one it runs on, by its name. On the cloud board it's the name of the device whose token reported it (`wb`, `wb mcp`'s relay and the app all use this computer's).
+- **When it should end:** what the reporter said (`--eta`); else from its progress (the time so far divided by how far it is, once it's past 2%); else from the last three times the same job (title, computer and project) finished done, the middle one of their times; else the board doesn't say.
+- **No word for 10 minutes:** a job says it's alive with every report. One that's still running with nothing from it for 10 minutes shows "no word for 12 min". The board never marks it failed: only the reporter knows how it ended.
+- **Kept:** finished jobs go after 14 days, with the board's daily tidy. They travel with the board: to the cloud board and back, and in an export.
 
 ## Agents the board starts
 
