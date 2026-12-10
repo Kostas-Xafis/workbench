@@ -359,7 +359,7 @@ describe("GET /api/agents", () => {
 		updateItem(db, merged, { status: "done" }, "agent", "merged into master");
 		const old = task("Old one", { branch: "feature-o" });
 		updateItem(db, old, { status: "done" }, "agent", "old");
-		ago(db, old, "done_at", "-20 days");
+		ago(db, old, "done_at", "-70 days");
 		const readyRef = getItem(db, ready)!.ref;
 		fakeGit([{ unmerged: [{ name: "feature-r", date: "", ahead: 3 }, { name: "feature-o", date: "", ahead: 1 }], worktrees: [{ path: "/w/r", branch: "feature-r" }] }], {
 			[readyRef]: { commits: [{ hash: "a", short: "a", date: "", subject: "", url: "" }], prs: [{ number: 7, title: "PR", state: "OPEN", draft: false, review: "", checks: "passing", url: "u" }] },
@@ -396,7 +396,7 @@ describe("GET /api/agents", () => {
 		expect(v.limits).toEqual([]);
 
 		// since: further back brings the old one into finished; a bad date is refused; so is an unknown project.
-		const all = await agentsView(db, { project: "*", since: new Date(Date.now() - 30 * 86400e3).toISOString() }, here);
+		const all = await agentsView(db, { project: "*", since: new Date(Date.now() - 80 * 86400e3).toISOString() }, here);
 		expect(all.finished.map((f) => f.item.id)).toContain(old);
 		expect(all.ready.map((r) => r.item.id)).not.toContain(old);
 		expect(agentsView(db, { since: "yesterday-ish" })).rejects.toThrow("since must be");
@@ -436,11 +436,11 @@ describe("what polling /api/agents costs", () => {
 		expect((await withEtag(new Request("http://x/api/agents", { headers: { "if-none-match": tag } }), Response.json(b))).status).toBe(304);
 	});
 
-	test("git is read only for the projects with finished work on a branch, and shares what /api/git read", async () => {
+	test("git is read only for the projects with work on a branch, finished or open, and shares what /api/git read", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "quiet", name: "Quiet", path: "/tmp/quiet" });
 		addProject(db, { slug: "busy", name: "Busy", path: "/tmp/busy" });
-		addItem(db, { title: "Open", project: "quiet", owner: "agent", branch: "q" });
+		addItem(db, { title: "Open, no branch", project: "quiet", owner: "agent" });
 		const d = addItem(db, { title: "Done", project: "busy", owner: "agent", branch: "b" });
 		updateItem(db, d, { status: "done" }, "agent");
 		const asked: string[][] = [];
@@ -451,6 +451,10 @@ describe("what polling /api/agents costs", () => {
 		try {
 			await agentsView(db, { project: "*" }, null);
 			expect(asked).toEqual([["busy"]]);
+			// An open item with a branch may be finished in all but name: its project is read too.
+			addItem(db, { title: "Open", project: "quiet", owner: "agent", branch: "q" });
+			await agentsView(db, { project: "*" }, null);
+			expect(asked.at(-1)).toEqual(["quiet", "busy"]);
 		} finally {
 			agentGit.read = realGit;
 		}

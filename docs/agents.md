@@ -158,9 +158,11 @@ A setting: `claude -p "$WB_PROMPT" --output-format stream-json --verbose --permi
 
 ## The landing desk
 
-Finished agent work whose branch isn't merged settles by itself. A pass on the computer (on the cloud board, the computer helper's `landing` job) looks at each item under Ready to land, per project, with the project's own git, only reading:
+**Finished on a branch is finished.** An agent finishes its item when the work is complete, merged or not, naming the branch; the board keeps it under Waiting to be merged until it finds it in the main branch. The rules in each project say so (v5), and so do the MCP server's instructions. An agent that tries to leave an item waiting on nothing but the merge (`wait_item` or `wb wait` with a reason about a merge, a pull request, CI or landing, and no item to wait on) is refused and told to finish it instead; a merge that went wrong (conflicts, failing checks) is a reason like any other. Work that was left on a branch anyway shows under Waiting to be merged too, as "still marked doing" ([board.md](board.md#agents)).
 
-- **Landed:** its branch is merged into the main branch (or the integration branch the project's folder is on), or the branch is gone and a commit there names the item in its subject ("… (wb-xxxx)"), or the branch is still there with nothing on it that isn't in main already. It leaves Ready to land; one found by a commit naming it gets "Landed: found in main as <sha> <subject>" in its history, once.
+Finished agent work whose branch isn't merged settles by itself. A pass on the computer (on the cloud board, the computer helper's `landing` job) looks at each item under Waiting to be merged, per project, with the project's own git, only reading:
+
+- **Landed:** its branch is merged into the main branch (or the integration branch the project's folder is on), or the branch is gone and a commit there names the item in its subject ("… (wb-xxxx)"), or the branch is still there with nothing on it that isn't in main already. It leaves Waiting to be merged; one found by a commit naming it gets "Landed: found in main as <sha> <subject>" in its history, once.
 - **Lost:** the branch is gone (here and on origin as fetched) and nothing in main names the item. It's shown apart, with **Ask the agent** and **Drop**.
 - **Ready:** the branch is there and not merged. It gets what it changes (commits ahead, files, lines, the last commit) and whether it merges into main without conflicts (a trial `git merge-tree`, whose objects go to a temporary folder, never the repo). **Land N clean** starts Merge it for those.
 
@@ -168,7 +170,7 @@ It costs one `git log --grep` per project for every item at once, and a few git 
 
 ## Merge it
 
-**Merge it**, on an item under Ready to land (`wb land <ref>`), starts a board run whose job is to land that item's branch. It's a run like Run's, with the same limits, command and computer helper, recorded on the item as a run of kind `land`, and the history says "Agent merging <branch> into <main> (run #n, from …)".
+**Merge it**, on a finished item under Waiting to be merged (`wb land <ref>`), starts a board run whose job is to land that item's branch. It's a run like Run's, with the same limits, command and computer helper, recorded on the item as a run of kind `land`, and the history says "Agent merging <branch> into <main> (run #n, from …)".
 
 - Allowed on a done agent item with a branch the board doesn't know to be merged already (an unknown git state goes ahead: the agent finds out), with no run on it.
 - The agent is told to read the item, merge the branch into the main branch the way the project's own rules say (its CLAUDE.md or AGENTS.md: some projects merge locally, some open a pull request), run the project's checks, never force-push, add a note saying what landed where, and, when it can't, file what it needs from you as its own item.

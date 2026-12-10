@@ -52,6 +52,17 @@ Write
   2. Where you find it: File → Version history…, no shortcut. (picture: the menu, with the new entry)
   Details for the next agent: docs/specs/version-history.md`;
 
+/**
+ * Whether a reason to wait is really "it's finished, only the merge is left" (a merge, a pull request, CI, landing):
+ * an item an agent leaves waiting or doing for that reads as not done. The answer it gets instead (MERGE_WAIT).
+ */
+export const waitsForMerge = (reason: string) =>
+	(/\b(merg(e|ed|ing)|pull request|land(s|ed)?|landing(?! page)|rebas(e|ed|ing))\b/i.test(reason) || /\b(PRs?|CI)\b/.test(reason)) &&
+	// Something is wrong with it: that's a reason of its own, not the merge.
+	!/\b(conflicts?|fail(s|ed|ing|ure)?|broken|red)\b/i.test(reason);
+export const MERGE_WAIT =
+	"Work that's finished on its branch is done, merged or not: finish it and name the branch (finish_item, or wb done <ref> \"<branch>: what changed\"). The board shows it as waiting to be merged and notices the merge by itself. Nothing was changed. If something else blocks you, say what; if it's an item, wait on it (on, --on).";
+
 export type Draft = Pick<Item, "title" | "body" | "kind" | "owner"> & { options?: string | string[] };
 
 /** A body shorter than this can't have said what it is, why it's here and what's needed. */

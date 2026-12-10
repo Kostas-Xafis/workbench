@@ -720,7 +720,7 @@ export function runPrompt(db: Db, i: Pick<Item, "ref" | "title">, command = limi
 	return `Work on wb-${i.ref} (${i.title}) from the workbench. ${name} sent it to you from the board; nobody watches this session, so don't ask questions here.
 1. Read it with the wb MCP server's get_item: its body, answer and notes are the brief. Then start_item it.
 2. Do it, by this project's own rules (its CLAUDE.md or AGENTS.md).
-3. Done: finish_item with a note on what changed and where (commit, branch). Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
+3. Done: finish_item with a note on what changed and where (commit, branch), merged or not: finished work on an unmerged branch is done, and the board shows it as waiting to be merged. Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
 Without the MCP server, the wb command does the same: wb show, wb start, wb done, wb wait.`;
 }
 /** What an explaining agent is told (Explain this): read the item and what it names, change nothing, and reply

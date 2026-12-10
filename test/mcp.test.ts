@@ -199,6 +199,22 @@ describe("add_item's brief checks", () => {
 		const r = await call("add_item", { title: "Do M7 now", body: BRIEF });
 		expect(r.data.warnings.join(" ")).toContain("M7");
 	});
+	test("waiting for nothing but a merge is refused: finished work on a branch is finished", async () => {
+		const made = await call("add_item", { title: "Tidy the importer", body: BRIEF, kind: "task" });
+		const ref = made.data.item.ref;
+		await call("start_item", { ref, branch: "tidy-importer" });
+		for (const reason of ["PR 257 is open: waiting for CI, then land it", "Done on tidy-importer, waiting to be merged", "Waits for the pull request to be reviewed"]) {
+			const no = await call("wait_item", { ref, reason });
+			expect(no.error).toBe(true);
+			expect(no.text).toContain("finish it and name the branch");
+		}
+		expect((await call("get_item", { ref })).data.item.status).toBe("doing");
+		// A real blocker, or a merge that went wrong, waits as before.
+		expect((await call("wait_item", { ref, reason: "The merge has conflicts in the importer I can't settle" })).error).toBeFalsy();
+		expect((await call("wait_item", { ref, reason: "Needs the copy for the landing page" })).error).toBeFalsy();
+		const done = await call("finish_item", { ref, note: "tidy-importer: the importer reads in one pass" });
+		expect(done.data.item.status).toBe("done");
+	});
 	test("an ask that buries what it asks is told to cut it down; a check's steps take what they take", async () => {
 		const long = Array.from({ length: 80 }, (_, n) => `Step ${n} of how I got here.`).join(" ");
 		const wordy = await call("add_item", { title: "Pick the retry policy", kind: "decision", options: ["Two", "Five"], priority: 1, body: `I recommend two retries.\n\n${long}` });

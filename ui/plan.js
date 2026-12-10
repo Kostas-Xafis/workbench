@@ -4,7 +4,7 @@
 // (PLAN_GAP away, or the first open since the work day turned over at Settings' day.start) it unfolds into a short
 // plan, until "Done for now" folds it again; the line's arrow unfolds it by hand. Kept in this browser (pref plan.*).
 // - While you were away: what agents finished since your last visit (the Inbox's own "since", the first three by
-//   title, each opening the reader), what's stuck and what waits to land, as the Agents place counts them (GET
+//   title, each opening the reader), what's stuck and what waits to be merged, as the Agents place counts them (GET
 //   /api/agents, which the Inbox asks for already).
 // - Unblock first: the asks of yours that hold up the most agent work, in the queue's order (GET /api/queue's
 //   `unblocks`), each with its recommendation as one tap (act.answer, as Enter in the Inbox), else Open.
@@ -80,7 +80,7 @@ function planHtml() {
 		? [
 			`<a href="#agents">${c.finished} finished</a>`,
 			c.stuck ? `<a href="#agents" class="ib-stuck">${c.stuck} stuck</a>` : "0 stuck",
-			c.ready ? `<a href="#agents">${c.ready} to land</a>` : "",
+			c.ready ? `<a href="#agents">${c.ready} waiting to be merged</a>` : "",
 			`${ibAll().filter((i) => parseTime(i.created_at) >= ib.since).length} new asks`,
 		].filter(Boolean).join(" · ")
 		: "Loading what agents did…";

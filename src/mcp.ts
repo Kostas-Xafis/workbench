@@ -50,7 +50,7 @@ import {
 	type Status,
 } from "./db";
 import { applyDue, deadlineText, defaultText, itemPicks, itemRecommended, needsKostas } from "./asks";
-import { BRIEF_RULES_SHORT, checkBrief } from "./brief";
+import { BRIEF_RULES_SHORT, checkBrief, MERGE_WAIT, waitsForMerge } from "./brief";
 import { changeText, checkChange, fileItem, type Filed } from "./filing";
 import { activeGoal, addGoal, dueText, GOAL_STATUSES, goalLine, goalsWithStats, goalTitle, needGoal, updateGoal, type GoalInfo } from "./goals";
 import { runData, runText } from "./checkruns";
@@ -127,7 +127,7 @@ const CAPABILITIES = { tools: {}, resources: {}, prompts: {}, completions: {} };
 
 // {{name}} and {{owner-defaults}} in what agents read are filled in per request (personal), from the board's settings.
 const INSTRUCTIONS = `{{name}}'s local board of open work across projects. Open work lives here, never in markdown lists.
-- Items are wb-xxxx. A prompt naming one: get_item first, its body and notes are the brief. Starting work {{name}} gave you: start_item its item (list_items q) or add_item one; finish_item with what changed and where. What you leave for {{name}} is its own item.
+- Items are wb-xxxx. A prompt naming one: get_item first, its body and notes are the brief. Starting work {{name}} gave you: start_item its item (list_items q) or add_item one; finish_item with what changed and where. Finished on a branch that isn't merged is done too: finish_item naming the branch (the board shows it as waiting to be merged, and notices the merge); never leave it doing or waiting for a merge, a PR or CI. What you leave for {{name}} is its own item.
 - Kinds: task, bug (code); check ({{name}} tries it on a device: write steps); review (only {{name}} can judge); decision (only {{name}} can answer); setup (accounts, consoles, stores); notice (what changed; doesn't wait on them); idea. {{owner-defaults}} {{name}} is owner kostas.
 - Decide yourself and keep moving; ask only about money, accounts, stores, what can't be undone, or what the product should be. Related questions → one decision (pick "many") with recommended: it goes ahead unless {{name}} objects. Changed something → a notice, not a review.
 - Blocked on {{name}}? add_item with blocks: <your item> files the ask and waits in one call (or wait_item on). Your item returns to todo when it's answered: don't poll. The board may run you unwatched: put questions on the board, not in the chat. Agents never start agents.
@@ -1071,6 +1071,8 @@ const TOOLS: Tool[] = [
 		hints: WRITE,
 		run(a, c) {
 			const id = itemId(c, a.ref);
+			// Waiting on nothing but a merge: it's finished, and says so instead.
+			if (!a.on?.length && waitsForMerge(a.reason)) throw new Error(MERGE_WAIT);
 			if (a.on?.length) waitOn(c.db, id, a.on.map((r: string) => itemId(c, r)), "agent");
 			else updateItem(c.db, id, { status: "waiting" }, "agent");
 			addNote(c.db, id, a.reason.trim(), "agent");
@@ -1079,7 +1081,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "finish_item",
-		description: "Marks done. Note: what changed and where (commit, branch, PR). Items waiting on it go back to todo.",
+		description: "Marks done: the work is complete, merged or not. Note: what changed and where (commit, branch, PR). Items waiting on it go back to todo.",
 		input: obj({ ref: REF, note: str("What changed and where.") }, ["ref"]),
 		hints: WRITE,
 		run(a, c) {
@@ -1620,7 +1622,7 @@ type Prompt = {
 const TRACKING = `Track it on the workbench with this server's tools:
 - start_item now (it links this session to the item); add the branch once you have one.
 - add_note for what {{name}} should know along the way; wait_item when you're blocked, saying on what. When it's something {{name}} has to answer or do, file it as its own item and wait on it (add_item with blocks: this item, or wait_item with on): the board resumes you when it's answered.
-- finish_item with a note on what changed and where (commit, branch, PR).
+- finish_item with a note on what changed and where (commit, branch, PR), as soon as the work is complete: on a branch that isn't merged yet, it's still done.
 - Decide what you can yourself. Anything you leave for {{name}} is its own item (add_item): a check, a decision with your recommendation, or a notice of what changed. It makes sense without opening anything else, with a screenshot for anything on screen (attach_image).
 - This item's images, if it lists any, are part of the brief: read them with get_image.`;
 

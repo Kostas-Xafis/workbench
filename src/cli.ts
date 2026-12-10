@@ -49,7 +49,7 @@ import {
 } from "./goals";
 import { addSource, currentKeyring, listSources, removeSource } from "./sources";
 import { PRESETS } from "./presets";
-import { checkBrief, WRITING_GUIDE } from "./brief";
+import { checkBrief, MERGE_WAIT, waitsForMerge, WRITING_GUIDE } from "./brief";
 import { runText } from "./checkruns";
 import {
 	addRuling,
@@ -731,6 +731,8 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				const note = args.slice(2).join(" ");
 				if (cmd === "wait" && !note) die('usage: wb wait <ref> "what it waits on" [--on wb-xxxx]');
 				const on = cmd === "wait" ? refIds(o.on) : [];
+				// An agent waiting on nothing but a merge: its work is finished, and it's told to say so.
+				if (cmd === "wait" && !on.length && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
 				if (on.length) {
 					// Checked before anything changes, so a refused link leaves the item as it was.
 					const { status: _, ...rest } = patchFromOptions();

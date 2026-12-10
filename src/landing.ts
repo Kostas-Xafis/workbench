@@ -1,5 +1,5 @@
 /**
- * The landing desk (docs/agents.md, "Ready to land"): finished agent work whose branch isn't merged settles by itself.
+ * The landing desk (docs/agents.md, "The landing desk"): finished agent work whose branch isn't merged settles by itself.
  *
  * A pass on the computer (landingFacts: here on a computer, a helper job "landing" for the cloud board) looks at each
  * ready item's branch in its project's repo, cheaply: one `git log --grep` on the main branch for every item ref at
@@ -7,7 +7,7 @@
  *
  * - **landed**: in the main branch, by its branch (merged) or by a commit naming the item (wb-xxxx) when the branch is
  *   gone, or still there with nothing that isn't in main already (`git cherry`). The board records "Landed: found in
- *   <main> as <sha> <subject>" on the item once (settleLanding), and it stops being ready to land.
+ *   <main> as <sha> <subject>" on the item once (settleLanding), and it stops waiting to be merged.
  * - **gone**, and not landed: lost. The Agents place shows it apart, with Ask the agent and Drop.
  * - still there and not merged: ready, with what it changes (commits ahead, files, lines, the last commit's subject)
  *   and whether it merges into main without conflicts (`git merge-tree`): "Land N clean" starts a merge run for those.
@@ -268,8 +268,9 @@ export const landingGit = {
 /** Forgets what was read (tests). */
 export const forgetLanding = () => memo.clear();
 
-/** How far back "ready to land" looks (agents.ts), and the daily pass with it. */
-export const READY_DAYS = 14;
+/** How far back "waiting to be merged" looks (agents.ts), and the daily pass with it: long enough that finished work
+ * nobody merged is still in sight weeks later (it was 14 days, after which it quietly left the board). */
+export const READY_DAYS = 60;
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 
 /** The branches agent items name as their own: open ones, and those done in the last READY_DAYS. The branch the

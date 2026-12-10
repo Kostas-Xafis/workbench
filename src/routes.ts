@@ -1163,7 +1163,7 @@ export function boardRoutes(h: BoardHost) {
 				}
 			}),
 		},
-		// The Agents place (agents.ts): running, ready to land, stuck and finished, in one answer; and Merge it, a run
+		// The Agents place (agents.ts): running, waiting to be merged, stuck and finished, in one answer; and Merge it, a run
 		// that lands a done item's branch.
 		"/api/agents": async (req, srv) => {
 			const u = new URL(req.url).searchParams;
