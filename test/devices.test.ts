@@ -267,7 +267,11 @@ describe("the gate", () => {
 		expect(page.status).toBe(200);
 		expect(page.body).toContain("Add this device");
 		expect(page.body).toContain("only on a network you trust");
-		expect((await call(PHONE, "/api/pair")).json()).toMatchObject({ paired: false, local: false });
+		expect((await call(PHONE, "/api/pair")).json()).toMatchObject({ paired: false, local: false, org: "" });
+		// A board that belongs to an organization tells a new device its name.
+		expect((await call(LOCAL, "/api/settings", { method: "PATCH", ...asJson({ org: "Acme Press" }) })).status).toBe(200);
+		expect((await call(PHONE, "/api/pair")).json().org).toBe("Acme Press");
+		expect((await call(LOCAL, "/api/settings", { method: "PATCH", ...asJson({ org: "" }) })).status).toBe(200);
 		const manifest = await call(PHONE, "/manifest.webmanifest");
 		expect(manifest.headers["content-type"]).toContain("application/manifest+json");
 		expect(manifest.json()).toMatchObject({ display: "standalone", start_url: "/" });

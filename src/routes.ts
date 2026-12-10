@@ -300,7 +300,8 @@ export function boardRoutes(h: BoardHost) {
 			// opened the page without it), and a name to offer for it.
 			GET: (req, srv) => {
 				const d = gate.device(req, srv);
-				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? "") });
+				// The organization's name too: a new device sees what it's joining.
+				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? ""), org: getSetting<string>(db, "org") });
 			},
 			// A code from Settings, typed or scanned: the phone gets its token as a cookie the page can't read.
 			POST: jsonOnly(async (req, srv) => {

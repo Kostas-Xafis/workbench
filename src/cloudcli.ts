@@ -197,7 +197,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		} else if (sub === "pair") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const p = await cloudPairing(cfg);
-			out(`Pairing code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
+			const org = ((await (await cloudFetch(cfg, "/api/pair")).json().catch(() => ({}))) as { org?: string }).org;
+			out(`${org ? `${org}: pairing` : "Pairing"} code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
 		} else if (sub === "sources") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const r = await resealUp(cfg);
