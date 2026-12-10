@@ -90,6 +90,7 @@ import {
 import type { Opts } from "./cliargs";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
+import { githubRuns, githubText } from "./ghruns";
 
 const ATTACH_CLI = 'wb image add <ref> <file> "what to look at"';
 
@@ -224,7 +225,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    says it's alive
   wb job done <id> [--failed "why"] [--stopped] [--note "…"]   how it ended
   wb jobs [--all]                  per computer: jobs running (how long, progress, when they should end) and the
-                                   ones that finished in the last day (--all: the last 100)
+                                   ones that finished in the last day (--all: the last 100); then each project's GitHub
+                                   Actions runs (going, and finished in the last day), read with gh by the board
   wb devices                       phones paired with the board, and when each was last seen
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
@@ -1139,6 +1141,8 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 			}
 			case "jobs": {
 				out(jobsText(jobsView(db, o.all ? { since: "1970-01-01T00:00:00Z", recent: 100 } : {})));
+				// Each project's GitHub Actions runs, which the board reads itself (ghruns.ts): the last day's.
+				out(`\n${githubText(await githubRuns(db))}`);
 				break;
 			}
 			case "devices": {

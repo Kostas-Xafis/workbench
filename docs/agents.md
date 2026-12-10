@@ -69,6 +69,16 @@ Three ways to report one:
 - **No word for 10 minutes:** a job says it's alive with every report. One that's still running with nothing from it for 10 minutes shows "no word for 12 min". The board never marks it failed: only the reporter knows how it ended.
 - **Kept:** finished jobs go after 14 days, with the board's daily tidy. They travel with the board: to the cloud board and back, and in an export.
 
+### GitHub runs
+
+Under the computers, the Agents page shows each project's GitHub Actions runs: which project has a CI run, a build or a release going on GitHub, how far it is and when it should end, then what finished in the last day (✓ done, ✗ failed). Nobody reports them: the board reads them itself, and only reads (it never starts, cancels or reruns one). `wb jobs` lists them after the computers.
+
+- **Which projects:** those whose folder's `origin` is on GitHub. It needs `gh`, signed in (`gh auth login`), on a computer that has the folder. On the cloud board that's a computer whose helper is online. Without `gh`, signed out, or with a repository `gh` can't read, the project shows no runs and the page says why in one quiet line.
+- **How often:** a project is read again 30 seconds after its last read while one of its runs is queued or going, and 5 minutes after it otherwise, so an idle board doesn't keep asking GitHub. The page shows the last read while a new one goes behind it.
+- **How far:** for a running run, the steps its jobs have done out of all their steps, and the step it's on (the 6 newest running runs of a project).
+- **When it should end:** its start plus the middle time of the last five runs of the same workflow that finished done; with none of those, from how far it is (once past 5 %); else the board doesn't say.
+- **Its item:** a run whose title or branch names an item (`wb-xxxx`) shows it.
+
 ## Agents the board starts
 
 Answering a decision hands it back to the agent, but nothing runs until someone opens a session and types "Do wb-xxxx". The board knows the project's folder and the item, so it can start the agent itself. **It's off until you turn it on** in Settings → Agents, and every agent it starts is a Claude Code session on your account: **it uses your plan's limits (or API credits) as any session does.** The cost the board shows for a run ("$0.42 at API prices") is what its tokens come to at Claude API list prices, as the Usage page counts. On a subscription you don't pay it: it measures how much the run took.

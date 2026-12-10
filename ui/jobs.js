@@ -2,13 +2,14 @@
 
 // From GET /api/jobs (a job is run with `wb job run`): one block per computer with what runs on it and, folded, what
 // finished today. It sits between the lanes and the Finished log, loads with the Agents place (agLoad asks, agRender
-// draws) and follows its project filter. An older board has no such route: then the section stays hidden.
+// draws) and follows its project filter. An older board has no such route: then the section stays hidden. Runs on GitHub
+// (the answer's `github`: CI and builds per project) are one more block after the computers, drawn the same way.
 const jobs = { data: null, open: new Set(), running: -1 };
 const jbSec = document.createElement("section");
 jbSec.className = "jb";
 jbSec.setAttribute("aria-label", "Jobs");
 jbSec.hidden = true;
-jbSec.innerHTML = `<h2>Jobs <i></i></h2><div class="jb-devs"></div><p class="jb-none" hidden></p>`;
+jbSec.innerHTML = `<h2>Jobs <i></i></h2><div class="jb-devs"></div><div class="jb-gh" hidden></div><div class="jb-limits"></div><p class="jb-none" hidden></p>`;
 agEl.querySelector(".ag-log").before(jbSec);
 
 const JB_FROM = { given: "the agent's estimate", progress: "from its progress", history: "from how long it took before" };
@@ -19,7 +20,11 @@ function jbView() {
 	const devs = (jobs.data?.devices ?? []).map((d) => ({ device: d.device, running: d.running.filter(jbIn), recent: d.recent.filter(jbIn) }));
 	return devs.filter((d) => d.running.length || d.recent.length);
 }
-const jobsRunning = () => jbView().reduce((n, d) => n + d.running.length, 0);
+// GitHub's projects kept to the picked project, the ones with nothing to show left out.
+function jbGhView() {
+	return (jobs.data?.github?.projects ?? []).filter((g) => jbIn(g) && (g.running.length || g.recent.length));
+}
+const jobsRunning = () => jbView().reduce((n, d) => n + d.running.length, 0) + jbGhView().reduce((n, g) => n + g.running.length, 0);
 
 async function jobsLoad() {
 	if (!agOn()) return;
@@ -48,14 +53,18 @@ function jbEta(j) {
 const jbRef = (i) => (i ? `<a class="ag-ref jb-ref" href="#item/wb-${esc(i.ref)}" data-item="${i.id}" title="${esc(i.title)}">wb-${esc(i.ref)}</a>` : "");
 const jbBits = (...bits) => `<div class="ag-meta"><div class="ag-bits">${bits.filter(Boolean).map((b) => `<span class="ag-bit">${b}</span>`).join("")}</div></div>`;
 
+// The thin bar with its percent, and the quiet line under it; both only when there is something to say.
+function jbProgress(progress, note) {
+	const pct = progress == null ? null : Math.max(0, Math.min(100, Math.round(progress * 100)));
+	return `${pct == null ? "" : `<div class="jb-prog"><div class="jb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div><span class="jb-pct">${pct}%</span></div>`}
+		${note ? `<div class="jb-note" title="${esc(note)}">${esc(note)}</div>` : ""}`;
+}
 function jbRunning(j) {
-	const pct = j.progress == null ? null : Math.max(0, Math.min(100, Math.round(j.progress * 100)));
 	const quiet = j.lost ? chip(`no word for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
 	return `<div class="jb-row${j.lost ? " is-lost" : ""}" title="${esc(j.command)}">
 		<div class="jb-main"><div class="jb-title">${esc(j.title)}</div>${quiet}</div>
 		${jbBits(j.project ? esc(projectName(j.project)) : "", jbRef(j.item), `<span class="jb-live"><span class="ag-dot" aria-hidden="true"></span>running ${esc(took(j.started_at))}</span>`, jbEta(j))}
-		${pct == null ? "" : `<div class="jb-prog"><div class="jb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div><span class="jb-pct">${pct}%</span></div>`}
-		${j.note ? `<div class="jb-note" title="${esc(j.note)}">${esc(j.note)}</div>` : ""}</div>`;
+		${jbProgress(j.progress, j.note)}</div>`;
 }
 function jbRecent(j) {
 	const mark = j.status === "failed" ? chip(j.exit_code != null ? `failed · exit ${j.exit_code}` : "failed", "failed") : j.status === "stopped" ? chip("stopped") : "";
@@ -63,16 +72,80 @@ function jbRecent(j) {
 		<span class="jb-fm">${j.project ? `${esc(projectName(j.project))} · ` : ""}${esc(took(j.started_at, j.ended_at))}${j.ended_at ? ` · ${esc(ago(j.ended_at))}` : ""}</span>${mark}</div>`;
 }
 
+const JB_BRANCH = '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5c0 2.5-3 2-7 3.5"/>';
+// "Release · Release 0.7.0": the workflow, then the run's title unless it only repeats it.
+const jbRunName = (r) => (r.title && r.title !== r.workflow ? `${r.workflow} · ${r.title}` : r.workflow || r.title);
+const jbLink = (r, cls, inner) => `<a class="${cls}" href="${esc(r.url)}" target="_blank" rel="noreferrer">${inner}</a>`;
+const jbBranch = (b) => (b ? `<span class="ag-branch" title="${esc(b)}">${esc(b)}</span>` : "");
+
+function jbGhRunning(r) {
+	const live = r.status === "running"
+		? `<span class="jb-live"><span class="ag-dot" aria-hidden="true"></span>running ${esc(took(r.started_at))}</span>`
+		: `<span class="jb-queued">queued ${esc(took(r.started_at))}</span>`;
+	return `<div class="jb-row" title="${esc(r.url)}">
+		<div class="jb-main">${jbLink(r, "jb-title", esc(jbRunName(r)))}</div>
+		${jbBits(jbBranch(r.branch), jbRef(r.item), live, r.status === "running" ? jbEta(r) : "")}
+		${r.status === "running" ? jbProgress(r.progress, r.step) : ""}</div>`;
+}
+function jbGhFin(r) {
+	const mark = r.status === "failed" ? chip("failed", "failed") : r.status === "cancelled" || r.status === "skipped" ? chip(r.status) : "";
+	const facts = [jbBranch(r.branch), esc(took(r.started_at, r.ended_at)), r.ended_at ? esc(ago(r.ended_at)) : ""].filter(Boolean).join(" · ");
+	return `<div class="jb-fin">${jbLink(r, "jb-ft", esc(jbRunName(r)))}<span class="jb-fm">${facts}</span>${mark}</div>`;
+}
+// A failed run must not hide in the fold: each workflow's newest finished run, when it failed.
+const jbGhFailed = (recent) => {
+	const seen = new Set(), out = [];
+	for (const r of recent) {
+		if (seen.has(r.workflow)) continue;
+		seen.add(r.workflow);
+		if (r.status === "failed") out.push(r);
+	}
+	return out;
+};
+
+// A "Finished today" fold, its open state kept in jobs.open under `key` (the poll must not close it).
+function jbFold(el, key, list, fn) {
+	const det = el.querySelector("details");
+	det.dataset.fold = key;
+	det.hidden = !list.length;
+	det.open = jobs.open.has(key);
+	el.querySelector("summary").textContent = `Finished today · ${list.length}`;
+	keyedList(el.querySelector(".jb-fins"), list, (j) => j.id, fn);
+}
+
+function jbGhRender() {
+	const el = jbSec.querySelector(".jb-gh"), gh = jbGhView();
+	el.hidden = !gh.length;
+	jbSec.querySelector(".jb-limits").innerHTML = (jobs.data.github?.limits ?? []).map((l) => `<p>${esc(l)}</p>`).join("");
+	if (!gh.length) { keyedList(el, [], () => "", () => ""); return; }
+	const run = gh.reduce((n, g) => n + g.running.length, 0);
+	if (!el.firstChild) el.innerHTML = `<div class="jb-dev"><h3><svg class="gl" viewBox="0 0 16 16" aria-hidden="true">${JB_BRANCH}</svg><span class="jb-name">GitHub</span><small></small></h3><div class="jb-gps"></div></div>`;
+	el.querySelector("small").textContent = run ? `${run} running` : "idle";
+	const list = el.querySelector(".jb-gps");
+	keyedList(list, gh, (g) => g.project, (g) => `<div class="jb-gp"><div class="jb-ph"></div><div class="jb-run"></div><div class="jb-pin"></div><details class="jb-done"><summary></summary><div class="jb-fins"></div></details></div>`);
+	for (const g of gh) {
+		const p = list.querySelector(`.jb-gp[data-key="${CSS.escape(g.project)}"]`);
+		if (!p) continue;
+		const proj = state.projects?.find((x) => x.slug === g.project);
+		paint(p.querySelector(".jb-ph"), `${proj ? `<span class="jb-logo">${logo(proj)}</span>` : ""}${jbLink(g, "jb-pn", esc(projectName(g.project)))}<small>${g.running.length ? `${g.running.length} running` : "idle"}</small>`);
+		keyedList(p.querySelector(".jb-run"), g.running, (r) => r.id, jbGhRunning);
+		keyedList(p.querySelector(".jb-pin"), jbGhFailed(g.recent), (r) => r.id, jbGhFin);
+		jbFold(p, `gh:${g.project}`, g.recent, jbGhFin);
+	}
+}
+
 function jobsRender() {
 	if (!jobs.data) { jbSec.hidden = true; jobs.running = 0; return; }
 	jbSec.hidden = false;
-	const devs = jbView(), running = devs.reduce((n, d) => n + d.running.length, 0);
+	const devs = jbView(), gh = jbGhView();
+	const running = jobsRunning();
 	jobs.running = running;
 	jbSec.querySelector("h2 i").textContent = running || "";
 	const none = jbSec.querySelector(".jb-none");
-	none.hidden = !!devs.length;
-	const other = jobs.data.devices.length && ag.project;
-	paint(none, devs.length ? "" : other ? "No jobs for this project." : `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.`);
+	none.hidden = !!(devs.length || gh.length);
+	const other = (jobs.data.devices.length || jobs.data.github?.projects.length) && ag.project;
+	const empty = `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " Runs on GitHub show by themselves." : ""}`;
+	paint(none, devs.length || gh.length ? "" : other ? "No jobs for this project." : empty);
 	// A block's own HTML is fixed (only its name), so the poll leaves an open "Finished today" and the focus alone;
 	// what changes is painted into its parts.
 	const list = jbSec.querySelector(".jb-devs");
@@ -83,19 +156,16 @@ function jobsRender() {
 		el.querySelector(".jb-name").textContent = d.device;
 		el.querySelector("small").textContent = d.running.length ? `${d.running.length} running` : "idle";
 		keyedList(el.querySelector(".jb-run"), d.running, (j) => j.id, jbRunning);
-		const det = el.querySelector("details");
-		det.hidden = !d.recent.length;
-		det.open = jobs.open.has(d.device);
-		el.querySelector("summary").textContent = `Finished today · ${d.recent.length}`;
-		keyedList(el.querySelector(".jb-fins"), d.recent, (j) => j.id, jbRecent);
+		jbFold(el, `dev:${d.device}`, d.recent, jbRecent);
 	}
+	jbGhRender();
 }
 // The block's own open state, kept here because the poll must not close it.
 jbSec.addEventListener("toggle", (e) => {
-	const dev = e.target.closest?.(".jb-dev")?.dataset.dev;
-	if (dev === undefined) return;
-	if (e.target.open) jobs.open.add(dev);
-	else jobs.open.delete(dev);
+	const key = e.target.dataset?.fold;
+	if (key === undefined) return;
+	if (e.target.open) jobs.open.add(key);
+	else jobs.open.delete(key);
 }, true);
 jbSec.addEventListener("click", (e) => {
 	const a = e.target.closest("a[data-item]");

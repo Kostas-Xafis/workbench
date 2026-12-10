@@ -111,6 +111,7 @@ import { itemDiff } from "./landing";
 import { checkChoices, continueRun, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
 import { answerPermission, askPermission, pendingPermissions, runPermissions, tellRun, waitPermission } from "./live";
 import { endJob, getJob, jobsView, startJob, thisComputer, updateJob } from "./jobs";
+import { githubRuns } from "./ghruns";
 
 /** Bypass permissions lets an agent do anything: chosen only where the board's own settings are changed. */
 const BYPASS_LOCAL = "Bypass permissions is chosen only on the board on this computer.";
@@ -1171,10 +1172,13 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Jobs (jobs.ts): long work on a computer, reported by whoever runs it (`wb job run`, the MCP tool `job`). Read
 		// like items; written like items, from this computer or a paired device. Every report counts as a word from it.
+		// `github`: each project's GitHub Actions runs, which the board reads itself (ghruns.ts); never fails the jobs.
 		"/api/jobs": {
-			GET: (req) => {
+			GET: async (req) => {
+				const since = new URL(req.url).searchParams.get("since");
 				try {
-					return json(jobsView(db, { since: new URL(req.url).searchParams.get("since") }));
+					const jobs = jobsView(db, { since });
+					return json({ ...jobs, github: await githubRuns(db, { since }) });
 				} catch (e) {
 					return fail(e);
 				}

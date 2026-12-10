@@ -312,22 +312,27 @@ export function getJob(db: Db, id: number, now = Date.now()): Job | null {
 	return r ? jobOf(db, r, now) : null;
 }
 
+/** `since` as ms: an ISO time, or one as the board writes them (UTC); the last 24 hours without one. */
+export function sinceMs(since: string | null | undefined, now = Date.now()): number {
+	const ms = !since ? now - 24 * 3600e3 : /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(since) ? msOf(since) : Date.parse(since);
+	if (Number.isNaN(ms)) throw new Error(`since is a time, e.g. 2026-12-10T08:00:00Z, not "${since}"`);
+	return ms;
+}
+
 /**
  * Every device's jobs: the running ones (newest first), then those that finished since `since` (default: the last
  * 24 hours; newest first, at most `recent` per device). Devices with a running job first, then by name.
  */
 export function jobsView(db: Db, o: { since?: string | null; recent?: number; now?: number } = {}): JobsView {
 	const now = o.now ?? Date.now();
-	// An ISO time, or one as the board writes them (UTC).
-	const sinceMs = !o.since ? now - 24 * 3600e3 : /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(o.since) ? msOf(o.since) : Date.parse(o.since);
-	if (Number.isNaN(sinceMs)) throw new Error(`since is a time, e.g. 2026-12-10T08:00:00Z, not "${o.since}"`);
+	const since = sinceMs(o.since, now);
 	const limit = o.recent ?? RECENT_PER_DEVICE;
 	const running = db.query("SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at DESC, id DESC").all() as Row[];
 	const recent = db
 		.query(
 			"SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ended_at DESC, id DESC) AS k FROM jobs WHERE status != 'running' AND ended_at >= ?) WHERE k <= ? ORDER BY ended_at DESC, id DESC",
 		)
-		.all(dbTime(sinceMs), limit) as Row[];
+		.all(dbTime(since), limit) as Row[];
 	const by = new Map<string, JobsView["devices"][number]>();
 	const of = (d: string) => by.get(d) ?? (by.set(d, { device: d, running: [], recent: [] }), by.get(d)!);
 	for (const r of running) of(r.device).running.push(jobOf(db, r, now));

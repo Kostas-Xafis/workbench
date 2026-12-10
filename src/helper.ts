@@ -6,7 +6,7 @@
  * - It holds a WebSocket to the cloud board (worker/src/helper.ts) with this computer's device token, and polls over
  *   https while it can't. The cloud board sends it jobs; it answers each one.
  * - Jobs: start an agent (and follow its output, and stop it), read a tracker, git state, commits and pull requests,
- *   a project's logo, Usage, what sessions cost, project folders. Each is the board's own code for it, run here.
+ *   GitHub runs, a project's logo, Usage, what sessions cost, project folders. Each is the board's own code for it, run here.
  * - **New commands wait for an OK here.** On the cloud board any paired device may change a tracker's command or
  *   Settings → Agents' command, which on a computer only its own board may. So this computer runs a command only
  *   once it's allowed here: the ones the board had when the helper first started, and each new one after a yes in
@@ -19,6 +19,7 @@ import pkg from "../package.json";
 import { DB_PATH, type Project } from "./db";
 import { alive, ASK_WAIT_MS, closeInput, exitCode, flushLog, forgetLog, launchCwd, launchRun, madeFrom, readLog, sendInput, terminate, testCommand, userLine, type Launch, type Live } from "./dispatch";
 import { codeLinks, repoState } from "./git";
+import { readProjects } from "./ghruns";
 import { diffstat, landingFacts, type Want } from "./landing";
 import { candidatesNear, folderState } from "./health";
 import { agentFiles, integratePrompt } from "./integrate";
@@ -139,8 +140,9 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	const timers: ReturnType<typeof setInterval>[] = [];
 
 	// caps: what this helper can do that its version may not say (a nightly's version is the last release's next patch).
-	// "landing": the landing desk's jobs; "ask": its runs ask the board for permissions; "tell": messages reach a running one (not on Windows: no named pipes).
-	const hello = () => ({ t: "hello", name, version: pkg.version, folders, caps: ["continue", "landing", "ask", ...(process.platform === "win32" ? [] : ["tell"])] });
+	// "landing": the landing desk's jobs; "ask": its runs ask the board for permissions; "tell": messages reach a running one (not on Windows: no named pipes);
+	// "ghruns": projects' GitHub Actions runs.
+	const hello = () => ({ t: "hello", name, version: pkg.version, folders, caps: ["continue", "landing", "ask", "ghruns", ...(process.platform === "win32" ? [] : ["tell"])] });
 
 	/** Sends a message: over the WebSocket when it's up (and the message isn't big), else over https, whose answer is read here. */
 	async function send(m: Msg) {
@@ -233,6 +235,8 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		// The landing desk (landing.ts): what became of finished items' branches, and what one branch changes. Only reads.
 		landing: ({ projects }: { projects: { slug: string; path: string; want: Want[]; own?: string[] }[] }) =>
 			Promise.all(projects.map((p) => landingFacts(p, p.want, p.own ?? []))),
+		// Projects' GitHub Actions runs (ghruns.ts), as gh says them: the cloud board works out the rest. Only reads.
+		ghruns: ({ projects }: { projects: { slug: string; path: string }[] }) => readProjects(projects),
 		diffstat: ({ project, branch }: { project: { slug: string; path: string }; branch: string }) => diffstat(project, String(branch ?? "")),
 		logo: async ({ project }: { project: Project }) => {
 			const l = await projectLogo(project);
