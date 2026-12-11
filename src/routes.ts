@@ -266,6 +266,9 @@ export function boardRoutes(h: BoardHost) {
 	// phone, which Settings → Agents has to allow. Anything else starts nothing. A member's runs say so.
 	const runFrom = (req: Request, srv: Server<unknown>): From | null => {
 		const w = who(req, srv);
+		// A member's device never counts as the board's own page, nor as a phone that may start agents: agents run on
+		// the owner's computer, as the owner (access.ts).
+		if (!w.owner) return null;
 		const member = w.owner ? {} : { by: w.person.name };
 		const d = w.device;
 		if (boardOnly(req, srv)) return { where: "local", label: !member.by ? "this computer" : d ? `${w.person.name}'s ${d.name}` : w.person.name, ...member };
@@ -429,6 +432,10 @@ export function boardRoutes(h: BoardHost) {
 					const ref = String(body?.person || body?.name || "").trim();
 					const p = ref ? findPerson(db, ref) : w.person;
 					const forWho: PairFor = p ? { person: p.id } : { name: checkPersonName(db, ref) };
+					// One code at a time: a member's own doesn't replace one open for someone else.
+					const open = pairing.openFor();
+					if (!w.owner && open && open.person !== w.person.id)
+						return json({ error: "Another code is open on the board right now. Try again in a few minutes." }, 409);
 					if (forWho.person !== w.person.id) {
 						const no = refuseMember(req, srv, "add a device for someone else");
 						if (no) return no;
@@ -1650,9 +1657,9 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/items/:id/check/steps/:n/photos/:image": {
-			DELETE: jsonOnly((req) => {
+			DELETE: jsonOnly((req, srv) => {
 				try {
-					return json(removeStepPhoto(db, itemId(req.params.id), Number(req.params.n) - 1, Number(req.params.image)));
+					return json(removeStepPhoto(db, itemId(req.params.id), Number(req.params.n) - 1, Number(req.params.image), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1668,9 +1675,9 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/items/:id/check/reset": {
-			POST: jsonOnly((req) => {
+			POST: jsonOnly((req, srv) => {
 				try {
-					return json(startOver(db, itemId(req.params.id)));
+					return json(startOver(db, itemId(req.params.id), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}

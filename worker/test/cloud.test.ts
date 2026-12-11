@@ -182,13 +182,13 @@ describe("the board", () => {
 		// What she writes on the page says her name.
 		const item = ((await (await api("/api/items?project=demo")).json()) as { ref: string }[])[0].ref;
 		expect((await hers(`/api/items/${item}/notes`, { method: "POST", body: JSON.stringify({ text: "Seen on my phone" }) })).status).toBe(200);
-		// So does `wb` on a computer of hers (an agent there stays "agent").
+		// So does `wb` on a computer of hers, whatever author it sends (an agent there too: it acts for her).
 		const cli = (author: string, text: string) =>
 			hers("/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["note", `wb-${item}`, text], options: {}, cwd: "/", author }) });
 		expect((await cli("kostas", "From her terminal")).status).toBe(200);
 		expect((await cli("agent", "From her agent")).status).toBe(200);
 		const notes = ((await (await api(`/api/items/${item}`)).json()) as { notes: { author: string; text: string }[] }).notes.map((n) => `${n.author}: ${n.text}`);
-		expect(notes).toEqual(expect.arrayContaining(["Maria: Seen on my phone", "Maria: From her terminal", "agent: From her agent"]));
+		expect(notes).toEqual(expect.arrayContaining(["Maria: Seen on my phone", "Maria: From her terminal", "Maria: From her agent"]));
 
 		// A login ticket from her device makes a browser of hers.
 		const { url } = (await (await hers("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "Maria's laptop" }) })).json()) as { url: string };
@@ -245,6 +245,21 @@ describe("the board", () => {
 		expect(ls.lines.map((l) => l[1]).join("\n")).not.toMatch(/zz-|OPSX/);
 		expect((await cli(["show", `wb-${hidden[0]}`])).code).toBe(1);
 		expect((await cli(["export"])).lines[0][1]).toContain("is for the board's owner");
+		// No agent, even on an item he sees: the computer helper's routes refuse it too.
+		const demoRef = ((await (await his("/api/items?project=demo")).json()) as { ref: string }[])[0].ref;
+		expect((await his("/api/runs", { method: "POST", body: JSON.stringify({ item: demoRef }) })).status).toBe(403);
+		expect((await his(`/api/items/${demoRef}/agent`, { method: "PUT", body: JSON.stringify({ mode: "bypassPermissions" }) })).status).toBe(403);
+		expect((await his(`/api/items/${demoRef}/land`, { method: "POST", body: "{}" })).status).toBe(403);
+		expect(((await (await his("/api/runs")).json()) as { allowed: boolean }).allowed).toBe(false);
+		// wb from his computer writes as him, whatever author it sends.
+		const asWeb = (await (await his("/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["note", `wb-${demoRef}`, "Said as web"], options: {}, cwd: "/", author: "web" }) })).json()) as { code: number };
+		expect(asWeb.code).toBe(0);
+		const said = ((await (await api(`/api/items/${demoRef}`)).json()) as { notes: { author: string; text: string }[] }).notes.find((n) => n.text === "Said as web");
+		expect(said?.author).toBe("Nikos");
+		// A body naming a hidden item answers as a missing one.
+		const a = await his("/api/rulings", { method: "POST", body: JSON.stringify({ project: "demo", text: "x", item: hidden[0] }) });
+		const b = await his("/api/rulings", { method: "POST", body: JSON.stringify({ project: "demo", text: "x", item: "zzzz" }) });
+		expect([a.status, (await a.text()).replace(hidden[0], "?")]).toEqual([b.status, (await b.text()).replace("zzzz", "?")]);
 		// What's the owner's: refused, with why.
 		for (const [method, path] of [["GET", "/api/data"], ["GET", "/api/vault"], ["PATCH", "/api/settings"], ["POST", "/api/orgs"], ["GET", "/api/sync/tables"], ["GET", "/api/data/export"], ["POST", "/mcp"], ["GET", "/api/helper"]] as const) {
 			const r = await his(path, method === "GET" ? {} : { method, body: "{}" });

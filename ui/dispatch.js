@@ -289,7 +289,8 @@ function headHtml(item, r, list) {
 /* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
    saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
 function choiceHtml(item) {
-	if (!runs.info?.starts || !item?.id) return "";
+	// A member's device: agents are the owner's to start and steer (access.ts), so no picker, no buttons.
+	if (MEMBER || !runs.info?.starts || !item?.id) return "";
 	const own = hasOwnChoice(item);
 	const now = choiceText((k) => itemChoice(item, k));
 	// Named for what it answers: which agent works this item.
@@ -309,6 +310,7 @@ function choiceHtml(item) {
 	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
+	if (MEMBER) return "";
 	const b = [];
 	const live = r && !r.ended_at;
 	if (live) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);

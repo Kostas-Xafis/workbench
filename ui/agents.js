@@ -122,7 +122,9 @@ const agRef = (i) => `<span class="ag-ref">wb-${esc(i.ref)}</span>`;
 // Each bit carries the dot before it, so a line that wraps starts with a bit, not a dot (agents.css clips it).
 const agMeta = (...bits) => `<div class="ag-meta"><div class="ag-bits">${bits.filter(Boolean).map((b) => `<span class="ag-bit">${b}</span>`).join("")}</div></div>`;
 const agBranch = (b) => (b ? `<span class="ag-branch" title="${esc(b)}">${esc(b)}</span>` : "");
-const agBtn = (act, id, label, { primary = false, why = "", title = "" } = {}) =>
+// A member's device starts and steers no agent (the board refuses it: access.ts): no button for it.
+const AG_STEERS = ["stop", "land", "ask", "again", "run", "landclean"];
+const agBtn = (act, id, label, { primary = false, why = "", title = "" } = {}) => MEMBER && AG_STEERS.includes(act) ? "" :
 	`<button type="button" class="${primary ? "primary" : "ghost"} sm" data-act="${act}" data-id="${id}"${why ? ` disabled title="${esc(why)}"` : title ? ` title="${esc(title)}"` : ""}>${esc(label)}</button>`;
 const agCard = (x, cls, body) => `<div class="ag-card ${cls}" role="option" tabindex="0" aria-selected="false" data-id="${x.item.id}" data-ref="${esc(x.item.ref)}">${body}</div>`;
 const agTitle = (i) => `<div class="ag-title">${esc(i.title)}</div>`;
@@ -241,7 +243,7 @@ function agRender() {
 	// Land the clean ones: a merge run each (the limits apply; agAct says how many started).
 	const clean = agClean(v);
 	paint(agEl.querySelector('[data-lane="ready"] .ag-h-act'), clean.length
-		? `<button type="button" class="ghost sm" data-act="landclean"${ag.busy.has("landclean") ? " disabled" : ""} title="A merge run for each branch that merges into the main branch without conflicts">${ag.busy.has("landclean") ? "Starting…" : `Land ${clean.length} clean`}</button>` : "");
+		&& !MEMBER ? `<button type="button" class="ghost sm" data-act="landclean"${ag.busy.has("landclean") ? " disabled" : ""} title="A merge run for each branch that merges into the main branch without conflicts">${ag.busy.has("landclean") ? "Starting…" : `Land ${clean.length} clean`}</button>` : "");
 	const lostBox = agEl.querySelector(".ag-lost");
 	lostBox.hidden = !v.lost.length;
 	lostBox.querySelector("h3 i").textContent = v.lost.length || "";

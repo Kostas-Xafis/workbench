@@ -89,6 +89,7 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
+import { MemberView } from "./access";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns, githubText } from "./ghruns";
@@ -340,7 +341,10 @@ export function cliHelpers(ctx: CliCtx): {
 export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "projects", "guide"]);
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
-export async function runCli(ctx: CliCtx): Promise<number> {
+export async function runCli(given: CliCtx): Promise<number> {
+	// A member's computer: everything it prints goes through what they may see (access.ts), errors too.
+	const view = given.who && !given.who.owner ? new MemberView(given.db, given.who) : null;
+	const ctx: CliCtx = view ? { ...given, out: (l) => given.out(view.text(l)), err: (l) => given.err(view.error(l, JSON.stringify([given.args, given.o]))) } : given;
 	const { db, args, o, author, out, err } = ctx;
 	const { currentProject, refIds, idArg, sees, itemSeen } = cliHelpers(ctx);
 	const die: (msg: string) => never = cliHelpers(ctx).die;
@@ -582,8 +586,17 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 
 	try {
 		// A member's computer (people.ts, access.ts): the commands on items of the projects they see, and no others.
-		if (ctx.who && !ctx.who.owner && !MEMBER_COMMANDS.has(cmd))
-			die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
+		if (view) {
+			if (!MEMBER_COMMANDS.has(cmd)) die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
+			// Every option that names something: a project, a goal by number, an item (--on, --not-on and --blocks are
+			// looked up through refIds, which does the same).
+			if (o.project && !sees(o.project)) die(`unknown project "${o.project}" (wb projects)`);
+			const goal = o.goal?.trim().replace(/^#/, "");
+			if (goal && /^\d+$/.test(goal) && !sees((db.query("SELECT project FROM goals WHERE id = ?").get(Number(goal)) as { project: string } | null)?.project))
+				die(`no goal ${o.goal}`);
+			if (o.item && itemSeen(resolveItem(db, o.item)) === undefined) die(`no item "${o.item}"`);
+		}
+		const counted = <T extends object>(i: T): T => (view ? (view.fields(i as Record<string, unknown>), i) : i);
 		switch (cmd) {
 			case "ls": {
 				const project = o.project ? currentProject() : currentProject(false);
@@ -601,7 +614,9 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 					status,
 					q: o.q,
 					goal,
-				}).filter((i) => sees(i.project));
+				})
+					.filter((i) => sees(i.project))
+					.map(counted);
 				// What waits on Kostas leaves out notices: they don't wait. They're counted after it.
 				const notices = o.mine && !o.kind ? items.filter((i) => i.kind === "notice") : [];
 				if (notices.length) items = items.filter((i) => i.kind !== "notice");

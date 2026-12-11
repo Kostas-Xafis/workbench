@@ -35,12 +35,13 @@ wb sync on https://workbench.<you>.workers.dev --key <the owner key>
 | | The owner (and the computer the board runs on) | A member |
 |---|---|---|
 | Projects, items, notes, pictures, runs, reports, links, goals, rulings, trackers, jobs | All of them | Only those of the organizations they're given; never Personal, never board-wide links, trackers or jobs |
-| Answering, notes, new items, starting agents | Anywhere | In those projects only |
+| Answering, notes, new items | Anywhere | In those projects only |
+| Starting or steering an agent (Run, Explain, Tell, Stop, Merge it, its model and mode, autopilot), refreshing a tracker | Yes | No: agents run on the owner's computer, as the owner. They see the runs of their projects |
 | Settings, people, organizations, projects, the vault, data sources, backups, export, sharing, usage, MCP | Yes | No (refused, with why) |
 | Notifications | For everything | For what they see |
 | `wb` from a computer | Every command | `ls`, `show`, `add`, `note`, `answer`, `seen`, `object`, `edit`, `start`, `wait`, `done`, `drop`, `projects`, `guide`, in their projects |
 
-A member with no organization sees an empty board, which says the owner hasn't given them one yet. Giving or taking an organization, moving a project, or removing an organization counts at once. A member's computer doesn't run agents or other work for the board (it's never the computer helper).
+Anything of a project they can't see is left out of what they get, also where it would show in their own: a line of an item's history that names a hidden item (its answer, an agent's last words) reads "Something you don't see changed this.", counts count only what they see, and naming a hidden item, goal or project in a request answers as if it didn't exist. A member with no organization sees an empty board, which says the owner hasn't given them one yet. Giving or taking an organization, moving a project, or removing an organization counts at once. A member's computer doesn't run agents or other work for the board (it's never the computer helper).
 
 - **Installing on an Android phone:** open the cloud board in Chrome once paired, then ⋮ → **Install app**. It gets its own icon and window. The cloud board is on https, which Chrome needs for this and for notifications.
 - **Push notifications on a phone:** Settings → Notifications → turn Notifications on and allow them in Chrome. The cloud board then sends them itself, with the board closed, as chosen there, with that phone's quiet hours in its own time zone. None comes for a change made on that phone, or while the board is on its screen. Tapping one opens what it's about. Each device turns them on for itself; removing a device in Settings → Data stops its notifications. The keys are the board's own (Web Push with VAPID, made on first use): no Firebase or other account. The desktop app keeps its own notifications.

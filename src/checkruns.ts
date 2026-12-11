@@ -344,26 +344,26 @@ export function addStepPhoto(db: Db, id: number, step: number, image: Parameters
 	return runState(db, id);
 }
 
-export function removeStepPhoto(db: Db, id: number, step: number, imageId: number): RunState {
+export function removeStepPhoto(db: Db, id: number, step: number, imageId: number, author = "kostas"): RunState {
 	const item = checkItem(db, id);
 	const log = currentRun(db, item);
 	const row = log && (db.query("SELECT images FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(id, log.run, step) as { images: string } | null);
 	if (!log || log.finished_at || !row || !idList(row.images).includes(imageId)) throw new Error("that photo isn't on this step");
 	const { s } = stepOf(db, item, step);
 	saveRow(db, item, log.run, s, { images: JSON.stringify(idList(row.images).filter((x) => x !== imageId)) }, "");
-	removeImage(db, imageId, "kostas");
+	removeImage(db, imageId, author);
 	return runState(db, id);
 }
 
 /** Start over: clears an unfinished run (and its photos); after a finished one, begins a new run. */
-export function startOver(db: Db, id: number): RunState {
+export function startOver(db: Db, id: number, author = "kostas"): RunState {
 	checkItem(db, id);
 	const log = latestLog(db, id);
 	if (log && !log.finished_at) {
-		for (const r of rowsOf(db, id, log.run)) for (const m of idList(r.images)) if (imageInfo(db, m)) removeImage(db, m, "kostas");
+		for (const r of rowsOf(db, id, log.run)) for (const m of idList(r.images)) if (imageInfo(db, m)) removeImage(db, m, author);
 		db.query("DELETE FROM check_runs WHERE item_id = ? AND run = ?").run(id, log.run);
 		db.query("UPDATE check_run_log SET started_at = datetime('now') WHERE item_id = ? AND run = ?").run(id, log.run);
-		addNote(db, id, "Check run: started over", "kostas");
+		addNote(db, id, "Check run: started over", author);
 	} else if (log) newRun(db, id);
 	return runState(db, id);
 }

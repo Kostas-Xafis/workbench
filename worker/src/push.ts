@@ -285,7 +285,10 @@ export class Push {
 
 	/** Quiet hours over: what waited comes as one notification (or as itself, when it's just one). */
 	private async flushOne(sub: Sub, prefs = cleanPrefs(JSON.parse(sub.prefs || "{}"))) {
-		const held = (JSON.parse(sub.held || "[]") as PushEvent[]).filter((e) => prefs.kinds[e.kind] !== false);
+		// What they see now, not when it was held: an organization taken away since takes its news with it.
+		const device = listDevices(this.db).find((d) => d.id === sub.device_id);
+		const who = device ? askerOf(this.db, device) : null;
+		const held = (JSON.parse(sub.held || "[]") as PushEvent[]).filter((e) => prefs.kinds[e.kind] !== false && !!who && who.sees(e.project));
 		if (sub.held === "[]" || quietAt(prefs, sub.tz)) return;
 		this.db.query("UPDATE push_subscriptions SET held = '[]' WHERE device_id = ?").run(sub.device_id);
 		sub.held = "[]";
