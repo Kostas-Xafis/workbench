@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { projectForPath, projects, type Db } from "./db";
+import { projects, type Db, type Project } from "./db";
 import { yourName } from "./settings";
 
 /** Bump when RULES changes in a way projects should pick up. */
@@ -35,8 +35,15 @@ const RULES = `## Open work lives on the workbench
 - **No \`wb\` and no MCP server** (a cloud session, CI)? End your report with a "For the workbench" list of what to add, start, finish or ask, and {{name}} files it.`;
 
 export function rulesBlock(db: Db, slug: string) {
-	return `${START(RULES_VERSION)}\n${RULES.replaceAll("{{name}}", yourName(db)).replaceAll("{{slug}}", slug)}\n${END}`;
+	return blockFor(yourName(db), slug);
 }
+const blockFor = (name: string, slug: string) => `${START(RULES_VERSION)}\n${RULES.replaceAll("{{name}}", name).replaceAll("{{slug}}", slug)}\n${END}`;
+
+/**
+ * What the guide needs from the board: your name and its projects. From this computer's database, or, while it
+ * syncs, from the cloud board (cloudcli.ts, relay.ts), whose projects keep the folders they have on this computer.
+ */
+export type BoardView = { name: string; projects: Pick<Project, "slug" | "name" | "path">[] };
 
 export type AgentFiles = {
 	/** current: the block at today's version · outdated: an older one · manual: rules written by hand, no block · none */
@@ -112,12 +119,20 @@ export function integratePrompt(folder?: string) {
 
 /** The guide `wb integrate` prints for a folder: what's there now, the steps that are left, and the block. */
 export function integrationGuide(db: Db, dir: string) {
-	const name = yourName(db);
-	const project = projectForPath(db, dir);
+	return guideFor({ name: yourName(db), projects: projects(db) }, dir);
+}
+
+/** The same guide for a board seen from afar: `wb integrate` and integration_guide while this computer syncs. */
+export function guideFor(board: BoardView, dir: string) {
+	const { name } = board;
+	// The deepest project folder dir is in, as projectForPath in db.ts.
+	const project = board.projects
+		.filter((p) => p.path && (dir === p.path || dir.startsWith(`${p.path}/`)))
+		.sort((a, b) => b.path.length - a.path.length)[0];
 	const root = project?.path || repoRoot(dir);
 	const files = agentFiles(root);
 	const h = harness(root);
-	const slug = project?.slug ?? suggestSlug(db, root);
+	const slug = project?.slug ?? suggestSlug(board, root);
 	const out: string[] = [];
 	const step = (title: string, body: string) => out.push(`## ${out.length}. ${title}\n\n${body}`);
 
@@ -151,7 +166,7 @@ The slug can't change later (items, reports and links point at it), so settle it
 		);
 	else step("The project is on the board", `Nothing to do: it's \`${project.slug}\`. \`wb ls\` lists its open items.`);
 
-	const block = rulesBlock(db, slug);
+	const block = blockFor(name, slug);
 	if (files.state === "current") step("Agent rules", `Nothing to do: ${files.file} has the latest block.`);
 	else
 		step(
@@ -189,8 +204,8 @@ The slug can't change later (items, reports and links point at it), so settle it
 	return out.join("\n\n");
 }
 
-function suggestSlug(db: Db, root: string) {
-	const taken = new Set(projects(db).map((p) => p.slug));
+function suggestSlug(board: BoardView, root: string) {
+	const taken = new Set(board.projects.map((p) => p.slug));
 	let s = slugOf(basename(root));
 	for (let n = 2; taken.has(s); n++) s = `${slugOf(basename(root))}-${n}`;
 	return s;
