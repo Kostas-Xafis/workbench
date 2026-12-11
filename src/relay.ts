@@ -13,6 +13,8 @@
  *   links it and the board sees the session's calls as signs of life (alive.ts), as with the local server.
  * - vault_list and vault_get are answered here (cloudvault.ts): the password window opens on this computer, and the
  *   .env file is written here, where the agent runs.
+ * - integration_guide is answered here too: it reads the project's folder and Claude Code's settings on this
+ *   computer, with the cloud board's projects and your name (cloudGuide, also `wb integrate`).
  */
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,6 +22,7 @@ import { resolve } from "node:path";
 import { cloudFetch, type SyncConfig } from "./sync";
 import { VAULT_TOOLS, vaultHere } from "./cloudvault";
 import { relayedToolReply } from "./mcp";
+import { guideFor, type BoardView } from "./integrate";
 import { PERMISSION_WAIT, permissionResult, type Permission } from "./live";
 
 const M = "io.modelcontextprotocol/";
@@ -64,6 +67,29 @@ async function projectFor(cfg: SyncConfig, dir: string) {
 	} catch {
 		return undefined;
 	}
+}
+
+/** Your name and the projects, from the cloud board, for the integration guide. */
+async function cloudBoardView(cfg: SyncConfig): Promise<BoardView> {
+	const projects = (await (await cloudFetch(cfg, "/api/projects")).json()) as BoardView["projects"];
+	const settings = (await (await cloudFetch(cfg, "/api/settings")).json()) as { name?: string };
+	return { name: settings.name || "Kostas", projects };
+}
+
+/**
+ * The integration guide (integrate.ts) for a folder on this computer while the board is in the cloud. `project`
+ * (a slug) names the folder, as with `wb integrate --project`; else `dir`, else the folder the agent runs in.
+ */
+export async function cloudGuide(cfg: SyncConfig, o: { dir?: string; project?: string }) {
+	const board = await cloudBoardView(cfg);
+	let dir = o.dir?.trim() ? resolve(o.dir.trim().replace(/^~(?=\/|$)/, homedir())) : "";
+	if (o.project) {
+		const p = board.projects.find((x) => x.slug === o.project);
+		if (!p) throw new Error(`unknown project "${o.project}" (wb projects)`);
+		if (!p.path) throw new Error(`project ${p.slug} has no folder; set one with wb project ${p.slug} <path>`);
+		dir = p.path;
+	}
+	return guideFor(board, dir || process.env.CLAUDE_PROJECT_DIR || process.cwd());
 }
 
 /**
@@ -115,6 +141,15 @@ export async function relay(cfg: SyncConfig) {
 			return;
 		}
 		// ---- end of the vault ----
+		// ---- The integration guide reads this computer's folders and settings ----
+		if (raw.method === "tools/call" && raw.params?.name === "integration_guide") {
+			const a = (raw.params.arguments ?? {}) as { folder?: string; project?: string };
+			const out = await cloudGuide(cfg, { dir: a.folder, project: a.project || (a.folder ? undefined : project) })
+				.then((text) => ({ text }))
+				.catch((e) => ({ error: (e as Error).message }));
+			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], agreed, out));
+			return;
+		}
 		let m = raw;
 		try {
 			m = withImages(raw);

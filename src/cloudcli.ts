@@ -81,7 +81,6 @@ const COMPUTER_ONLY_SAYS: Record<string, string> = {
 	backup: "the cloud board keeps 30 days of every change instead of backup files (Cloudflare's point-in-time recovery)",
 	backups: "the cloud board keeps 30 days of every change instead of backup files (Cloudflare's point-in-time recovery)",
 	day: "wb day reads each project's git history on this computer: the board publishes each day's page by itself, or run it after wb sync off",
-	integrate: "wb integrate looks at the project's folder on this computer: run it after wb sync off, or follow wb guide and `claude mcp add -s user wb -- wb mcp` by hand",
 };
 
 /** Runs one board command on the cloud board and prints what it printed, as it would here. Returns its exit code. */
@@ -288,6 +287,12 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
 			const { httpReporter, jobRunCommand } = await import("./jobrun");
 			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
+		}
+		case "integrate": {
+			// The folder and Claude Code's settings are read here; the projects and your name come from the cloud board.
+			const { cloudGuide } = await import("./relay");
+			out(await cloudGuide(cfg, { dir: args[1], project: o.project }));
+			return 0;
 		}
 		case "export":
 			return exportFromCloud(cfg);
