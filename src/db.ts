@@ -618,6 +618,30 @@ export function getItem(
 	return { ...item, ...(desktop ? { desktop } : {}), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
 }
 
+/**
+ * Items as getItem has them, with their notes but without pictures and links, in the order of `ids`: a few queries for
+ * all of them rather than several per item (the Agents place reads hundreds of finished items on every poll).
+ */
+export function itemsWithNotes(db: Db, ids: number[]): (Item & { notes: Note[] })[] {
+	const rows = new Map<number, Item & { notes: Note[] }>();
+	const runs = liveRunItems(db);
+	for (let n = 0; n < ids.length; n += 500) {
+		const chunk = ids.slice(n, n + 500);
+		const marks = chunk.map(() => "?").join(", ");
+		for (const item of db.query(`SELECT items.*, ${LINK_COUNTS} FROM items WHERE id IN (${marks})`).all(...chunk) as Item[]) rows.set(item.id, { ...item, notes: [] });
+		for (const note of db.query(`SELECT * FROM notes WHERE item_id IN (${marks}) ORDER BY at, id`).all(...chunk) as Note[]) rows.get(note.item_id)?.notes.push(note);
+	}
+	const out: (Item & { notes: Note[] })[] = [];
+	for (const id of ids) {
+		const item = rows.get(id);
+		if (!item) continue;
+		lifeOf(item, item.notes.at(-1)?.at, runs.has(id));
+		const desktop = item.session ? desktopLink(item.session) : "";
+		out.push(desktop ? { ...item, desktop } : item);
+	}
+	return out;
+}
+
 /** `alive` and `stale` (alive.ts, stale.ts): an item with a live run on it is alive, and never stalled. */
 function lifeOf(i: Item, lastNote: string | undefined, liveRun: boolean, now = Date.now()) {
 	i.alive_at ??= null;

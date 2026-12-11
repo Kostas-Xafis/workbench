@@ -6,6 +6,7 @@
  *   page polls every 10 s (ui/boot.js); most of the time nothing changed, so a poll is a handful of tiny 304s
  *   instead of the whole board again. The answer is still worked out each time and hashed, so it can never be
  *   stale, whoever wrote to the database (the server, `wb`, an agent, the cloud board's helper).
+ * - When it did change, the page gets only what changed since the answer it has (deltaOf, below), not all of it again.
  * - The page names each of its files with its content's hash (/ui/board.js?v=…), and a file asked for that way may be
  *   kept for a year: a page load reads them from the browser's cache, and a changed file has a new name.
  */
@@ -50,7 +51,81 @@ export async function withEtag(req: Request, res: Response): Promise<Response> {
 		headers.delete("content-length");
 		return new Response(null, { status: 304, headers });
 	}
+	const delta = isJson && req.method === "GET" ? deltaOf(req, body, tag) : null;
+	if (delta !== null) {
+		headers.set(DELTA, "1");
+		headers.set("cache-control", "no-store");
+		headers.delete("content-length");
+		return new Response(delta, { status: 200, headers });
+	}
 	return new Response(body, { status: 200, headers });
+}
+
+/**
+ * Delta answers: what changed since the answer the page already has, not the whole answer again. One agent's heartbeat
+ * changes one item of /api/items (hundreds of kB), and every device would download and parse all of it again.
+ *
+ * The page asks with `x-wb-delta: <the ETag it has>` ("0" when it has none yet). For a JSON answer of a few kB or more
+ * that is a list of objects with distinct `id`s, or an object, the server keeps each element's hash under the answer's
+ * ETag (in memory, by who asks and the address). When the page's ETag is one of those, the answer is
+ * `{ set: [[key, value], …], del: [key, …], order?: [key, …] }` with `x-wb-delta: 1` and the whole answer's ETag:
+ * `set` is what's new or changed (key: the element's id, or the object's key), `del` what went, and `order` every key
+ * in order when it isn't the old order without `del`. Otherwise (no shape kept, the server restarted, most of it
+ * changed) the whole answer goes, as before. ui/core.js api() puts the answer back together.
+ */
+export const DELTA = "x-wb-delta";
+type Key = string | number;
+type Shape = { array: boolean; order: Key[]; hashes: Map<Key, string> };
+/** Answers smaller than this go whole: a delta wouldn't save much, and isn't worth the memory. */
+const DELTA_MIN = 4096;
+/** How many answers' shapes are kept, the least recently used going first: a page's poll keeps about ten. */
+const SHAPES = 128;
+const shapes = new Map<string, Shape>();
+
+/** An answer's elements by key, or null when it can't be sent as a delta. */
+function elements(data: unknown): { array: boolean; values: Map<Key, unknown> } | null {
+	if (Array.isArray(data)) {
+		const values = new Map<Key, unknown>();
+		for (const el of data) {
+			const id = el && typeof el === "object" && !Array.isArray(el) ? (el as { id?: unknown }).id : undefined;
+			if ((typeof id !== "number" && typeof id !== "string") || values.has(id)) return null;
+			values.set(id, el);
+		}
+		return { array: true, values };
+	}
+	if (data && typeof data === "object") return { array: false, values: new Map(Object.entries(data)) };
+	return null;
+}
+
+/** The delta's body for this answer, or null to send it whole. Keeps the answer's shape for the next request either way. */
+function deltaOf(req: Request, body: ArrayBuffer, tag: string): string | null {
+	const asked = req.headers.get(DELTA);
+	if (asked === null || body.byteLength < DELTA_MIN) return null;
+	let parts: ReturnType<typeof elements>;
+	try {
+		parts = elements(JSON.parse(new TextDecoder().decode(body)));
+	} catch {
+		return null;
+	}
+	if (!parts) return null;
+	const hashes = new Map<Key, string>();
+	for (const [k, v] of parts.values) hashes.set(k, hashOf(JSON.stringify(v)));
+	const order = [...parts.values.keys()];
+	// Whose answer it is: a member's device sees less than the owner's, and never learns the keys of what it can't see.
+	const u = new URL(req.url);
+	const who = hashOf(`${req.headers.get("authorization") ?? ""}\n${req.headers.get("cookie") ?? ""}\n${u.pathname}${u.search}`);
+	const base = shapes.get(`${who} ${asked}`);
+	shapes.delete(`${who} ${tag}`);
+	shapes.set(`${who} ${tag}`, { array: parts.array, order, hashes });
+	while (shapes.size > SHAPES) shapes.delete(shapes.keys().next().value!);
+	if (!base || base.array !== parts.array) return null;
+	const set: [Key, unknown][] = [];
+	for (const [k, h] of hashes) if (base.hashes.get(k) !== h) set.push([k, parts.values.get(k)]);
+	if (set.length * 2 > order.length) return null;
+	const del = base.order.filter((k) => !hashes.has(k));
+	const kept = base.order.filter((k) => hashes.has(k));
+	const sameOrder = kept.length === order.length && kept.every((k, i) => k === order[i]);
+	return JSON.stringify(sameOrder ? { set, del } : { set, del, order });
 }
 
 /** Wraps every GET of a route table (Bun.serve's shape) in withEtag. */

@@ -22,7 +22,7 @@
  * /api/code read); the cloud board hands it to its computer helper's cache (worker/src/helper.ts),
  * and says in `limits` what it couldn't know.
  */
-import { getItem, listItems, projects, type Db, type Item, type Note, type Project } from "./db";
+import { getItem, itemsWithNotes, listItems, projects, type Db, type Item, type Note, type Project } from "./db";
 import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
 import { blockersOf } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
@@ -244,7 +244,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	const doneIds = (
 		db.query("SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND done_at >= ? ORDER BY done_at DESC, id DESC").all([readyFrom, since].sort()[0]) as { id: number }[]
 	).map((r) => r.id);
-	const done = doneIds.map((id) => getItem(db, id)!).filter((i) => i && slugs.has(i.project));
+	const done = itemsWithNotes(db, doneIds).filter((i) => slugs.has(i.project));
 	const latest = new Map(
 		(db.query("SELECT item_id, MAX(id) AS id FROM runs GROUP BY item_id").all() as { item_id: number; id: number }[]).map((r) => [r.item_id, r.id]),
 	);

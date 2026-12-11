@@ -165,9 +165,22 @@ let iconRound = 0;
 const fav = (l) => `<img class="fav" alt="" data-letter="${esc((l.label.trim()[0] || "?").toUpperCase())}" src="/api/links/${l.id}/icon?v=${encodeURIComponent(l.icon_url || l.url)}-${iconRound}">`;
 const DOC = `<svg class="doc-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.3"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8.25h4M6 10.75h4"/></g></svg>`;
 
+// The answer `old` was, with a delta applied: {set: [[key, value]], del: [key], order?: [key]} (src/fresh.ts deltaOf).
+// A list's key is its elements' id. Without `order`, the order is the old one without what went.
+function patched(old, d) {
+	const list = Array.isArray(old);
+	const by = new Map(list ? old.map((x) => [x.id, x]) : Object.entries(old));
+	for (const k of d.del) by.delete(k);
+	for (const [k, v] of d.set) by.set(k, v);
+	const order = d.order ?? [...by.keys()];
+	if (order.length !== by.size || order.some((k) => !by.has(k))) throw new Error("delta doesn't fit");
+	return list ? order.map((k) => by.get(k)) : Object.fromEntries(order.map((k) => [k, by.get(k)]));
+}
 // The last answer to each plain GET, by its ETag (src/fresh.ts). Asked again, the board answers 304 with no body when
 // nothing changed, and api() gives back the very same object: a loader that gets what it already has can skip its
 // render (`data === before`). Most of the 10 s poll is this. Don't change what api() gives you; copy it first.
+// When the answer did change, the board sends only what changed since the one kept (x-wb-delta, src/fresh.ts): the
+// elements that are new or changed are new objects, the rest are the very same ones as before.
 const kept = new Map();
 async function api(path, opts = {}) {
 	const plain = !opts.method && !opts.body && !opts.headers;
@@ -175,7 +188,7 @@ async function api(path, opts = {}) {
 	const res = await fetch(path, {
 		...opts,
 		...(plain ? { cache: "no-store" } : {}),
-		headers: { "content-type": "application/json", ...(last ? { "if-none-match": last.tag } : {}), ...opts.headers },
+		headers: { "content-type": "application/json", ...(last ? { "if-none-match": last.tag } : {}), ...(plain ? { "x-wb-delta": last?.tag ?? "0" } : {}), ...opts.headers },
 	});
 	if (res.status === 304 && last) {
 		kept.delete(path);
@@ -184,7 +197,16 @@ async function api(path, opts = {}) {
 	}
 	// A phone that was removed in Settings (devices.ts): back to the pairing page, keeping where it was.
 	if (res.status === 401 && res.headers.get("x-wb-pair")) location.replace(`/pair${location.hash}`);
-	const data = await res.json();
+	let data = await res.json();
+	if (res.ok && res.headers.get("x-wb-delta") === "1") {
+		try {
+			data = patched(last.data, data);
+		} catch {
+			// Not what the board meant (it shouldn't happen): the whole answer instead.
+			kept.delete(path);
+			return api(path, { headers: {} });
+		}
+	}
 	if (!res.ok) throw new Error(data.error || res.statusText);
 	const tag = plain && res.headers.get("etag");
 	if (tag) {
