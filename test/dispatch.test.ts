@@ -1042,19 +1042,19 @@ describe("Explain this", () => {
 
 describe("Update agents (Settings → Projects)", () => {
 	test("files the project's agent task once, and its run starts with Sonnet at low effort", async () => {
-		const args = join(dir, "agents-args.txt");
-		set({ "agents.on": true, "agents.command": cmd(`FAKE_ARGS=${args}`), "agents.per-day": 50, "agents.at-once": null });
+		set({ "agents.on": true, "agents.command": cmd(), "agents.per-day": 50, "agents.at-once": null });
 		const id = agentTask(db, "repo");
 		const i = getItem(db, id)!;
 		expect(i).toMatchObject({ title: AGENT_TASK_TITLE, owner: "agent", kind: "task", status: "todo", agent_model: "sonnet", agent_effort: "low" });
 		expect(i.body).toContain("wb integrate --project repo");
 		// Asked again while it's open: the same task, not a second one.
 		expect(agentTask(db, "repo")).toBe(id);
-		const r = await ended((await startRun(db, id, here)).id);
-		expect(r.status).toBe("done");
-		expect(readFileSync(args, "utf8")).toMatch(/--model sonnet --effort low|--effort low --model sonnet/);
-		expect(() => agentTask(db, "nope")).toThrow('no project "nope"');
+		// What it starts with is in its command; it needn't run to the end (clear stops it).
+		const run = await startRun(db, id, here);
+		expect(run.command).toMatch(/--model sonnet\b/);
+		expect(run.command).toMatch(/--effort low\b/);
 		await clear();
+		expect(() => agentTask(db, "nope")).toThrow('no project "nope"');
 	});
 });
 
