@@ -71,9 +71,9 @@ export const OWNER_DEFAULTS = {
 } as const;
 const YOU: Defs = {
 	name: { about: "Your name", default: "Kostas", check: text(40, { empty: false }) },
-	// One board is one organization: its projects are the organization's, and the people on it its members. '' = a
-	// board of your own, which says "Workbench" where the name would be.
-	org: { about: "The organization this board belongs to ('' = none)", default: "", check: text(60) },
+	// Retired: the board's organizations (orgs.ts) took its place, and the database's next open makes a value here one
+	// of them and clears it. Still declared so an older app that saves it gets no error.
+	org: { about: "The organization this board belonged to (retired: see organizations)", default: "", check: text(60) },
 	"day.start": { about: "A work day starts at", default: 5, check: int(0, 23) },
 	...Object.fromEntries(
 		Object.entries(OWNER_DEFAULTS).map(([kind, owner]) => [

@@ -36,12 +36,6 @@ function setYouRender() {
 			control: ctlText({ setting: "name" }, { placeholder: "Kostas", maxlength: 40, label: "Your name" }),
 		}),
 		optRow({
-			label: "Organization",
-			hint: "The team this board belongs to: its projects are the organization's, and everyone on the board is in it. Shown in the nav, the tab's title and to a device being added. Empty for a board of your own.",
-			bind: { setting: "org" },
-			control: ctlText({ setting: "org" }, { placeholder: "None", maxlength: 60, label: "Organization" }),
-		}),
-		optRow({
 			label: "A work day starts at",
 			hint: `Late nights count as the day before. Pages already made keep their hours.<span class="you-today" aria-live="polite">${esc(youToday(hour))}</span>`,
 			bind: { setting: "day.start" },
@@ -108,7 +102,5 @@ onSettingsChange((key) => {
 	// An empty or padded name is refused or trimmed, while the field would keep what was typed.
 	const input = $('#settings-view input[data-setting="name"]');
 	if (key === "name" && input) input.value = youName();
-	// The nav and the tab's title carry the organization's name.
-	if (key === "org" && typeof retitle === "function") retitle();
 });
 /* ---------- end: Settings → About → You, and Agents ---------- */

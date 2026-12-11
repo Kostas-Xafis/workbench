@@ -49,7 +49,7 @@ function planUnblock() {
 function planStarts() {
 	const info = typeof runs === "object" ? runs.info : null;
 	if (!info?.on || !info.allowed) return null;
-	const all = (ib.q?.next ?? []).filter((i) => !planAuto(i.project) && (canSend(i) || (info.limited && sendWhy(i) === info.why)));
+	const all = (ib.q?.next ?? []).filter((i) => inGroup(i.project) && !planAuto(i.project) && (canSend(i) || (info.limited && sendWhy(i) === info.why)));
 	const free = info.limited ? 0 : Math.max(0, Math.min(info.atOnce - info.running, info.perDay - info.today));
 	const n = Math.min(free, all.length, PLAN_START_MAX);
 	const pick = all.slice(0, n || Math.min(all.length, PLAN_START_MAX));

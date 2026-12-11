@@ -36,6 +36,7 @@ import linksJs from "../ui/links.js" with { type: "file" };
 import navCss from "../ui/nav.css" with { type: "file" };
 import navJs from "../ui/nav.js" with { type: "file" };
 import notifyJs from "../ui/notify.js" with { type: "file" };
+import orgsJs from "../ui/orgs.js" with { type: "file" };
 import pagesCss from "../ui/pages.css" with { type: "file" };
 import pagesJs from "../ui/pages.js" with { type: "file" };
 import phoneCss from "../ui/phone.css" with { type: "file" };
@@ -57,6 +58,7 @@ import searchJs from "../ui/search.js" with { type: "file" };
 import settingsDataJs from "../ui/settings-data.js" with { type: "file" };
 import settingsLookJs from "../ui/settings-look.js" with { type: "file" };
 import settingsNotifyJs from "../ui/settings-notify.js" with { type: "file" };
+import settingsOrgsJs from "../ui/settings-orgs.js" with { type: "file" };
 import settingsPhonesJs from "../ui/settings-phones.js" with { type: "file" };
 import settingsPrivacyJs from "../ui/settings-privacy.js" with { type: "file" };
 import settingsProjectsJs from "../ui/settings-projects.js" with { type: "file" };
@@ -108,6 +110,7 @@ export const UI: Record<string, string> = {
 	"nav.css": navCss,
 	"nav.js": navJs,
 	"notify.js": notifyJs,
+	"orgs.js": orgsJs,
 	"pages.css": pagesCss,
 	"pages.js": pagesJs,
 	"phone.css": phoneCss,
@@ -129,6 +132,7 @@ export const UI: Record<string, string> = {
 	"settings-data.js": settingsDataJs,
 	"settings-look.js": settingsLookJs,
 	"settings-notify.js": settingsNotifyJs,
+	"settings-orgs.js": settingsOrgsJs,
 	"settings-phones.js": settingsPhonesJs,
 	"settings-privacy.js": settingsPrivacyJs,
 	"settings-projects.js": settingsProjectsJs,

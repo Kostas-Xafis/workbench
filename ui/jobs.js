@@ -17,14 +17,18 @@ const jobsOn = () => !jobsEl.hidden;
 
 const JB_FROM = { given: "the agent's estimate", progress: "from its progress", history: "from how long it took before" };
 const JB_COMPUTER = '<rect x="2" y="2.75" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 10.75v2.75"/>';
-// What the page shows: devices with jobs, the empty ones left out.
+// What the page shows: devices with jobs, the empty ones left out. With the nav's switch on a group (orgs.js), only
+// its projects' jobs (one of no project shows under All only).
 function jbView() {
-	return (jobs.data?.devices ?? []).filter((d) => d.running.length || d.recent.length);
+	const all = jobs.data?.devices ?? [];
+	const devs = scopeNow() ? all.map((d) => ({ ...d, running: d.running.filter((j) => inGroup(j.project)), recent: d.recent.filter((j) => inGroup(j.project)) })) : all;
+	return devs.filter((d) => d.running.length || d.recent.length);
 }
 // GitHub's projects, the ones with nothing to show left out.
 function jbGhView() {
-	return (jobs.data?.github?.projects ?? []).filter((g) => g.running.length || g.recent.length);
+	return (jobs.data?.github?.projects ?? []).filter((g) => inGroup(g.project) && (g.running.length || g.recent.length));
 }
+onScope(() => { if (jobs.data) { jobsRender(); navCount("jobs", jobs.running || "", "running"); } });
 const jobsRunning = () => jbView().reduce((n, d) => n + d.running.length, 0) + jbGhView().reduce((n, g) => n + g.running.length, 0);
 
 async function jobsLoad() {

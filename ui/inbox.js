@@ -69,8 +69,8 @@ const ibPane = createReader(ibPaneEl, {
 
 /* ---------- What's in it ---------- */
 
-// The items of the project picked (all of them for every project).
-const ibInProject = (i) => !ib.project || i.project === ib.project;
+// The items of the project picked (all of them for every project, as far as the nav's switch shows: orgs.js).
+const ibInProject = (i) => (ib.project ? i.project === ib.project : inGroup(i.project));
 const ibAll = () => (ib.q?.items ?? []).filter(ibInProject);
 const ibHolds = (i) => (i.unblocks ?? 0) > 0;
 // A tab's items in order: what holds up agents first, then the queue's order.
@@ -153,12 +153,14 @@ async function ibAgentsLoad() {
 // project's page.
 const ibByProject = new Map();
 const inboxAsks = (slug) => ibByProject.get(slug) ?? { mine: 0, look: 0 };
+// The nav's switch moved: the count and, while it shows, the list.
+onScope(() => { inboxCount(); if (ibOn() && ib.loaded && !ib.accepting) inboxRender(); });
 function inboxCount() {
 	ibByProject.clear();
 	let n = 0;
 	for (const i of ib.q?.items ?? []) {
 		const c = ibByProject.get(i.project) ?? { mine: 0, look: 0 };
-		if (ibTabOf(i) === "look") c.look++; else { c.mine++; n++; }
+		if (ibTabOf(i) === "look") c.look++; else { c.mine++; if (inGroup(i.project)) n++; }
 		ibByProject.set(i.project, c);
 	}
 	navCountMany([["inbox", n, "yours"], ...state.projects.map((p) => [`project:${p.slug}`, inboxAsks(p.slug).mine, "yours"])]);
@@ -173,7 +175,7 @@ const ibKey = (k) => `<kbd class="ib-k">${esc(k)}</kbd>`;
 function ibHeadHtml() {
 	// The projects with asks of yours, and the one picked even when it has none.
 	const counts = new Map();
-	for (const i of ib.q?.items ?? []) counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
+	for (const i of ib.q?.items ?? []) if (inGroup(i.project)) counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
 	if (ib.project && !counts.has(ib.project)) counts.set(ib.project, 0);
 	const order = state.projects.map((p) => p.slug);
 	const slugs = [...counts.keys()].sort((a, b) => ((order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) || a.localeCompare(b));

@@ -84,8 +84,8 @@ function retitle() {
 	if (!v) return;
 	let t = "";
 	try { t = (typeof v.title === "function" ? v.title(router.params) : v.title) ?? ""; } catch (e) { console.error(e); }
-	// The organization the board belongs to (Settings → About), where there is one.
-	const board = (typeof setting === "function" && state.settings && setting("org")) || "Workbench";
+	// The organization the nav's switch is on (orgs.js), else the board's own name.
+	const board = (typeof scopeOrg === "function" && scopeOrg()?.name) || "Workbench";
 	document.title = t ? `${t} · ${board}` : board;
 	const brand = document.querySelector(".nav-brand");
 	if (brand) { brand.title = board; brand.querySelector(".nav-t").textContent = board; }

@@ -16,10 +16,16 @@ async function saveProject(slug, patch) {
 		return false;
 	}
 }
+// Up or down past the next project of its own group (its organization, or Personal: orgs.js), the way the list shows them.
 async function moveProject(slug, dir) {
-	const order = settings.projects.filter((p) => !p.archived_at).map((p) => p.slug);
-	const i = order.indexOf(slug), j = i + (dir === "up" ? -1 : 1);
-	if (i < 0 || j < 0 || j >= order.length) return;
+	const active = settings.projects.filter((p) => !p.archived_at), order = active.map((p) => p.slug);
+	const i = order.indexOf(slug);
+	if (i < 0) return;
+	const mine = groupKey(active[i].org);
+	const same = order.filter((_, k) => groupKey(active[k].org) === mine);
+	const at = same.indexOf(slug), next = same[at + (dir === "up" ? -1 : 1)];
+	if (!next) return;
+	const j = order.indexOf(next);
 	[order[i], order[j]] = [order[j], order[i]];
 	try {
 		await api("/api/project-order", { method: "PUT", body: JSON.stringify({ slugs: order }) });

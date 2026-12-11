@@ -24,8 +24,6 @@ async function loadSettings() {
 		const changed = JSON.stringify(values) !== JSON.stringify(state.settings);
 		state.settingDefs = defs;
 		state.settings = values;
-		// The nav and the tab's title name the organization (router.js), known only now.
-		if (values.org) retitle();
 		if (changed) { runSettingsHooks(); renderSettings(); }
 	} catch {}
 }
@@ -279,7 +277,7 @@ function projectsTab() {
 	return `<section class="set-sec" aria-labelledby="set-projects-h">
 		<div class="set-sec-head"><h3 id="set-projects-h">Projects</h3><small>Their order down the left edge, names and folders. Archive one when it's finished.</small>
 			<span class="spacer"></span><button type="button" class="primary sm" data-act="add">+ Add project</button></div>
-		${!ps ? `<div class="set-empty">Loading…</div>` : active.map(projectRow).join("") || `<div class="set-empty">No projects yet. Add the folder of one you work on.</div>`}
+		${!ps ? `<div class="set-empty">Loading…</div>` : projectGroups(active).filter((g) => g.projects.length).map((g) => (g.key ? `<div class="set-grp-h">${esc(g.name)}</div>` : "") + g.projects.map(projectRow).join("")).join("") || `<div class="set-empty">No projects yet. Add the folder of one you work on.</div>`}
 		${archived.length ? `<details class="set-archived fold" data-key="set-archived"${isOpen("set-archived")}><summary>Archived (${archived.length})</summary>${archived.map(projectRow).join("")}</details>` : ""}
 	</section>`;
 }

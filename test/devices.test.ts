@@ -268,10 +268,14 @@ describe("the gate", () => {
 		expect(page.body).toContain("Add this device");
 		expect(page.body).toContain("only on a network you trust");
 		expect((await call(PHONE, "/api/pair")).json()).toMatchObject({ paired: false, local: false, org: "" });
-		// A board that belongs to an organization tells a new device its name.
-		expect((await call(LOCAL, "/api/settings", { method: "PATCH", ...asJson({ org: "Acme Press" }) })).status).toBe(200);
+		// A board that is one organization's alone (one organization, no project outside it) tells a new device its name.
+		expect((await call(LOCAL, "/api/orgs", { method: "POST", ...asJson({ name: "Acme Press" }) })).status).toBe(201);
+		expect((await call(PHONE, "/api/pair")).json().org).toBe("");
+		expect((await call(LOCAL, "/api/projects/demo", { method: "PATCH", ...asJson({ org: "acme-press" }) })).status).toBe(200);
 		expect((await call(PHONE, "/api/pair")).json().org).toBe("Acme Press");
-		expect((await call(LOCAL, "/api/settings", { method: "PATCH", ...asJson({ org: "" }) })).status).toBe(200);
+		expect((await call(LOCAL, "/api/orgs", { method: "POST", ...asJson({ name: "Other Co" }) })).status).toBe(201);
+		expect((await call(PHONE, "/api/pair")).json().org).toBe("");
+		for (const slug of ["acme-press", "other-co"]) expect((await call(LOCAL, `/api/orgs/${slug}`, { method: "DELETE", ...asJson({}) })).status).toBe(200);
 		const manifest = await call(PHONE, "/manifest.webmanifest");
 		expect(manifest.headers["content-type"]).toContain("application/manifest+json");
 		expect(manifest.json()).toMatchObject({ display: "standalone", start_url: "/" });
@@ -341,6 +345,12 @@ describe("the gate", () => {
 			expect([path, (await call(PHONE, path, { headers: jar })).status]).toEqual([path, 403]);
 		expect((await call(PHONE, "/api/settings", { method: "PATCH", ...asJson({ "setup.name": "x" }, jar) })).status).toBe(403);
 		expect((await call(PHONE, "/api/devices/pairing", { method: "POST", ...asJson({}, jar) })).status).toBe(403);
+		// Organizations: the phone reads them (the nav groups projects by them) and changes none, like projects.
+		expect((await call(PHONE, "/api/orgs", { headers: jar })).status).toBe(200);
+		expect((await call(PHONE, "/api/orgs", { method: "POST", ...asJson({ name: "Phone Co" }, jar) })).status).toBe(403);
+		expect((await call(PHONE, "/api/org-order", { method: "PUT", ...asJson({ slugs: [] }, jar) })).status).toBe(403);
+		expect((await call(PHONE, "/api/projects/demo", { method: "PATCH", ...asJson({ org: "" }, jar) })).status).toBe(403);
+		expect((await call(LOCAL, "/api/orgs")).json()).toEqual([]);
 		expect((await call(PHONE, "/mcp", { method: "POST", ...asJson({ jsonrpc: "2.0", id: 1, method: "ping" }, jar) })).status).toBe(403);
 
 		// Settings lists it, with where it was last seen from.
