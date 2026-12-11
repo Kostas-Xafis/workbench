@@ -816,7 +816,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				if (cmd === "wait" && !on.length && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
 				if (on.length) {
 					// Checked before anything changes, so a refused link leaves the item as it was.
-					const no = linkRefusal(db, id, on);
+					const no = linkRefusal(db, id, on, author);
 					if (no) die(no);
 					const { status: _, ...rest } = patchFromOptions();
 					if (Object.keys(rest).length) updateItem(db, id, rest, author);
@@ -884,7 +884,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				}
 				const on = refIds(o.on);
 				if (on.length) waitOn(db, id, on, author);
-				removeLinks(db, id, refIds(o["not-on"]));
+				removeLinks(db, id, refIds(o["not-on"]), author);
 				updateItem(db, id, patch, author);
 				show(id);
 				const said = changeText(db, id, gave);

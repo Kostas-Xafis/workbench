@@ -278,6 +278,13 @@ export function boardRoutes(h: BoardHost) {
 
 	// Where a job runs when its reporter doesn't say (jobs.ts): the device whose token made the call on the cloud
 	// board, this computer on a board on a computer.
+	// A member changes or ends only the jobs they filed (filed with their name: POST /api/jobs).
+	const notTheirJob = (req: Request, srv: Server<unknown>) => {
+		const w = who(req, srv);
+		if (w.owner) return null;
+		const job = getJob(db, Number((req as Request & { params: { id: string } }).params.id));
+		return job && job.by === w.person.name ? null : json({ error: ownerOnly(db, w, "change a job someone else filed") }, 403);
+	};
 	const jobDevice = (req: Request, srv: Server<unknown>) => (h.cloud ? (gate.device(req, srv)?.name ?? "") : thisComputer());
 
 	// Every GET answers with an ETag, and 304 when the page already has it (fresh.ts).
@@ -1420,10 +1427,10 @@ export function boardRoutes(h: BoardHost) {
 		// like items; written like items, from this computer or a paired device. Every report counts as a word from it.
 		// `github`: each project's GitHub Actions runs, which the board reads itself (ghruns.ts); never fails the jobs.
 		"/api/jobs": {
-			GET: async (req) => {
+			GET: async (req, srv) => {
 				const since = new URL(req.url).searchParams.get("since");
 				try {
-					const jobs = jobsView(db, { since });
+					const jobs = jobsView(db, { since, projects: visibleProjects(db, who(req, srv)) });
 					return json({ ...jobs, github: await githubRuns(db, { since }) });
 				} catch (e) {
 					return fail(e);
@@ -1432,6 +1439,9 @@ export function boardRoutes(h: BoardHost) {
 			POST: jsonOnly(async (req, srv) => {
 				try {
 					const b = await req.json();
+					// A member's job is theirs, on their own device: never filed as someone else's, or another computer's.
+					const w = who(req, srv);
+					if (!w.owner) Object.assign(b, { by: w.person.name, device: w.device?.name || w.person.name });
 					const job = startJob(db, {
 						title: b.title,
 						device: typeof b.device === "string" && b.device.trim() ? b.device : jobDevice(req, srv),
@@ -1454,7 +1464,9 @@ export function boardRoutes(h: BoardHost) {
 				const job = getJob(db, Number(req.params.id));
 				return job ? json(job) : json({ error: "no such job" }, 404);
 			},
-			PATCH: jsonOnly(async (req) => {
+			PATCH: jsonOnly(async (req, srv) => {
+				const mine = notTheirJob(req, srv);
+				if (mine) return mine;
 				try {
 					const { progress, note, eta_minutes } = await req.json().catch(() => ({}));
 					return json(updateJob(db, Number(req.params.id), { progress, note, eta_minutes }));
@@ -1464,7 +1476,9 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/jobs/:id/end": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
+				const mine = notTheirJob(req, srv);
+				if (mine) return mine;
 				try {
 					const { status, exit_code, note } = await req.json().catch(() => ({}));
 					return json(endJob(db, Number(req.params.id), { status, exit_code, note }));

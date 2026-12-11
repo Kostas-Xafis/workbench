@@ -71,7 +71,7 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 		if (waitsOn.includes(f.blocks)) throw new Refusal(`the new item can't both wait on wb-${b.ref} and block it`);
 	}
 	// What it would wait on, checked before it's filed: a refused link files nothing.
-	const no = linkRefusal(db, 0, waitsOn);
+	const no = linkRefusal(db, 0, waitsOn, f.author) || (f.blocks !== undefined ? linkRefusal(db, f.blocks, [], f.author) : "");
 	if (no) throw new Refusal(no);
 	const images = f.images ? await f.images.read() : [];
 	const id = addItem(db, { ...item, kind }, f.author);

@@ -691,9 +691,9 @@ describe("a member, as the third probe found", () => {
 			(id: number) => updateItem(b.db, id, { body: "changed" }, "Maria"),
 			(id: number) => addNote(b.db, id, "a note", "Maria"),
 			(id: number) => addImage(b.db, id, { data: png, type: "image/png", width: 1, height: 1 }, "pic", "Maria"),
-			(id: number) => waitOn(b.db, id, [addItem(b.db, { title: "Other SITEOK", project: "site" }, "kostas")], "Maria"),
+			(id: number) => waitOn(b.db, id, [addItem(b.db, { title: "Other SITEOK", project: "site", owner: "kostas" }, "kostas")], "Maria"),
 		]) {
-			const id = addItem(b.db, { title: "Clean SITEOK", project: "site", owner: "agent" }, "kostas");
+			const id = addItem(b.db, { title: "Clean SITEOK", project: "site", owner: "kostas" }, "kostas");
 			expect(mark(b, id)).toBe("");
 			write(id);
 			expect(mark(b, id)).toBe("Maria");
@@ -788,5 +788,63 @@ describe("a member, as the third probe found", () => {
 		};
 		expect(await rpc("get_item", { ref: `wb-${ref}` })).toContain("written or changed by Maria");
 		expect(await rpc("list_items", { project: "site" })).toContain("written or changed by Maria");
+	});
+});
+
+/* ---------- The fourth probe ---------- */
+
+describe("a member, as the fourth probe found", () => {
+	const wbAs = async (b: ReturnType<typeof seeded>, argv: string[]) => {
+		const lines: string[] = [];
+		const { values: o, positionals: args } = parseWb(argv);
+		const code = await runCli({ db: b.db, args, o, cwd: "/", author: "Maria", tty: false, base: "", port: 0, device: b.phone.id, who: askerOf(b.db, b.phone), out: (l) => lines.push(l), err: (l) => lines.push(l), read: async () => { throw new Error("x"); }, write: async () => {} });
+		return { code, text: lines.join("\n") };
+	};
+	const mark = (b: ReturnType<typeof seeded>, id: number) => (b.db.query("SELECT member_touched AS m FROM items WHERE id = ?").get(id) as { m: string }).m;
+
+	test("1: a link marks nothing by itself, and a member links nothing to the owner's agent work", async () => {
+		const b = seeded();
+		const owners = addItem(b.db, { title: "Owner agent task SITEOK", project: "site", owner: "agent", kind: "task" }, "kostas");
+		const ref = getItem(b.db, owners)!.ref;
+		const hers = getItem(b.db, JSON.parse((await b.call("POST", "/api/items", {}, { project: "site", title: "Hers SITEOK" })).text).id)!.ref;
+		// Waiting on it, or making it wait: refused, and nothing is written or marked.
+		expect((await wbAs(b, ["wait", `wb-${hers}`, "x", "--on", `wb-${ref}`])).code).toBe(1);
+		expect((await wbAs(b, ["add", "Blocks it", "--blocks", `wb-${ref}`])).code).toBe(1);
+		expect((await wbAs(b, ["add", "Waits on it", "--on", `wb-${ref}`])).code).toBe(1);
+		expect((await wbAs(b, ["edit", `wb-${hers}`, "--on", `wb-${ref}`])).code).toBe(1);
+		expect(getItem(b.db, owners)!.status).toBe("todo");
+		expect(mark(b, owners)).toBe("");
+		// A link that existed and is taken away carries no mark either way; only text copied across does.
+		const ownersDecision = addItem(b.db, { title: "Owner decision SITEOK", project: "site", owner: "kostas", kind: "decision", options: ["Yes"] }, "agent");
+		expect((await wbAs(b, ["wait", `wb-${hers}`, "x", "--on", `wb-${getItem(b.db, ownersDecision)!.ref}`])).code).toBe(0);
+		expect((await wbAs(b, ["edit", `wb-${hers}`, "--not-on", `wb-${getItem(b.db, ownersDecision)!.ref}`])).code).toBe(0);
+		expect(mark(b, ownersDecision)).toBe("");
+		const { removeLinks } = await import("../src/links");
+		const t = addItem(b.db, { title: "T SITEOK", project: "site", owner: "agent" }, "kostas");
+		const herTask = JSON.parse((await b.call("POST", "/api/items", {}, { project: "site", title: "Her ask SITEOK", kind: "decision", options: ["Yes"] })).text).id as number;
+		waitOn(b.db, t, [herTask], "kostas");
+		removeLinks(b.db, t, [herTask], "kostas");
+		expect(mark(b, t)).toBe("");
+	});
+
+	test("2: a member's job is filed as theirs, on their device, and only theirs can be changed", async () => {
+		const b = seeded();
+		const res = await b.call("POST", "/api/jobs", {}, { project: "site", title: "spoofjob", by: "kostas", device: "Owner laptop" });
+		expect(res.status).toBe(201);
+		const job = JSON.parse(res.text) as { id: number; by: string; device: string };
+		expect([job.by, job.device]).toEqual(["Maria", b.phone.name]);
+		expect((await b.call("PATCH", "/api/jobs/:id", { id: String(job.id) }, { note: "mine" })).status).toBe(200);
+		const owners = String(b.ids.site.job);
+		expect((await b.call("PATCH", "/api/jobs/:id", { id: owners }, { note: "hijack" })).status).toBe(403);
+		expect((await b.call("POST", "/api/jobs/:id/end", { id: owners }, { status: "done" })).status).toBe(403);
+	});
+
+	test("3: each computer's finished jobs are cut after scoping, not before", async () => {
+		const b = seeded();
+		const { endJob, startJob } = await import("../src/jobs");
+		for (let n = 0; n < 20; n++) endJob(b.db, startJob(b.db, { title: `Site job ${n} SITEOK`, device: "laptop", project: "site" }).id, { status: "done" });
+		for (let n = 0; n < 2; n++) endJob(b.db, startJob(b.db, { title: `Hidden job ${n} OPSX`, device: "laptop", project: "zz-globex-proj" }).id, { status: "done" });
+		const view = JSON.parse((await b.call("GET", "/api/jobs")).text) as { devices: { device: string; recent: unknown[] }[] };
+		expect(view.devices.find((d) => d.device === "laptop")!.recent.length).toBe(20);
 	});
 });
