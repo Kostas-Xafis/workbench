@@ -394,7 +394,10 @@ export function boardRoutes(h: BoardHost) {
 					scope: "/",
 					display: "standalone",
 					background_color: "#f6f5f2",
-					theme_color: "#f6f5f2",
+					// No theme_color: Chrome on Android paints the installed app's navigation bar (the strip behind the
+					// home handle) with it, one colour fixed at install, so a light one showed under the dark board.
+					// Without it the phone colours that bar itself, light or dark with the system; the page's own
+					// theme-color tags (index.html) still colour the status bar for each.
 					categories: ["productivity"],
 					// Chrome on Android wants 192 and 512, and a maskable one to fill its own icon shape.
 					icons: [
