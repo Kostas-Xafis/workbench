@@ -5,7 +5,8 @@
 //   Read with setting(key), changed with saveSetting(key, value); they change only from this computer.
 // - browser: kept in this browser (localStorage), so a phone and a laptop can differ. pref(key, default), setPref.
 // Tabs marked `local` need the board on this computer (localhost); the others work from the phone too.
-const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "" };
+// q: what the search box at the top holds; while it has words, the page shows every tab's matching rows instead of one tab.
+const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false };
 state.settings = {};
 state.settingDefs = {};
 const inSettings = () => location.hash === "#settings" || location.hash.startsWith("#settings/");
@@ -38,10 +39,15 @@ async function saveSetting(key, value) {
 		state.settings = before;
 		toast(e.message);
 		// The page's HTML is the same as before the edit, so force a redraw: the field shows the saved value again.
-		$("#settings-view")._html = null;
+		setRedraw();
 	}
 	runSettingsHooks(key);
 	renderSettings();
+}
+// The next renderSettings() draws even when its HTML is the same (a field must show the saved value again).
+function setRedraw() {
+	const shell = $("#settings-view .set-body");
+	if (shell) shell._html = null;
 }
 function setPref(key, value) {
 	if (value === undefined || value === null) { try { localStorage.removeItem(`wb.pref.${key}`); } catch {} }
@@ -322,27 +328,99 @@ async function aboutPoll() {
 	await Promise.allSettled([OWNER ? setYouPoll() : null, computer ? setupLoad() : null, OWNER ? setUpdPoll() : null]);
 }
 
+/* ---------- Searching the settings ---------- */
+// The box sits in the page's head, outside what each redraw paints, so typing keeps its focus. While it has words,
+// the panel holds every tab this device can open, each under its name, and setSift() hides what doesn't match.
+const setTabsHere = () => setTabs().filter((t) => !(t.local && !OWNER));
+const setQ = () => settings.q.trim().toLowerCase();
+function tabBody(t) {
+	try { return t.local && !OWNER ? localOnlyCard(t.label) : t.render(); }
+	catch (e) { console.error(e); return `<p class="error">This tab couldn't be drawn: ${esc(e.message)}</p>`; }
+}
+// What counts as one setting: hidden or shown whole. Everything else is a container, shown when something in it matches.
+const SET_UNIT = ".so, .so-wide, .set-row, .set-card, .set-empty, .set-qr";
+const SET_HEAD = ":scope > h2, :scope > h3, :scope > h4, :scope > summary, :scope > .set-sec-head";
+const hasQ = (el, q) => el.textContent.toLowerCase().includes(q);
+// Hides what doesn't hold q; returns whether el stays. A heading that matches keeps its whole section, and a fold with
+// a match in it opens.
+function setSieve(el, q) {
+	if (!hasQ(el, q)) { el.classList.add("sf-out"); return false; }
+	if (el.matches(SET_UNIT) || !el.children.length) return true;
+	if (el.tagName === "DETAILS") el.open = true;
+	const head = el.querySelector(SET_HEAD);
+	if (head && hasQ(head, q)) return true;
+	for (const c of el.children) if (c !== head) setSieve(c, q);
+	return true;
+}
+function setSift() {
+	const q = setQ(), panel = $("#settings-view .set-panel");
+	if (!q || !panel) return;
+	let n = 0;
+	for (const sec of panel.querySelectorAll(".set-hit")) {
+		const body = sec.querySelector(".set-hit-body");
+		// The tab's own name matches: all of it.
+		const keep = hasQ(sec.querySelector(".set-hit-h"), q) || setSieve(body, q);
+		sec.hidden = !keep;
+		if (keep) n++;
+	}
+	panel.querySelector(".set-hit-none").hidden = n > 0;
+}
+// Opening a search loads every tab once, so what each one shows is there to find.
+async function setFindLoad() {
+	if (settings.loadedAll) return;
+	settings.loadedAll = true;
+	await Promise.allSettled(setTabsHere().map((t) => t.load?.()));
+	renderSettings();
+}
+function setFind(q) {
+	settings.q = q;
+	if (q.trim()) setFindLoad();
+	renderSettings();
+}
+
 function renderSettings() {
 	const el = $("#settings-view");
 	if (el.hidden) return;
-	const t = currentTab();
+	const t = currentTab(), q = setQ();
+	// The head, with the search box, is made once; each redraw paints the rest.
+	if (!el.querySelector(":scope > .set-wrap > .set-body")) {
+		el._html = null;
+		el.innerHTML = `<div class="set-wrap">
+		<div class="vault-head"><button type="button" class="ghost sm" data-act="board">← Inbox</button><div><h2>Settings</h2><small>For the whole workbench</small></div>
+			<label class="set-find"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3 3"/></g></svg>
+			<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label></div>
+		<div class="set-body"></div></div>`;
+		const box = el.querySelector(".set-find input");
+		box.value = settings.q;
+		box.addEventListener("input", () => setFind(box.value));
+		box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.value) { e.stopPropagation(); box.value = ""; setFind(""); } });
+	}
 	const nav = setTabs().map((x) => {
 		const n = x.key === "about" ? healthProblems() : 0;
-		return `<a href="#settings/${x.key}"${x.key === t.key ? ' aria-current="page"' : ""}>${svg16(TAB_IC[x.key] ?? "", 1.4)}<span>${esc(x.label)}</span>${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
+		return `<a href="#settings/${x.key}"${!q && x.key === t.key ? ' aria-current="page"' : ""}>${svg16(TAB_IC[x.key] ?? "", 1.4)}<span>${esc(x.label)}</span>${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
 	}).join("");
-	let body;
-	try { body = t.local && !OWNER ? localOnlyCard(t.label) : t.render(); }
-	catch (e) { console.error(e); body = `<p class="error">This tab couldn't be drawn: ${esc(e.message)}</p>`; }
+	const body = q
+		? setTabsHere().map((x) => `<section class="set-hit" data-tab="${x.key}"><h3 class="set-hit-h"><a href="#settings/${x.key}">${svg16(TAB_IC[x.key] ?? "", 1.4)}${esc(x.label)}</a></h3><div class="set-hit-body">${tabBody(x)}</div></section>`).join("")
+			+ `<p class="set-hit-none" hidden>No settings match “${esc(settings.q.trim())}”.</p>`
+		: tabBody(t);
 	// On a phone the tabs scroll sideways: a redraw keeps where they were, and a newly opened tab comes into view.
-	const scrolled = el.querySelector(".set-tabs")?.scrollLeft ?? 0;
-	paint(el, `<div class="set-wrap">
-		<div class="vault-head"><button type="button" class="ghost sm" data-act="board">← Inbox</button><div><h2>Settings</h2><small>For the whole workbench</small></div></div>
-		<div class="set-layout"><nav class="set-tabs" aria-label="Settings sections">${nav}</nav>
-		<div class="set-panel">${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}</div></div></div>`);
-	const tabs = el.querySelector(".set-tabs");
+	const shell = el.querySelector(".set-body");
+	const scrolled = shell.querySelector(".set-tabs")?.scrollLeft ?? 0;
+	// The words are part of what's drawn: the same HTML with other words must be sifted again.
+	paint(shell, `<div class="set-layout"${q ? ` data-q="${esc(q)}"` : ""}><nav class="set-tabs" aria-label="Settings sections">${nav}</nav>
+		<div class="set-panel">${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}</div></div>`);
+	setSift();
+	const tabs = shell.querySelector(".set-tabs");
 	if (tabs) tabs.scrollLeft = scrolled;
-	if (settings.shownTab !== t.key) {
+	if (!q && settings.shownTab !== t.key) {
 		settings.shownTab = t.key;
 		tabs?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}
 }
+// Picking a tab (in the side list or a result's heading) leaves the search.
+$("#settings-view").addEventListener("click", (e) => {
+	if (!settings.q || !e.target.closest('.set-tabs a, .set-hit-h a')) return;
+	settings.q = "";
+	const box = $("#settings-view .set-find input");
+	if (box) box.value = "";
+});
