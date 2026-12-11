@@ -1,6 +1,7 @@
 import { projects, pruneDayVersions, publishReport, reportHtml, type Db, type Item, type Project } from "./db";
 import { goalTitle } from "./goals";
 import { githubWeb } from "./git";
+import { toLocal } from "./folders";
 import { dayStartHour, yourName } from "./settings";
 
 // A work day runs from the board's "day.start" hour to the same hour next morning, so late nights count as the day
@@ -46,7 +47,7 @@ const STATUS_CHANGE = /(?:^| · )status: (\w+) → (\w+)/;
 
 async function commits(p: Project, from: Date, to: Date): Promise<DayCommit[]> {
 	const run = async (...args: string[]) => {
-		const proc = Bun.spawn(["git", ...args], { cwd: p.path, stdout: "pipe", stderr: "pipe" });
+		const proc = Bun.spawn(["git", ...args], { cwd: toLocal(p.path), stdout: "pipe", stderr: "pipe" });
 		const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 		if (code !== 0) throw new Error((await new Response(proc.stderr).text()).trim() || `git ${args[0]} failed`);
 		return out;

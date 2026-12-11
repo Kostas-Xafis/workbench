@@ -29,6 +29,8 @@ export const OPTION_SPEC = {
 	yes: { type: "boolean" },
 	archive: { type: "boolean" },
 	unarchive: { type: "boolean" },
+	// wb project folder <slug> --clear (folders.ts)
+	clear: { type: "boolean" },
 	write: { type: "boolean" },
 	goal: { type: "string" },
 	due: { type: "string" },
@@ -168,6 +170,8 @@ export type CliRequest = {
 	options: Opts;
 	/** The folder `wb` runs in: the board finds the project whose folder holds it, as it does here. */
 	cwd: string;
+	/** The same folder as the board names it, when this computer keeps the project elsewhere (folders.ts). */
+	folder?: string;
 	author: string;
 	/** CLAUDE_CODE_HOST_SESSION_ID: the session `wb start` links to. */
 	session?: string;

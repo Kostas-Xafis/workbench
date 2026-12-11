@@ -19,6 +19,7 @@ import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { addNote, getItem, getProject, updateItem, type Db, type Item } from "./db";
+import { toBoard, toLocal } from "./folders";
 import { blockersOf } from "./links";
 import { resolveAsk } from "./asks";
 import { staleOf } from "./stale";
@@ -606,7 +607,7 @@ export function runsText(list: Pick<Run, keyof Run>[]): string {
 const ASK_KINDS = ["decision", "review", "notice"];
 /** Whether a project's folder is there to run an agent in. The cloud board asks its computers instead (worker/src/helper.ts). */
 export const places = {
-	has: (path: string) => existsSync(path),
+	has: (path: string) => existsSync(toLocal(path)),
 	/** Why the computer that would run a continuation of `session` (in `folder`) can't, or ''. On this computer it's
 	 * this code, so ''; the cloud board asks which helper would run it, and refuses one too old (worker/src/helper.ts). */
 	continueWhy: (_session: string, _folder: string): string => "",
@@ -1155,8 +1156,11 @@ export function launchCwd(l: Pick<Launch, "cwd" | "folder" | "resume">): string 
 		const there = sessionCwd(l.resume);
 		if (there && existsSync(there)) return there;
 	}
-	if (l.cwd && existsSync(l.cwd)) return l.cwd;
-	if (l.folder && existsSync(l.folder)) return l.folder;
+	// The board names folders as its own; this computer may keep the project elsewhere (folders.ts).
+	const cwd = toLocal(l.cwd);
+	if (cwd && existsSync(cwd)) return cwd;
+	const folder = toLocal(l.folder ?? "");
+	if (folder && existsSync(folder)) return folder;
 	return "";
 }
 
@@ -1224,7 +1228,7 @@ export async function launchRun(l: Launch, onError: (message: string) => void = 
 	closeSync(fd);
 	child.on("error", (e) => onError(e.message));
 	child.unref();
-	return { pid: child.pid ?? 0, unit: scoped ? l.tag : "", cwd };
+	return { pid: child.pid ?? 0, unit: scoped ? l.tag : "", cwd: toBoard(cwd) };
 }
 
 /* Messages to a run while it goes (tell): its stdin is a named pipe next to its log, `<tag>.in`. A small feeder in the
@@ -1394,7 +1398,7 @@ export function readLine(l: Live, line: string) {
 	}
 	if (typeof d.session_id === "string" && d.session_id) l.session = d.session_id;
 	if (d.type === "system" && d.subtype === "init") {
-		if (typeof d.cwd === "string" && d.cwd) l.cwd = d.cwd;
+		if (typeof d.cwd === "string" && d.cwd) l.cwd = toBoard(d.cwd);
 		const text = `Started${d.model ? ` with ${d.model}` : ""}${d.cwd ? ` in ${d.cwd}` : ""}`;
 		event(l, { kind: "start", text });
 		push(l, text);
@@ -1405,7 +1409,7 @@ export function readLine(l: Live, line: string) {
 				push(l, c.text);
 			} else if (c?.type === "tool_use") {
 				push(l, `→ ${c.name}${toolWhat(c.input)}`);
-				event(l, { kind: "tool", tool: String(c.name), text: toolLine(String(c.name), c.input, l.cwd) });
+				event(l, { kind: "tool", tool: String(c.name), text: toolLine(String(c.name), c.input, toLocal(l.cwd)) });
 				if (typeof c.id === "string") toolsOf(l).set(c.id, String(c.name));
 			}
 		}

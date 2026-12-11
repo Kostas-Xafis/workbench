@@ -1111,6 +1111,48 @@ describe("wb over the network", () => {
 		expect(((await (await api(`/api/jobs/${posted.id}`)).json()) as J).status).toBe("done");
 	});
 
+	test("a project this computer keeps in another folder: wb project folder sets it, wb finds the project there, other computers say theirs", async () => {
+		// The board's folder is another computer's (the PC's home); this one keeps its copy elsewhere.
+		const board = "/home/someone-else/Projects/far-proj";
+		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "far", name: "Far", path: board }) })).status).toBe(201);
+		const here = join(dir, "laptop", "far-proj");
+		mkdirSync(join(here, "src"), { recursive: true });
+		const notYet = await wb(["add", "Before its folder is known"], { cwd: join(here, "src") });
+		expect(notYet.code).toBe(1);
+		expect(notYet.err).toContain("not inside a known project");
+
+		const set = await wb(["project", "folder", "far", "far-proj"], { cwd: join(dir, "laptop") });
+		expect(set).toMatchObject({ code: 0, err: "", out: `far is in ${here} on this computer\n` });
+		const device = readSync()!.device;
+		const mine = (await (await api("/api/projects", {}, cfgToken)).json()) as { slug: string; here: string }[];
+		expect(mine.find((p) => p.slug === "far")?.here).toBe(here);
+		// Another device asks: it has no folder set for it.
+		expect(((await (await api("/api/projects")).json()) as { slug: string; here: string }[]).find((p) => p.slug === "far")?.here).toBe("");
+
+		const added = await wb(["add", "From this computer's copy"], { cwd: join(here, "src") });
+		expect(added).toMatchObject({ code: 0, err: "" });
+		const item = (await (await api(`/api/items/${added.out.trim().slice(3)}`)).json()) as { project: string };
+		expect(item.project).toBe("far");
+
+		// Another computer's helper says where it found it (and its remote, which the board keeps).
+		const other = (await (await api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "The PC" }) }, "")).json()) as { token: string; device: { id: string } };
+		const hello = { name: "The PC", version: "0.8.0", folders: [board], found: [{ slug: "far", folder: board, how: "same" }], remotes: { far: "git@github.com:me/far.git" } };
+		const polled = await fetch(`${BASE}/api/helper/poll`, { method: "POST", headers: { authorization: `Bearer ${other.token}`, "content-type": "application/json" }, body: JSON.stringify({ hello, wait: 0 }) });
+		expect(polled.status).toBe(200);
+		expect(((await (await api("/api/projects")).json()) as { slug: string; remote: string }[]).find((p) => p.slug === "far")?.remote).toBe("github.com/me/far");
+		const shown = await wb(["project", "folder", "far"]);
+		expect(shown.out).toContain(`far on this computer: ${here}  (set by hand)`);
+		expect(shown.out).toContain(`on The PC: ${board}  (the board's folder)`);
+
+		// Set from the board's page for this computer, by its device: taken away, it finds its own again.
+		const cleared = await api("/api/projects/far/folder", { method: "PUT", body: JSON.stringify({ device, path: "" }) });
+		expect(cleared.status).toBe(200);
+		expect(((await (await api("/api/projects", {}, cfgToken)).json()) as { slug: string; here: string }[]).find((p) => p.slug === "far")?.here).toBe("");
+		expect((await api("/api/projects/far/folder", { method: "PUT", body: JSON.stringify({ device: "nope", path: "/x" }) })).status).toBe(400);
+		expect((await wb(["project", "folder", "far", "--clear"])).out).toBe("far: this computer finds its own folder again\n");
+		await api(`/api/devices/${other.device.id}`, { method: "DELETE", body: "{}" });
+	});
+
 	test("everything went to the cloud board, nothing to this computer's", async () => {
 		const local = open(DB_PATH);
 		expect(listItems(local, { status: [] }).map((i) => i.title).filter((t) => /phone-side|Imported|picture|Serves a goal/.test(t))).toEqual([]);

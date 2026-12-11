@@ -18,6 +18,7 @@
  *   `helper_cache` and asked again in the background when it's old, so the page never waits on a computer twice.
  */
 import { getItem, logVaultAccess, projects, resolveItem, type Db, type VaultAccess } from "../../src/db";
+import { noteFound, type Found } from "../../src/folders";
 import {
 	checkChoices,
 	cleanEvents,
@@ -66,7 +67,7 @@ const ONLINE_MS = 90e3;
 const POLL_MS = 25e3;
 
 /** What a helper sends. */
-type Hello = { t: "hello"; name?: unknown; version?: unknown; folders?: unknown; caps?: unknown };
+type Hello = { t: "hello"; name?: unknown; version?: unknown; folders?: unknown; caps?: unknown; found?: unknown; remotes?: unknown };
 type Wire = ReadLog;
 type FromHelper =
 	| Hello
@@ -603,6 +604,11 @@ export class Helpers {
 		return { ...info, allowed: false, why: info.on ? NO_COMPUTER_AGENTS : info.why, computers };
 	}
 
+	/** A project's folder was set by hand for `device` (PUT /api/projects/:slug/folder): its helper finds its own again. */
+	nudgeFolders(device: string) {
+		for (const h of this.online()) if (h.ws && (!device || h.device === device)) h.ws.send(JSON.stringify({ t: "folders" }));
+	}
+
 	/** Settings → Projects: the folders and their agent files as the computer sees them. */
 	async projectsTab(res: Response): Promise<Response> {
 		if (!res.ok || !this.online().length) return res;
@@ -680,6 +686,9 @@ export class Helpers {
 			folders: (Array.isArray(m.folders) ? m.folders : []).filter((f): f is string => typeof f === "string").slice(0, 1000),
 			caps: (Array.isArray(m.caps) ? m.caps : []).filter((c): c is string => typeof c === "string").slice(0, 20).map((c) => c.slice(0, 40)),
 		};
+		// Where it keeps each project (src/folders.ts), for Settings → Projects, and its folders' remotes, which another
+		// computer finds its own copy by. Not from a member's computer, which is no helper.
+		if (this.deviceOk(device) && (m.found !== undefined || m.remotes !== undefined)) noteFound(db, device, cleanFound(m.found), cleanRemotes(m.remotes));
 		if (ws) ws.serializeAttachment({ device, at: Date.now(), hello } satisfies Attachment);
 		else
 			db.query("INSERT OR REPLACE INTO helper_seen (device, name, version, folders, caps, seen) VALUES (?, ?, ?, ?, ?, ?)").run(
@@ -853,4 +862,24 @@ function wire(l: Partial<Wire> | undefined): Wire {
 		cwd: typeof l?.cwd === "string" ? l.cwd.slice(0, 1000) : "",
 		events: cleanEvents(l?.events),
 	};
+}
+
+/** What a helper says it found where (src/folders.ts), as far as it reads right. */
+function cleanFound(v: unknown): Found[] {
+	const ways = new Set(["set", "same", "home", "remote"]);
+	return (Array.isArray(v) ? v : [])
+		.filter((f): f is Found => !!f && typeof f === "object" && typeof f.slug === "string" && typeof f.folder === "string" && ways.has(f.how))
+		.slice(0, 1000)
+		.map((f) => ({ slug: f.slug.slice(0, 80), folder: f.folder.slice(0, 1000), how: f.how }));
+}
+
+/** A helper's remotes by project, as far as they read right. */
+function cleanRemotes(v: unknown): Record<string, string> {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+	return Object.fromEntries(
+		Object.entries(v)
+			.filter(([k, r]) => typeof r === "string" && k.length <= 80)
+			.slice(0, 1000)
+			.map(([k, r]) => [k, (r as string).slice(0, 500)]),
+	);
 }

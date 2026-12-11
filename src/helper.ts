@@ -7,6 +7,10 @@
  *   https while it can't. The cloud board sends it jobs; it answers each one.
  * - Jobs: start an agent (and follow its output, and stop it), read a tracker, git state, commits and pull requests,
  *   GitHub runs, a project's logo, Usage, what sessions cost, project folders. Each is the board's own code for it, run here.
+ * - **Its own folders.** The board names projects' folders as its own (the PC's); this computer may keep them
+ *   elsewhere (folders.ts). It tells the cloud board which projects it has by the board's folders, so jobs come here
+ *   as before, and what it found where (shown in Settings → Projects); the board's code it runs turns the folders
+ *   into this computer's (toLocal) and back (toBoard).
  * - **New commands wait for an OK here.** On the cloud board any paired device may change a tracker's command or
  *   Settings → Agents' command, which on a computer only its own board may. So this computer runs a command only
  *   once it's allowed here: the ones the board had when the helper first started, and each new one after a yes in
@@ -14,6 +18,8 @@
  */
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { Found } from "./folders";
+import { cloudProjects, findHere, remotesOf, useHere } from "./syncfolders";
 import { hostname } from "node:os";
 import pkg from "../package.json";
 import { DB_PATH, type Project } from "./db";
@@ -29,6 +35,7 @@ import { readTracker, type Tracker } from "./trackers";
 import { refreshUsage, sessionsCost, usageData } from "./usage";
 
 type Msg = { t: string; [k: string]: unknown };
+const HOW = { set: "set by hand", same: "the board's folder", home: "the same path under this home", remote: "found by its git remote" } as const;
 type Wire = Omit<Live, "partial">;
 /** A run this helper started (or took over after a restart): followed until the cloud board has how it ended. */
 type Mine = { id: number; tag: string; pid: number; unit: string; sent: number; sentEvents?: number; ending?: { code: number | null; live: Wire } };
@@ -128,7 +135,10 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	// Its device's name on the cloud board, once the welcome says it.
 	let name = (o.name ?? hostname()).trim() || "a computer";
 	const mine = new Map<number, Mine>();
+	// The projects it has, by the board's folders (what jobs ask for), and where it found each one (folders.ts).
 	let folders: string[] = [];
+	let found: Found[] = [];
+	let remotes: Record<string, string> = {};
 	let ws: WebSocket | null = null;
 	let open = false;
 	let stopped = false;
@@ -142,7 +152,16 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	// caps: what this helper can do that its version may not say (a nightly's version is the last release's next patch).
 	// "landing": the landing desk's jobs; "ask": its runs ask the board for permissions; "tell": messages reach a running one (not on Windows: no named pipes);
 	// "ghruns": projects' GitHub Actions runs.
-	const hello = () => ({ t: "hello", name, version: pkg.version, folders, caps: ["continue", "landing", "ask", "ghruns", ...(process.platform === "win32" ? [] : ["tell"])] });
+	// "places": its own folders, found or set by hand (an older cloud board ignores them, and `found` and `remotes`).
+	const hello = () => ({
+		t: "hello",
+		name,
+		version: pkg.version,
+		folders,
+		found,
+		remotes,
+		caps: ["continue", "landing", "ask", "ghruns", "places", ...(process.platform === "win32" ? [] : ["tell"])],
+	});
 
 	/** Sends a message: over the WebSocket when it's up (and the message isn't big), else over https, whose answer is read here. */
 	async function send(m: Msg) {
@@ -185,6 +204,10 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 			case "next":
 				schedule(Number(m.ms) || 60e3);
 				return;
+			// A folder was set by hand for a project on the board: find this computer's again now.
+			case "folders":
+				void refreshFolders();
+				return;
 			case "ack": {
 				const r = mine.get(Number(m.id));
 				if (r?.ending) {
@@ -211,7 +234,7 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 			if (!launchCwd(l)) throw new Error(`there's no folder ${l.cwd || l.folder} on ${name}`);
 			const out = await launchRun(l, (e) => log(`run #${l.id} couldn't start: ${e}`));
 			mine.set(l.id, { id: l.id, tag: l.tag, pid: out.pid, unit: out.unit, sent: -1 });
-			log(`run #${l.id} ${l.resume ? "continues a session" : "started"} (${l.vars.WB_ITEM ?? ""}) in ${out.cwd ?? l.cwd}`);
+			log(`run #${l.id} ${l.resume ? "continues a session" : "started"} (${l.vars.WB_ITEM ?? ""}) in ${launchCwd({ ...l, cwd: out.cwd ?? l.cwd })}`);
 			return out;
 		},
 		// A message to a run it follows, on that run's stdin. Only the text comes from the board: the line is made here
@@ -365,11 +388,18 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	/* The project folders on this computer, so jobs that need one come here. */
 	async function refreshFolders() {
 		try {
-			const list = (await (await cloudFetch(cfg, "/api/projects")).json()) as { path: string }[];
-			const now = [...new Set(list.map((p) => p.path).filter((p) => p && existsSync(p)))].sort();
-			if (now.join("\n") === folders.join("\n")) return;
+			const places = findHere(await cloudProjects(cfg));
+			useHere(places);
+			const here = places.filter((p) => p.exists && p.path);
+			const now = [...new Set(here.map((p) => p.path))].sort();
+			const nowFound = here.map((p) => ({ slug: p.slug, folder: p.folder, how: p.how }));
+			const nowRemotes = remotesOf(places);
+			const same = now.join("\n") === folders.join("\n") && JSON.stringify(nowFound) === JSON.stringify(found) && JSON.stringify(nowRemotes) === JSON.stringify(remotes);
+			for (const p of here) if (p.how !== "same" && !found.some((f) => f.slug === p.slug && f.folder === p.folder)) log(`${p.slug} is in ${p.folder} here (${HOW[p.how]})`);
 			folders = now;
-			if (open && ws) ws.send(JSON.stringify(hello()));
+			found = nowFound;
+			remotes = nowRemotes;
+			if (!same && open && ws) ws.send(JSON.stringify(hello()));
 		} catch (e) {
 			log(`couldn't read the projects: ${(e as Error).message}`);
 		}

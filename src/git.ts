@@ -1,5 +1,6 @@
 import type { Project } from "./db";
 import { shellPath } from "./trackers";
+import { toBoard, toLocal } from "./folders";
 
 export type RepoState = {
 	project: string;
@@ -59,7 +60,7 @@ export async function repoState(p: Project): Promise<RepoState> {
 	};
 	if (!p.path) return { ...empty, ok: false, error: "no path" };
 	try {
-		const cwd = p.path;
+		const cwd = toLocal(p.path);
 		const base = await defaultBranch(cwd);
 		const [branch, status, unmerged, worktrees, lastCommit, local, remote, remoteOpen] = await Promise.all([
 			git(cwd, "branch", "--show-current"),
@@ -108,7 +109,8 @@ export async function repoState(p: Project): Promise<RepoState> {
 			.split("\n\n")
 			.slice(1)
 			.map((block) => ({
-				path: block.match(/^worktree (.+)$/m)?.[1] ?? "",
+				// As the board names it: inside the project's folder on the board (folders.ts).
+				path: toBoard(block.match(/^worktree (.+)$/m)?.[1] ?? ""),
 				branch: block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? "(detached)",
 			}));
 		return {
@@ -218,11 +220,12 @@ export async function codeLinks(p: Project): Promise<CodeLinks> {
 	if (!p.path) return out;
 	const at = (ref: string) => (out[ref] ??= { commits: [], prs: [] });
 	let web = "";
+	const cwd = toLocal(p.path);
 	try {
-		web = githubWeb(await git(p.path, "remote", "get-url", "origin"));
+		web = githubWeb(await git(cwd, "remote", "get-url", "origin"));
 	} catch {}
 	try {
-		const log = await git(p.path, "log", "--all", "-i", "--grep=wb-", "-n", "2000", "--format=%H%x1f%h%x1f%cs%x1f%s%x1f%b%x1e");
+		const log = await git(cwd, "log", "--all", "-i", "--grep=wb-", "-n", "2000", "--format=%H%x1f%h%x1f%cs%x1f%s%x1f%b%x1e");
 		for (const rec of log.split("\x1e")) {
 			const [hash, short, date, subject, body = ""] = rec.trim().split("\x1f");
 			if (!hash) continue;
@@ -231,7 +234,7 @@ export async function codeLinks(p: Project): Promise<CodeLinks> {
 		}
 	} catch {}
 	if (web)
-		for (const pr of await ghPulls(p.path)) {
+		for (const pr of await ghPulls(cwd)) {
 			const refs = refsIn(`${pr.title}\n${pr.body ?? ""}\n${String(pr.headRefName ?? "").replaceAll("/", " ")}`);
 			for (const ref of refs)
 				at(ref).prs.push({

@@ -151,6 +151,7 @@ export const ACCESS: Record<string, Rule> = {
 	"PUT /api/people/:id/orgs": O,
 	"POST /api/projects": O,
 	"PATCH /api/projects/:slug": O,
+	"PUT /api/projects/:slug/folder": O,
 	"DELETE /api/projects/:slug": O,
 	"POST /api/projects/:slug/agents": O,
 	"PUT /api/projects/:slug/autopilot": O,
@@ -380,7 +381,7 @@ export class MemberView {
 	fields(r: Record<string, unknown>) {
 		for (const k of ["command", "continueCommand", "cwd", "pid", "tag", "started_from"]) delete r[k];
 		if (typeof r.item_id === "number" && "started_at" in r) for (const k of ["session", "desktop"]) delete r[k];
-		if (typeof r.slug === "string" && "org" in r && "path" in r) delete r.path;
+		if (typeof r.slug === "string" && "org" in r && "path" in r) for (const k of ["path", "remote", "here"]) delete r[k];
 		if (Array.isArray(r.limits) && r.limits.every((x) => typeof x === "string")) r.limits = (r.limits as string[]).filter((x) => this.error(x) === x);
 		const hiddenItem = (typeof r.item_id === "number" && !this.seesItem(r.item_id)) || (typeof r.item_ref === "string" && r.item_ref && !this.seesRef(r.item_ref));
 		if (hiddenItem) {

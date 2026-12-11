@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { addNote, getItem, projects, type Db, type Item, type Note, type Project } from "./db";
 import { defaultBranch, refsIn } from "./git";
+import { toLocal } from "./folders";
 
 /** How long what a pass found is used again by the Agents place. */
 export const LANDING_MAX_AGE = 120e3;
@@ -93,7 +94,7 @@ async function each<T>(list: T[], n: number, f: (x: T) => Promise<void>) {
 export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want[], own: string[] = []): Promise<LandingFacts> {
 	const none = { project: p.slug, base: "", items: [] as BranchFacts[] };
 	if (!p.path) return { ...none, ok: false, error: "no path" };
-	const cwd = p.path;
+	const cwd = toLocal(p.path);
 	let scratch = "";
 	let env: Promise<Record<string, string>> | null = null;
 	try {
@@ -212,7 +213,7 @@ export type DiffStat = {
 /** What a branch changes against the main branch (helper job "diffstat"): its commits and every file. Only reads. */
 export async function diffstat(p: Pick<Project, "slug" | "path">, branch: string): Promise<DiffStat> {
 	if (!p.path) throw new Error(`the project ${p.slug} has no folder on this computer`);
-	const cwd = p.path;
+	const cwd = toLocal(p.path);
 	const base = await defaultBranch(cwd);
 	const { local, remote } = await branchRefs(cwd);
 	if (!okBranch(branch) || !(local.has(branch) || remote.has(branch))) throw new Error(`${branch} isn't on this computer`);

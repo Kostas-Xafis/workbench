@@ -244,6 +244,11 @@ async function upload(db: Db, cfg: SyncConfig, log: Log) {
 		}
 		for (let after: number | null = 0; after !== null; ) {
 			const page = readRows(db, table, columns, after);
+			// This computer's folders set by hand (folders.ts: device '') become its device's on the cloud board.
+			if (table === "project_folders") {
+				const iDevice = columns.indexOf("device");
+				if (iDevice >= 0) for (const row of page.rows) if (row[iDevice] === "") row[iDevice] = cfg.device;
+			}
 			if (table === "report_versions") {
 				const iId = columns.indexOf("id");
 				const iHtml = columns.indexOf("html");
@@ -304,6 +309,12 @@ async function download(db: Db, cfg: SyncConfig, log: Log) {
 		}
 		if (got !== info.rows) throw new Error(`${table}: got ${got} rows of the cloud board's ${info.rows}`);
 		if (got) log(`  ${table}: ${got}`);
+	}
+	// This computer's folders set by hand are the board's own again (folders.ts: device ''); what helpers found is
+	// found again here.
+	if (order.includes("project_folders")) {
+		db.query("DELETE FROM project_folders WHERE how != 'set'").run();
+		db.query("UPDATE OR REPLACE project_folders SET device = '' WHERE device = ?").run(cfg.device);
 	}
 }
 

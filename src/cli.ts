@@ -36,7 +36,10 @@ import {
 	type Status,
 	memberLine,
 } from "./db";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, type Db } from "./db";
+import { folderRows, forgetFolders, localPlaces, setProjectFolder, toBoard, type How } from "./folders";
 import { agentOrder, moveInOrder } from "./order";
 import {
 	addGoal,
@@ -203,6 +206,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb project <slug> <path> "Name"  add or update a project
   wb project <slug> --icon <file>  use this logo (path in the repo); --icon "" = find one again
   wb project <slug> --archive      take a finished project off the board (--unarchive brings it back)
+  wb project folder [<slug>]       where each project is on this computer, and on the others
+  wb project folder <slug> <path>  the project is in <path> on this computer (--clear: find it again)
   wb org                           organizations, each with its projects, then Personal (projects in none)
   wb org add "Name"                a new organization (Acme Press: its slug is acme-press)
   wb org rename <org> "Name"       rename one (its slug stays)
@@ -278,6 +283,8 @@ export type CliCtx = {
 	o: Opts;
 	/** The folder `wb` runs in, to find the project it belongs to. */
 	cwd: string;
+	/** The same folder as the board names it, when this computer keeps the project elsewhere (folders.ts toBoard). */
+	folder?: string;
 	author: string;
 	/** The session `wb start` links the item to when --session isn't given. */
 	session?: string;
@@ -321,7 +328,7 @@ export function cliHelpers(ctx: CliCtx): {
 			if (!projects(db).some((p) => p.slug === o.project) || !sees(o.project)) die(`unknown project "${o.project}" (wb projects)`);
 			return o.project;
 		}
-		const found = projectForPath(db, ctx.cwd);
+		const found = projectForPath(db, ctx.folder || toBoard(ctx.cwd));
 		const p = found && sees(found.slug) ? found : undefined;
 		if (!p && required) die("not inside a known project; pass --project (wb projects)");
 		return p?.slug;
@@ -1158,6 +1165,10 @@ export async function runCli(given: CliCtx): Promise<number> {
 					out(`${p.slug.padEnd(14)} ${p.name.padEnd(18)} ${p.path}${p.archived_at ? "  (archived)" : ""}`);
 				break;
 			case "project": {
+				if (args[1] === "folder") {
+					projectFolderCommand(ctx, die);
+					break;
+				}
 				const [, slug, path, name] = args;
 				if (slug && !path && (o.archive || o.unarchive)) {
 					updateProject(db, slug, { archived: !!o.archive });
@@ -1226,7 +1237,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				if (sub === "start") {
 					if (!args[2]) die('usage: wb job start "what it is" [--project P] [--item wb-xxxx] [--eta 40m] [--pid N]');
 					const pid = o.pid === undefined ? undefined : Number(o.pid);
-					const j = startJob(db, { title: args[2], device, project: o.project ? currentProject() : undefined, item: o.item, command: o.command, eta_minutes: eta, pid, by: author, cwd: ctx.cwd });
+					const j = startJob(db, { title: args[2], device, project: o.project ? currentProject() : undefined, item: o.item, command: o.command, eta_minutes: eta, pid, by: author, cwd: ctx.folder || toBoard(ctx.cwd) });
 					out(String(j.id));
 				} else if (sub === "update") {
 					const id = jobId();
@@ -1307,3 +1318,51 @@ export async function runCli(given: CliCtx): Promise<number> {
 
 /** Which argument names the item, for the commands that act on one (`wb image` is looked up apart). */
 const ITEM_ARG: Record<string, number> = { start: 1, wait: 1, done: 1, drop: 1, note: 1, edit: 1, answer: 1 };
+
+const HOW_SAID: Record<How, string> = {
+	set: "set by hand",
+	same: "the board's folder",
+	home: "the same path under this home",
+	remote: "found by its git remote",
+};
+
+/**
+ * `wb project folder`: a project's folder on this computer (folders.ts), found or set by hand. On the cloud board
+ * "this computer" is the device that runs the command; what it found is what its helper said.
+ */
+function projectFolderCommand(ctx: CliCtx, die: (msg: string) => never) {
+	const { db, args, o, out } = ctx;
+	const [, , slug, given] = args;
+	const device = ctx.device ?? "";
+	const cloud = ctx.device !== undefined;
+	const list = projects(db);
+	if (slug && !list.some((p) => p.slug === slug)) die(`unknown project "${slug}" (wb projects)`);
+	if (slug && (given !== undefined || o.clear)) {
+		let path = o.clear ? "" : String(given ?? "").trim();
+		if (path && !isAbsolute(path)) path = resolve(ctx.cwd, path.replace(/^~(?=\/|$)/, homedir()));
+		const kept = setProjectFolder(db, slug, device, path);
+		forgetFolders();
+		out(kept ? `${slug} is in ${kept} on this computer` : `${slug}: this computer finds its own folder again`);
+		return;
+	}
+	// What this computer has for each project: on the cloud board what its helper found, here found now.
+	const mine = new Map<string, { path: string; how: How }>();
+	if (cloud) for (const r of folderRows(db)) if (r.device === device) mine.set(r.project, { path: r.path, how: r.how });
+	if (!cloud) for (const p of localPlaces(db)) mine.set(p.slug, { path: p.folder, how: p.how });
+	const names = new Map((db.query("SELECT id, name FROM devices").all() as { id: string; name: string }[]).map((d) => [d.id, d.name]));
+	for (const p of list.filter((x) => !slug || x.slug === slug)) {
+		if (!slug && p.archived_at) continue;
+		const m = mine.get(p.slug);
+		const here = m ? `${m.path}  (${HOW_SAID[m.how]})` : cloud ? "not found here yet (the app or wb serve finds it)" : "not found here";
+		if (!slug) {
+			out(`${p.slug.padEnd(14)} ${here}`);
+			continue;
+		}
+		out(`${p.slug} on this computer: ${here}`);
+		out(`  the board's folder: ${p.path || "none"}`);
+		if (cloud)
+			for (const r of folderRows(db, p.slug))
+				if (r.device !== device && names.has(r.device)) out(`  on ${names.get(r.device)}: ${r.path}  (${HOW_SAID[r.how]})`);
+	}
+	if (!slug) out(`wb project folder <slug> <path> sets one by hand; --clear lets this computer find it again`);
+}

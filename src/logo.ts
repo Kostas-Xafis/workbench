@@ -1,5 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import type { Project } from "./db";
+import { toLocal } from "./folders";
 
 const MAX_BYTES = 1024 * 1024;
 const TYPES: Record<string, string> = {
@@ -36,14 +37,16 @@ const found = new Map<string, { path: string | null; at: number }>();
 export const forgetLogo = (slug: string) => found.delete(slug);
 
 async function logoPath(p: Project): Promise<string | null> {
-	if (p.icon) return isAbsolute(p.icon) ? p.icon : join(p.path, p.icon);
+	// The project's folder on this computer (folders.ts).
+	const dir = toLocal(p.path);
+	if (p.icon) return isAbsolute(p.icon) ? toLocal(p.icon) : join(dir, p.icon);
 	if (!p.path) return null;
 	const hit = found.get(p.slug);
 	if (hit && Date.now() - hit.at < 600e3) return hit.path;
-	const best = (await trackedFiles(p.path))
+	const best = (await trackedFiles(dir))
 		.filter((f) => NAME.test(f))
 		.sort((a, b) => score(b) - score(a))[0];
-	const path = best ? join(p.path, best) : null;
+	const path = best ? join(dir, best) : null;
 	found.set(p.slug, { path, at: Date.now() });
 	return path;
 }

@@ -7,6 +7,7 @@ import { homedir, networkInterfaces } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { BACKUP_DIR, backupsKeep, DB_PATH, listBackups, projects, type Db, type Project } from "./db";
 import { qrSvg } from "./qr";
+import { toLocal } from "./folders";
 import { checkShare } from "./share";
 import { KEY_PATH, listSources } from "./sources";
 import { capture, listTrackers, shellPath } from "./trackers";
@@ -144,7 +145,9 @@ function trackers(db: Db, archived: Set<string>): Check | null {
 	};
 }
 
-export function folderState(path: string) {
+export function folderState(board: string) {
+	// The folder on this computer (folders.ts): the board's, or where this computer keeps the project.
+	const path = toLocal(board);
 	if (!path) return { exists: false, git: false };
 	try {
 		if (!statSync(path).isDirectory()) return { exists: false, git: false };
@@ -257,8 +260,10 @@ export const candidateFolders = (db: Db) => candidatesNear(projects(db));
 
 /** candidateFolders for a list of projects: what a computer helper answers for the cloud board. */
 export function candidatesNear(list: Pick<Project, "path">[]): { path: string; name: string; slug: string }[] {
-	const taken = new Set(list.map((p) => p.path));
-	const roots = new Set([...list.filter((p) => p.path).map((p) => dirname(p.path)), join(homedir(), "Projects")]);
+	// This computer's folders for them (folders.ts), which may not be the board's.
+	const here = list.filter((p) => p.path).map((p) => toLocal(p.path));
+	const taken = new Set([...list.map((p) => p.path), ...here]);
+	const roots = new Set([...here.map((p) => dirname(p)), join(homedir(), "Projects")]);
 	const out = new Map<string, { path: string; name: string; slug: string }>();
 	for (const root of roots) {
 		let names: string[] = [];

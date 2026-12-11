@@ -11,6 +11,7 @@ import { cliHelpers, runCli, type CliCtx } from "./cli";
 import { resolveHeaderSpecs } from "./sourceheaders";
 import { continueRun, startRun, listRuns, pollRuns, runsText, stopRun } from "./dispatch";
 import { integrationGuide } from "./integrate";
+import { toBoard, useLocalFolders } from "./folders";
 import { imageBytes } from "./images";
 import { exportFileLines, exportKind, exportLines, importExport, importSummary, localTarget, toStdout } from "./export";
 
@@ -27,6 +28,8 @@ if (cloudFirst(args[0])) {
 }
 
 const db = open();
+// This computer's folders for the board's projects (folders.ts): the board's, or where they are here.
+useLocalFolders(db);
 // Defaults whose deadline passed go ahead before anything is read or changed, board running or not (asks.ts).
 applyDue(db);
 
@@ -95,7 +98,7 @@ else if (cmd === "job" && args[1] === "run") {
 	// The command runs here and reports to this computer's board (jobrun.ts); wb exits with its code.
 	const { jobRunCommand, localReporter } = await import("./jobrun");
 	try {
-		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: process.cwd(), by: author }));
+		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: toBoard(process.cwd()), by: author }));
 	} catch (e) {
 		die((e as Error).message);
 	}

@@ -79,6 +79,7 @@ import { setOrder } from "./order";
 import { autopilotStates, runAutopilot, setAutopilot } from "./autopilot";
 import { codeLinksOf, repoStateOf } from "./git";
 import { candidateFolders, checkFolder, folderState, health } from "./health";
+import { computerFolders, forgetFolders, setHere, setProjectFolder } from "./folders";
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
 import { getSetting, getSettings, settingDefs, updateSettings } from "./settings";
 import { addRuling, draftRuling, getRuling, listRulings, updateRuling } from "./rulings";
@@ -286,6 +287,8 @@ export function boardRoutes(h: BoardHost) {
 		return job && job.by === w.person.name ? null : json({ error: ownerOnly(db, w, "change a job someone else filed") }, 403);
 	};
 	const jobDevice = (req: Request, srv: Server<unknown>) => (h.cloud ? (gate.device(req, srv)?.name ?? "") : thisComputer());
+	// Whose folders a request is about (folders.ts): the asking device on the cloud board, this computer ('') here.
+	const folderDevice = (req: Request, srv: Server<unknown>) => (h.cloud ? (gate.device(req, srv)?.id ?? "") : "");
 
 	// Every GET answers with an ETag, and 304 when the page already has it (fresh.ts).
 	// Every route guarded by its rule (access.ts): a member's device gets only what its person may see.
@@ -562,7 +565,11 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/projects": {
-			GET: () => json(projectsWithCounts(db)),
+			// `here`: the folder set by hand for the asking computer ('' for none: it finds its own; folders.ts).
+			GET: (req, srv) => {
+				const mine = setHere(db, folderDevice(req, srv));
+				return json(projectsWithCounts(db).map((p) => ({ ...p, here: mine.get(p.slug) ?? "" })));
+			},
 			// Settings → Projects. A folder decides where git and tracker commands run, so projects change only
 			// from the board's own page on this computer, like data sources (`wb project` runs as you anyway).
 			POST: jsonOnly(async (req, srv) => {
@@ -611,6 +618,25 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					removeProject(db, req.params.slug);
 					return json({ ok: true });
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// A project's folder on one computer, set by hand (folders.ts): `device` names it on the cloud board (the asking
+		// device when it doesn't); on a board on this computer it's this computer's. An empty path takes it away.
+		"/api/projects/:slug/folder": {
+			PUT: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					const body = (await req.json()) ?? {};
+					const device = h.cloud && typeof body.device === "string" ? body.device : folderDevice(req, srv);
+					if (h.cloud && !device) throw new Error("which computer? Give its device");
+					if (h.cloud && !db.query("SELECT 1 FROM devices WHERE id = ?").get(device)) throw new Error(`no device "${device}" on the board`);
+					const path = setProjectFolder(db, req.params.slug, device, String(body.path ?? ""));
+					forgetFolders();
+					forgetLogo(req.params.slug);
+					return json({ project: req.params.slug, device, path });
 				} catch (e) {
 					return fail(e);
 				}
@@ -854,10 +880,20 @@ export function boardRoutes(h: BoardHost) {
 		// end: About routes
 
 		// Settings: projects with their folder and what points at them, folders that could be projects, and health.
-		"/api/settings/projects": (req, srv) =>
-			localRead(req, srv)
-				? json(projectsWithCounts(db).map((p) => ({ ...p, folder: folderState(p.path), usage: projectUsage(db, p.slug), agents: p.path ? { ...agentFiles(p.path), prompt: integratePrompt(p.path) } : null })))
-				: json({ error: SETTINGS_LOCAL }, 403),
+		// `folders`: its folder on each computer (folders.ts), found or set by hand.
+		"/api/settings/projects": (req, srv) => {
+			if (!localRead(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+			const where = computerFolders(db, h.cloud);
+			return json(
+				projectsWithCounts(db).map((p) => ({
+					...p,
+					folder: folderState(p.path),
+					folders: where.get(p.slug) ?? [],
+					usage: projectUsage(db, p.slug),
+					agents: p.path ? { ...agentFiles(p.path), prompt: integratePrompt(p.path) } : null,
+				})),
+			);
+		},
 		"/api/settings/folders": (req, srv) =>
 			localRead(req, srv) ? json(candidateFolders(db)) : json({ error: SETTINGS_LOCAL }, 403),
 		"/api/settings/health": async (req, srv) =>

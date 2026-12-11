@@ -49,6 +49,7 @@ async function openProjectDlg(p) {
 	projForm.icon.value = p?.icon ?? "";
 	projNameTouched = projSlugTouched = !isNew;
 	$("#proj-icon-field").hidden = isNew;
+	projPlaces(p);
 	$("#proj-hint").textContent = isNew
 		? "The slug names the project in commands (wb ls --project my-app) and can't change later. Items you add from inside the folder belong to it."
 		: "The slug stays as it is: items, reports and links point at it. For the logo, give a file in the repo, or leave it empty to have one found.";
@@ -64,6 +65,36 @@ async function openProjectDlg(p) {
 	if (!projDlg.open || currentProj) return;
 	$("#proj-suggest .chips").innerHTML = settings.folders.map((f, i) => `<button type="button" class="chip" data-folder="${i}" title="${esc(f.path)}">${esc(f.name)}</button>`).join("");
 	$("#proj-suggest").hidden = !settings.folders.length;
+}
+/* Where the project is on each computer (folders.ts): found by the computer, or set by hand here. */
+const PLACE_HOW = { set: "set by hand", same: "the board's folder", home: "the same path under its home", remote: "found by its git remote" };
+// The computers that have said where their folders are (the cloud board), or this one.
+function projComputers() {
+	if (!CLOUD) return [{ device: "", name: "this computer" }];
+	const seen = new Map();
+	for (const q of settings.projects ?? []) for (const f of q.folders ?? []) if (!seen.has(f.device)) seen.set(f.device, { device: f.device, name: f.name });
+	return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function projPlaces(p) {
+	const box = $("#proj-places");
+	const computers = p ? projComputers() : [];
+	box.hidden = !computers.length;
+	if (box.hidden) return (box.innerHTML = "");
+	box.innerHTML = `<div class="hint">Where it is on ${CLOUD ? "each computer" : "this computer"}, when that isn't the folder above. Left empty, ${CLOUD ? "each computer finds" : "it finds"} its own: the folder above, the same path under its home folder, or a repository in ~/Projects with the same git remote.</div>` +
+		computers.map((c) => {
+			const all = (p.folders ?? []).filter((f) => f.device === c.device);
+			const set = all.find((f) => f.how === "set");
+			const found = all.find((f) => f.how !== "set");
+			const ph = found ? `${found.path} (${PLACE_HOW[found.how]})` : CLOUD ? "Not found there yet" : "Not found here";
+			return `<label>On ${esc(c.name)}<input data-device="${esc(c.device)}" data-was="${esc(set?.path ?? "")}" value="${esc(set?.path ?? "")}" placeholder="${esc(ph)}" spellcheck="false"></label>`;
+		}).join("");
+}
+async function saveProjPlaces(p) {
+	for (const el of $("#proj-places").querySelectorAll("input[data-device]")) {
+		const path = el.value.trim();
+		if (path === el.dataset.was) continue;
+		await api(`/api/projects/${encodeURIComponent(p.slug)}/folder`, { method: "PUT", body: JSON.stringify({ device: el.dataset.device, path }) });
+	}
 }
 $("#proj-suggest").addEventListener("click", (e) => {
 	const f = settings.folders[Number(e.target.closest("[data-folder]")?.dataset.folder)];
@@ -95,6 +126,7 @@ projForm.addEventListener("submit", async (e) => {
 	try {
 		if (p) await api(`/api/projects/${encodeURIComponent(p.slug)}`, { method: "PATCH", body: JSON.stringify(body) });
 		else await api("/api/projects", { method: "POST", body: JSON.stringify(body) });
+		if (p) await saveProjPlaces(p);
 		projDlg.close();
 		await afterProjectChange();
 		if (!p) toast(`${body.name} is on the board`);

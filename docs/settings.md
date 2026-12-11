@@ -14,7 +14,7 @@ A changed setting shows **Default**, which puts it back. Under `wb serve --lan` 
 Every project, in the order they sit down the nav: under each organization's name when the board has organizations, then Personal.
 
 - **Add project:** a folder, a name and a slug. Git repositories next to your projects (and in `~/Projects`) that aren't on the board yet are offered with one click. The folder must exist.
-- **Edit** (the pencil): name, folder (when a repo moves) and logo (a file in the repo; empty looks for one). The slug can't change, because items, reports and links point at it.
+- **Edit** (the pencil): name, folder (when a repo moves) and logo (a file in the repo; empty looks for one). The slug can't change, because items, reports and links point at it. Under the folder, where the project is on each computer when that's somewhere else: empty, the computer finds its own, shown in grey ([Project folders per computer](board.md#project-folders-per-computer)).
 - **Order:** the arrows on each row, within its group.
 - **Archive:** a finished project leaves the nav and "All" (its items, reports, links and repository), and its trackers stop reading by themselves. Search still finds its items and reports, and its secrets stay in the vault. It waits under "Archived", where Unarchive brings it back. So does any new open item for it, so new work never goes somewhere nobody looks. From a terminal: `wb project <slug> --archive` / `--unarchive`.
 - **Remove:** only for a project nothing points at (no items, reports, links, secrets, trackers or data sources). Its folder isn't touched.

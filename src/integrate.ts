@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { addItem, projects, type Db, type Project } from "./db";
+import { toBoard, toLocal } from "./folders";
 import { setItemChoice } from "./dispatch";
 import { yourName } from "./settings";
 
@@ -64,7 +65,9 @@ const read = (path: string) => {
 };
 
 /** Where a project's agent rules stand: the block and its version, hand-written workbench rules, or nothing. */
-export function agentFiles(folder: string): AgentFiles {
+export function agentFiles(board: string): AgentFiles {
+	// The folder on this computer (folders.ts).
+	const folder = toLocal(board);
 	const found = AGENT_FILES.map((f) => ({ f, text: folder ? read(join(folder, f)) : null })).filter((x) => x.text !== null) as { f: string; text: string }[];
 	const files = found.map((x) => x.f);
 	// Both files can hold a block (one copied into the other); the oldest decides.
@@ -168,11 +171,12 @@ export function integrationGuide(db: Db, dir: string) {
 /** The same guide for a board seen from afar: `wb integrate` and integration_guide while this computer syncs. */
 export function guideFor(board: BoardView, dir: string) {
 	const { name } = board;
-	// The deepest project folder dir is in, as projectForPath in db.ts.
+	// The deepest project folder dir is in, as projectForPath in db.ts: the board names it as its own (folders.ts).
+	const at = toBoard(dir);
 	const project = board.projects
-		.filter((p) => p.path && (dir === p.path || dir.startsWith(`${p.path}/`)))
+		.filter((p) => p.path && (at === p.path || at.startsWith(`${p.path}/`)))
 		.sort((a, b) => b.path.length - a.path.length)[0];
-	const root = project?.path || repoRoot(dir);
+	const root = (project?.path && toLocal(project.path)) || repoRoot(dir);
 	const files = agentFiles(root);
 	const h = harness(root);
 	const slug = project?.slug ?? suggestSlug(board, root);

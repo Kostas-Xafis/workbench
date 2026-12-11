@@ -105,6 +105,8 @@ export type Project = {
 	autopilot?: number;
 	/** The organization it's in (orgs.ts), its slug; '' = none, which the board calls Personal. */
 	org?: string;
+	/** Its folder's git origin (folders.ts normRemote), recorded by a computer that has the folder: how another finds its own copy. */
+	remote?: string;
 };
 
 // import.meta.dir is Bun's; the cloud board (worker/) has no folder and no database file.
@@ -213,6 +215,18 @@ export function createSchema(db: Db) {
 	if (!projectCols.includes("autopilot")) db.run("ALTER TABLE projects ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 0");
 	// The organization it's in (orgs.ts): an organization's slug, '' = Personal.
 	if (!projectCols.includes("org")) db.run("ALTER TABLE projects ADD COLUMN org TEXT NOT NULL DEFAULT ''");
+	// Its folder's git origin, normalized (folders.ts): how a computer without the board's folder finds its own copy.
+	if (!projectCols.includes("remote")) db.run("ALTER TABLE projects ADD COLUMN remote TEXT NOT NULL DEFAULT ''");
+	// A project's folder on each computer (folders.ts), where it isn't the board's: set by hand, or found by a
+	// computer's helper (shown in Settings). `device`: its device id on the cloud board, '' for this computer.
+	db.run(`CREATE TABLE IF NOT EXISTS project_folders (
+		project TEXT NOT NULL REFERENCES projects(slug),
+		device TEXT NOT NULL,
+		path TEXT NOT NULL,
+		how TEXT NOT NULL DEFAULT 'set',
+		at TEXT NOT NULL DEFAULT (datetime('now')),
+		PRIMARY KEY (project, device)
+	)`);
 	// A report is one HTML page; publishing it again under the same name adds a version.
 	db.run(`CREATE TABLE IF NOT EXISTS reports (
 		id INTEGER PRIMARY KEY,
@@ -517,6 +531,7 @@ export function removeProject(db: Db, slug: string) {
 		throw new Error(`${slug} still has ${used.map(([k, n]) => `${n} ${n === 1 ? k.replace(/s$/, "") : k}`).join(", ")}; archive it instead`);
 	db.query("DELETE FROM report_state WHERE project = ?").run(slug);
 	db.query("DELETE FROM goals WHERE project = ?").run(slug);
+	db.query("DELETE FROM project_folders WHERE project = ?").run(slug);
 	db.query("DELETE FROM projects WHERE slug = ?").run(slug);
 }
 

@@ -50,6 +50,7 @@ import {
 	type Note,
 	type Status,
 } from "./db";
+import { toBoard, useLocalFolders } from "./folders";
 import { applyDue, deadlineText, defaultText, itemPicks, itemRecommended, needsKostas } from "./asks";
 import { BRIEF_RULES_SHORT, checkBrief, MERGE_WAIT, waitsForMerge } from "./brief";
 import { changeText, checkChange, fileItem, type Filed } from "./filing";
@@ -1914,7 +1915,8 @@ function defaultProject(db: Db) {
 	const env = process.env.WB_PROJECT;
 	if (env && projects(db).some((p) => p.slug === env)) return env;
 	for (const dir of [process.env.CLAUDE_PROJECT_DIR, process.cwd()]) {
-		const p = dir && projectForPath(db, dir);
+		// By the board's folder: this computer may keep the project elsewhere (folders.ts).
+		const p = dir && projectForPath(db, toBoard(dir));
 		if (p) return p.slug;
 	}
 	return undefined;
@@ -1922,6 +1924,7 @@ function defaultProject(db: Db) {
 
 export async function serveStdio() {
 	const db = open();
+	useLocalFolders(db);
 	for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
 		process.on(sig, () => {
 			stopRuns(db);

@@ -13,12 +13,16 @@
  * - The few that need this computer (backups, `wb day`, `wb integrate`, …) say so and what to use instead.
  */
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, resolve as resolvePath } from "node:path";
 import { CLI_BODY_MAX, filesNamed, needsComputer, runChoicesOf, type CliReply, type CliRequest, type Opts } from "./cliargs";
 import { imageBytes } from "./images";
 import { cloudFetch, cloudLogin, cloudPairing, readSync, resealUp, syncOff, syncOn, type SyncConfig, type TableInfo } from "./sync";
 import { exportFileLines, exportKind, importExport, importSummary, toStdout, type ImportTarget } from "./export";
 import { resolveHeaderSpecs } from "./sourceheaders";
 import { DB_PATH } from "./db";
+import { toBoard } from "./folders";
+import { useSyncedFolders } from "./syncfolders";
 
 type Options = Opts;
 
@@ -87,6 +91,10 @@ const COMPUTER_ONLY_SAYS: Record<string, string> = {
 
 /** Runs one board command on the cloud board and prints what it printed, as it would here. Returns its exit code. */
 async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<number> {
+	// This computer's folders (folders.ts): the board finds a project by its own folder, which may not be this one's.
+	await useSyncedFolders(cfg, { dir: process.cwd() });
+	// `wb project folder <slug> <path>`: the path is this computer's, so it's made whole here.
+	if (args[0] === "project" && args[1] === "folder" && args[3] && !isAbsolute(args[3])) args = [...args.slice(0, 3), resolvePath(args[3].replace(/^~(?=\/|$)/, homedir())), ...args.slice(4)];
 	const files: CliRequest["files"] = {};
 	for (const f of filesNamed(args, o)) {
 		if (f.path in files) continue;
@@ -107,6 +115,7 @@ async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<
 		args,
 		options: o,
 		cwd: process.cwd(),
+		folder: toBoard(process.cwd()),
 		author: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas"),
 		session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
 		tty: !!process.stdout.isTTY,
@@ -118,6 +127,8 @@ async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<
 	const reply = (await (await cloudFetch(cfg, "/api/sync/cli", { method: "POST", body })).json()) as CliReply;
 	for (const [stream, line] of reply.lines) (stream === "err" ? console.error : console.log)(line);
 	for (const [path, b64] of Object.entries(reply.writes ?? {})) await Bun.write(path, Buffer.from(b64, "base64"));
+	// A folder set by hand: the next `wb` here goes by it at once.
+	if (args[0] === "project" && args[1] === "folder" && reply.code === 0 && (args.length > 3 || o.clear)) await useSyncedFolders(cfg, { fresh: true });
 	return reply.code;
 }
 
@@ -290,11 +301,13 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			if (args[1] !== "run") return runOnCloud(cfg, args, o);
 			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
 			const { httpReporter, jobRunCommand } = await import("./jobrun");
-			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
+			await useSyncedFolders(cfg, { dir: process.cwd() });
+			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: toBoard(process.cwd()), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
 		}
 		case "integrate": {
 			// The folder and Claude Code's settings are read here; the projects and your name come from the cloud board.
 			const { cloudGuide } = await import("./relay");
+			await useSyncedFolders(cfg, { dir: process.cwd() });
 			out(await cloudGuide(cfg, { dir: args[1], project: o.project }));
 			return 0;
 		}

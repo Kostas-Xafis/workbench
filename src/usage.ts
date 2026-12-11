@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { toBoard } from "./folders";
 
 export const CLAUDE_PROJECTS = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 
@@ -213,8 +214,10 @@ type Project = { slug: string; name: string; path: string };
 /** Which board project a folder belongs to (its own folder, or one inside it such as a worktree); else a label for it. */
 function placeFolder(cwd: string, list: Project[], home: string): { key: string; name: string; board: boolean } {
 	let best: Project | undefined;
+	// Sessions ran in this computer's folders; the board names the projects' folders as its own (folders.ts).
+	const at = toBoard(cwd);
 	for (const p of list)
-		if (p.path && (cwd === p.path || cwd.startsWith(p.path + "/")) && (!best || p.path.length > best.path.length)) best = p;
+		if (p.path && (at === p.path || at.startsWith(p.path + "/")) && (!best || p.path.length > best.path.length)) best = p;
 	if (best) return { key: best.slug, name: best.name, board: true };
 	// The desktop app's own folders: chats without a project, side sessions.
 	if (cwd.startsWith(join(home, ".config/Claude/")) || cwd.includes("/scratch-workspaces/"))

@@ -16,6 +16,7 @@
 import type { Db, Project } from "./db";
 import { projects } from "./db";
 import { githubWeb, refsIn } from "./git";
+import { toLocal } from "./folders";
 import { dbTime, msOf, sinceMs, thisComputer, took } from "./jobs";
 import { shellPath } from "./trackers";
 
@@ -277,16 +278,17 @@ export async function readProject(p: Pick<Project, "slug" | "path">): Promise<Ru
 	const at = Date.now();
 	const none: RunsRead = { project: p.slug, repo: "", at, runs: [], steps: {} };
 	if (!p.path) return none;
+	const cwd = toLocal(p.path);
 	let web = "";
 	try {
-		web = githubWeb(await origin(p.path));
+		web = githubWeb(await origin(cwd));
 	} catch {
 		// No folder here.
 		return none;
 	}
 	if (!web) return none;
 	const repo = web.replace("https://github.com/", "");
-	const list = await gh(p.path, ["run", "list", "-R", repo, "--limit", String(LIST_LIMIT), "--json", GH_FIELDS]);
+	const list = await gh(cwd, ["run", "list", "-R", repo, "--limit", String(LIST_LIMIT), "--json", GH_FIELDS]);
 	if ("error" in list) return { ...none, repo, error: list.error };
 	let runs: GhRun[];
 	try {
@@ -301,7 +303,7 @@ export async function readProject(p: Pick<Project, "slug" | "path">): Promise<Ru
 		.sort((a, b) => Date.parse(b.startedAt || b.createdAt) - Date.parse(a.startedAt || a.createdAt))
 		.slice(0, STEPS_PER_PROJECT);
 	await pool(live, 3, async (r) => {
-		const v = await gh(p.path, ["run", "view", String(r.databaseId), "-R", repo, "--json", "jobs"]);
+		const v = await gh(cwd, ["run", "view", String(r.databaseId), "-R", repo, "--json", "jobs"]);
 		if ("error" in v) return;
 		try {
 			steps[String(r.databaseId)] = stepsOf(JSON.parse(v.out) as GhJobs);

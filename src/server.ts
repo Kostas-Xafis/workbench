@@ -13,6 +13,7 @@ import maskable512Path from "../ui/icons/maskable-512.png" with { type: "file" }
 import badge96Path from "../ui/icons/badge-96.png" with { type: "file" };
 import pkg from "../package.json";
 import { backup, DB_PATH, listBackups, open, pruneDayVersions, tidy } from "./db";
+import { useLocalFolders } from "./folders";
 import { deviceCookie, Pairing, phoneGate } from "./devices";
 import { checkUi, uiFile, uiVersions } from "./ui";
 import { publishDays } from "./day";
@@ -36,6 +37,8 @@ const COMPILED = Bun.main.startsWith("/$bunfs/") || Bun.main.includes("~BUN");
 /** The board on this computer: the routes (routes.ts) under Bun.serve, and the jobs that keep it current. */
 export function serve({ lan = false } = {}) {
 	const db = open();
+	// This computer's folders for the board's projects (folders.ts): the board's, or where they are here.
+	useLocalFolders(db);
 	checkUi().catch(() => {});
 	// The first read of Claude's transcripts takes seconds, so it starts now rather than when the page is opened.
 	refreshUsage().catch(() => {});

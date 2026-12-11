@@ -3,8 +3,8 @@
  * agents' configuration (`claude mcp add -s user wb -- wb mcp`) stays as it is. Each JSON-RPC message from stdin
  * goes in its own POST with this computer's device token; each answer comes back out on stdout.
  *
- * - The default project is the one whose folder the client started in, as with the local server: the cloud board's
- *   projects keep the folders they had on this computer.
+ * - The default project is the one whose folder the client started in, as with the local server: by the board's
+ *   folders, which this computer may keep elsewhere (folders.ts).
  * - Over HTTP every request names its protocol revision in headers (mcp.ts). A 2026-07-28 request mirrors its
  *   `_meta` into them; a legacy one sends the revision `initialize` agreed.
  * - A picture given as a file (attach_image, add_item's images) is a path on this computer: the relay reads it and
@@ -20,6 +20,8 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { cloudFetch, type SyncConfig } from "./sync";
+import { toBoard } from "./folders";
+import { useSyncedFolders } from "./syncfolders";
 import { VAULT_TOOLS, vaultHere } from "./cloudvault";
 import { relayedToolReply } from "./mcp";
 import { guideFor, type BoardView } from "./integrate";
@@ -57,9 +59,11 @@ function withImages(m: Msg): Msg {
 	return m;
 }
 
-/** The slug of the project whose folder `dir` is in (the deepest), as projectForPath in db.ts. */
+/** The slug of the project whose folder `dir` is in (the deepest), as projectForPath in db.ts, by the board's folders. */
 async function projectFor(cfg: SyncConfig, dir: string) {
 	try {
+		await useSyncedFolders(cfg, { dir });
+		dir = toBoard(dir);
 		const list = (await (await cloudFetch(cfg, "/api/projects")).json()) as { slug: string; path: string }[];
 		return list
 			.filter((p) => p.path && (dir === p.path || dir.startsWith(`${p.path}/`)))

@@ -6,6 +6,7 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 - **Setup guide:** a new board opens it by itself (`#welcome`): your name, your first projects, Claude Code's MCP server (with a check that an agent reached the board), the prompt that sets each project up for agents, notifications and start on login. Every step can be skipped. Until each is done or skipped, "Finish setting up" sits at the top of the Inbox. Settings → About brings the guide back.
 - **Projects:** add one in Settings → Projects, or `wb project <slug> <path> "Name"`. Items added from inside that path belong to it. The board shows each project's git state: uncommitted files, unpushed commits, unmerged branches, worktrees.
+- **A project on another computer:** each computer has its own folder for a project ([Project folders per computer](#project-folders-per-computer)).
 - **Logos** are found in the repo (`icon`, `logo`, `app-icon` or `favicon` files), else the initials. If the one found is wrong: `wb project <slug> --icon path/in/repo.svg` (`--icon ""` looks again).
 
 ## The frame
@@ -70,6 +71,21 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 - **Pages:** the project's reports in their groups, day pages under "Days" and older ones under "Archived days" ([reports.md](reports.md)), then its links and data sources.
 - **Rulings:** this project's rulings ([Rulings](#rulings)).
 - **Done:** what agents finished here, newest first, each with the first line of its finishing note; "Show more" goes further back.
+
+### Project folders per computer
+
+A project has one folder on the board: the one Settings → Projects and `wb projects` show, the same for everyone. Another computer may keep the project somewhere else (a laptop whose home is `/home/me-laptop` rather than `/home/me`, a folder in another letter case). Each computer uses its own folder for everything that touches files there: starting agents, git state, commits and pull requests, the landing desk, GitHub runs, trackers, logos, Usage, jobs, and working out which project a folder belongs to for `wb` and `wb mcp`.
+
+A computer finds its folder by itself, in this order:
+
+1. the folder set by hand for that computer (below);
+2. the board's folder, when the computer has it;
+3. the same path under its own home: `/home/me/Projects/app` is `~/Projects/app` there, letter case aside when only one folder matches (`ByzantineDocs` for `byzantinedocs`);
+4. a git repository under `~/Projects` (three folders deep) whose `origin` is the project's. The board learns a project's origin from a computer that has its folder.
+
+To set one by hand, on the computer: `wb project folder <slug> <path>` (a path relative to where you run it is made whole); `wb project folder <slug> --clear` lets it find its own again. `wb project folder` lists where each project is on this computer, and `wb project folder <slug>` adds the other computers'. In Settings → Projects, a project's pencil has a field per computer ("On this computer" on a board on a computer; on the cloud board, one per computer that syncs: [cloud.md](cloud.md#the-computer-helper)), with what it found in grey.
+
+The board keeps its own folders in what it records (a run's folder, a worktree, the folder `wb` runs in): each computer turns them into its own where it uses them, and back where it tells the board one.
 
 **Order of agent work:** from a terminal, `wb order <ref> [--before R | --after R | --top | --bottom]`. A new agent item goes to the end; closing an item or giving it to Kostas takes it out. Unordered items follow the ordered ones, by priority and age. `list_items`, `project_overview`, `wb ls` and the `next` prompt all follow the order.
 

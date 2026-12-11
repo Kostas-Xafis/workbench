@@ -236,7 +236,10 @@ export class Board extends DurableObject<Env> {
 			return this.push.route(req, path, device.id, this.host.boardOnly(req, srv));
 		}
 		if (path.startsWith("/api/sync/")) {
+			// `wb project folder` sets a computer's folder by hand: its helper finds its own again (src/folders.ts).
+			const cli = path === "/api/sync/cli" ? ((await req.clone().json().catch(() => null)) as { args?: unknown[]; options?: { clear?: unknown } } | null) : null;
 			const res = await this.sync(req, url, this.host.gate.device(req, srv)?.id ?? "", this.host.gate.who(req, srv));
+			if (cli?.args?.[0] === "project" && cli.args[1] === "folder" && (cli.args.length > 3 || cli.options?.clear)) this.helpers.nudgeFolders(this.host.gate.device(req, srv)?.id ?? "");
 			// A `wb` command (cloudcli.ts) is a write like any other. A board moved in or out isn't news: compare the
 			// next write with it, not with the board before.
 			if (path === "/api/sync/cli") this.pushAfter(this.host.gate.device(req, srv)?.id ?? null);
@@ -261,6 +264,14 @@ export class Board extends DurableObject<Env> {
 				return await withEtag(req, done);
 			}
 			if (m.pattern === "/api/settings/projects") return await this.helpers.projectsTab(await dispatch(m, req, srv));
+			if (m.pattern === "/api/projects/:slug/folder" && req.method === "PUT") {
+				const res = await dispatch(m, req, srv);
+				if (res.ok) {
+					this.helpers.nudgeFolders(((await res.clone().json()) as { device: string }).device);
+					this.pushAfter(this.host.gate.device(req, srv)?.id ?? null);
+				}
+				return res;
+			}
 		} catch (e) {
 			console.error(`${req.method} ${path}: ${(e as Error).stack ?? e}`);
 			return json({ error: (e as Error).message }, 500);

@@ -13,6 +13,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import type { Db } from "./db";
+import { toLocal } from "./folders";
 import { PRESETS, type PresetContext } from "./presets";
 import { getSetting } from "./settings";
 
@@ -775,7 +776,8 @@ const read = (db: Db, t: Tracker, signal: AbortSignal): Promise<Reading> => read
 
 /** Takes a tracker's reading on this computer. Its command runs in its project's folder, or home for a global one. */
 export async function readTracker(t: Pick<Tracker, "id" | "kind" | "command" | "options" | "name" | "project">, folder: string, signal: AbortSignal): Promise<Reading> {
-	const cwd = folder && existsSync(folder) ? folder : homedir();
+	const here = toLocal(folder);
+	const cwd = here && existsSync(here) ? here : homedir();
 	const env = { WB_TRACKER: t.name, WB_PROJECT: t.project };
 	if (t.kind === "command") return parseReading(await runShell(t.command, { cwd, env, signal }));
 	const preset = PRESETS[t.kind];

@@ -46,6 +46,8 @@ export async function runCloudCli(db: Db, req: Request, origin: string, device =
 		args: body.args,
 		o: body.options as CliCtx["o"],
 		cwd: typeof body.cwd === "string" ? body.cwd : "/",
+		// The same folder as the board names it (src/folders.ts): `wb` on a computer that keeps the project elsewhere.
+		folder: typeof body.folder === "string" ? body.folder : undefined,
 		// "kostas" is what `wb` on a computer says for a person at it (an agent says "agent"): that computer's person.
 		// A member's computer: always theirs, whatever it says (only the owner's computer speaks for an agent or another name).
 		author: who && !who.owner ? authorOf(who) : said === OWNER_ID && who ? authorOf(who) : said,
