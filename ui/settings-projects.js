@@ -146,6 +146,7 @@ $("#settings-view").addEventListener("click", (e) => {
 	else if (b.dataset.act === "add") openProjectDlg(null);
 	else if (b.dataset.act === "edit" && p) openProjectDlg(p);
 	else if (b.dataset.act === "check") checkHealth();
+	else if (b.dataset.act === "agents" && p) startAgentsUpdate(p);
 	else if (b.dataset.act === "unarchive") saveProject(slug, { archived: false }).then((ok) => ok && toast(`${p?.name ?? slug} is back on the board`));
 	else if (b.dataset.act === "up" || b.dataset.act === "down") moveProject(slug, b.dataset.act);
 });

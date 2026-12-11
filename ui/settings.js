@@ -6,7 +6,7 @@
 // - browser: kept in this browser (localStorage), so a phone and a laptop can differ. pref(key, default), setPref.
 // Tabs marked `local` need the board on this computer (localhost); the others work from the phone too.
 // q: what the search box at the top holds; while it has words, the page shows every tab's matching rows instead of one tab.
-const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false };
+const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false, agentsBusy: new Set() };
 state.settings = {};
 state.settingDefs = {};
 const inSettings = () => location.hash === "#settings" || location.hash.startsWith("#settings/");
@@ -210,7 +210,22 @@ function agentButton(p) {
 	const a = p.agents;
 	if (!a || a.state === "current" || !p.folder?.exists) return "";
 	const label = a.state === "none" ? "Set up agents" : "Update agents";
-	return `<button type="button" class="ghost sm" data-copy="${esc(a.prompt)}" title="Copy a prompt for an agent in this project: it runs wb integrate and follows it">${label}</button>`;
+	return `<button type="button" class="ghost sm" data-act="agents" title="Start an agent (Sonnet, low effort) that puts the latest workbench rules into this project's agent file and commits it on a branch"${settings.agentsBusy.has(p.slug) ? " disabled" : ""}>${label}</button>`;
+}
+// "Update agents": the board files the project's agent task and starts a run on it (POST /api/projects/:slug/agents).
+// When no agent can start (agents off, a limit), the prompt is copied instead, as the button did before, and the
+// task stays on the board for Run later.
+async function startAgentsUpdate(p) {
+	settings.agentsBusy.add(p.slug);
+	renderSettings();
+	let started = null, why = "";
+	try { started = await api(`/api/projects/${encodeURIComponent(p.slug)}/agents`, { method: "POST", body: "{}" }); }
+	catch (e) { why = e.message; }
+	settings.agentsBusy.delete(p.slug);
+	renderSettings();
+	if (started) return toast(`Agent started on wb-${started.item.ref}: it updates ${p.name}'s rules and commits them on a branch`);
+	try { await navigator.clipboard.writeText(p.agents.prompt); } catch {}
+	toast(`No agent started: ${why} The prompt is copied instead: paste it in a session in ${p.name}.`);
 }
 
 function checkRow(c) {
@@ -236,9 +251,9 @@ function healthCards(h) {
 	const n = ig ? ig.counts.current + ig.counts.outdated + ig.counts.manual + ig.counts.none : 0;
 	const behind = ig ? ig.behind.length : 0;
 	const integrate = ig ? card(behind ? "warn" : "ok", "Help your agents use the Workbench",
-		`<p>Paste this into a session in a project. The agent runs <code>wb integrate</code>, which puts the project on the board, writes the board's rules into its AGENTS.md or CLAUDE.md, and sets up Claude Code, asking you first where it matters. Running it again brings the rules up to date.</p>
+		`<p>In the Projects tab, <b>Update agents</b> starts an agent on a project that needs it. Or paste this into a session in a project yourself. The agent runs <code>wb integrate</code>, which puts the project on the board, writes the board's rules into its AGENTS.md or CLAUDE.md, and sets up Claude Code, asking you first where it matters. Running it again brings the rules up to date.</p>
 		${cmdRow(ig.prompt)}
-		<p class="hint">${behind ? `${behind} of ${n} projects ${behind === 1 ? "needs" : "need"} it: ${esc(ig.behind.join(", "))}. In the Projects tab, each one has a button that copies the prompt with its folder.` : `All ${n} projects have the latest rules (v${ig.version}).`}</p>`) : "";
+		<p class="hint">${behind ? `${behind} of ${n} projects ${behind === 1 ? "needs" : "need"} it: ${esc(ig.behind.join(", "))}. In the Projects tab, each one has a button that starts an agent on it.` : `All ${n} projects have the latest rules (v${ig.version}).`}</p>`) : "";
 	const restart = su.underSystemd
 		? `<span class="muted">Add <code>--lan</code> to the end of the <code>ExecStart</code> line in <code>${esc(su.unitPath)}</code>, then:</span>${cmdRow("systemctl --user daemon-reload && systemctl --user restart workbench")}`
 		: `<span class="muted">Stop this board, then start it with:</span>${cmdRow("wb serve --lan")}`;

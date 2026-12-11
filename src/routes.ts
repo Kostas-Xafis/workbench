@@ -117,7 +117,7 @@ import { githubRuns } from "./ghruns";
 /** Bypass permissions lets an agent do anything: chosen only where the board's own settings are changed. */
 const BYPASS_LOCAL = "Bypass permissions is chosen only on the board on this computer.";
 import { refreshUsage, usageData } from "./usage";
-import { agentFiles, integratePrompt, integrateSummary } from "./integrate";
+import { agentFiles, agentTask, integratePrompt, integrateSummary } from "./integrate";
 import { setupStatus } from "./setup";
 import { PRESETS } from "./presets";
 import {
@@ -411,6 +411,22 @@ export function boardRoutes(h: BoardHost) {
 					return json(addProject(db, { ...body, path: h.cloud ? String(body?.path ?? "").trim() : checkFolder(body?.path) }), 201);
 				} catch (e) {
 					return fail(e);
+				}
+			}),
+		},
+		// Settings → Projects' "Update agents": files the project's agent task (agentTask) and starts a run on it, as Run.
+		"/api/projects/:slug/agents": {
+			POST: jsonOnly(async (req, srv) => {
+				const from = runFrom(req, srv);
+				if (!from) return json({ error: "agents start only from the board on this computer, or a phone paired with it" }, 403);
+				let id = 0;
+				try {
+					id = agentTask(db, req.params.slug, from.by ?? "kostas");
+					const run = await startRun(db, id, from);
+					return json({ run, item: getItem(db, run.item_id) }, 201);
+				} catch (e) {
+					// The task stays filed for Run later; the page says why this one didn't start.
+					return json({ error: (e as Error).message, item: id ? getItem(db, id) : null }, 400);
 				}
 			}),
 		},
