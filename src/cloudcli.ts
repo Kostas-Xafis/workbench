@@ -24,7 +24,7 @@ type Options = Opts;
 
 export const SYNC_HELP = `wb sync on <url> --key <owner key>     this computer uses the cloud board at <url>; an empty one gets this board
          [--name "This laptop"] [--replace]   --replace: send this board up even when the cloud one has items
-wb sync on <pairing link>             the same with the link a device already on it shows (Settings → Data → Add a
+wb sync on <pairing link>             the same with the link a device already on it shows (Settings → People → Add a
                                       device, or wb sync pair): the address and a one-time code in one
 wb sync on <url> --code <XXXX-XXXX>   the same with the code typed apart
 wb sync status                        where the board is, and the cloud board's counts

@@ -112,7 +112,7 @@ import { exportStream } from "./export";
 import { mcpHttp } from "./mcp";
 import { agentsView, landItem } from "./agents";
 import { itemDiff } from "./landing";
-import { checkChoices, continueRun, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
+import { checkChoices, continueRun, memberWrote, okForAgents, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
 import { answerPermission, askPermission, pendingPermissions, runPermissions, tellRun, waitPermission } from "./live";
 import { endJob, getJob, jobsView, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns } from "./ghruns";
@@ -255,7 +255,7 @@ export function boardRoutes(h: BoardHost) {
 		const no = ownerOnly(db, who(req, srv), what);
 		return no ? json({ error: no }, 403) : null;
 	};
-	// Settings → Data → People: everyone with their devices. `me`: the asking device's id ('' for this computer),
+	// Settings → People: everyone with their devices. `me`: the asking device's id ('' for this computer),
 	// which Settings marks and never offers to remove; `you`: whose it is, and whether they may change who's on the board.
 	const devicesInfo = (req: Request, srv: Server<unknown>) => {
 		const w = who(req, srv);
@@ -408,7 +408,7 @@ export function boardRoutes(h: BoardHost) {
 				? new Response(png, { headers: { "content-type": "image/png", "cache-control": "max-age=86400" } })
 				: new Response("not found", { status: 404 });
 		},
-		// Settings → Data → Phones: this computer only, like the rest of Settings.
+		// Settings → People: this computer only, like the rest of Settings.
 		"/api/devices": {
 			GET: (req, srv) => (localRead(req, srv) ? json(devicesInfo(req, srv)) : json({ error: SETTINGS_LOCAL }, 403)),
 			// Remove all: every other device has to pair again. The one that asks stays: on the cloud board it's a
@@ -1327,12 +1327,27 @@ export function boardRoutes(h: BoardHost) {
 		"/api/items/:id": {
 			GET: (req) => {
 				const id = resolveItem(db, req.params.id);
-				return id === undefined ? json({ error: "not found" }, 404) : json(getItem(db, id));
+				// member_wrote: a member wrote or changed it, or what it waits on (dispatch.ts): agents wait for the owner.
+				return id === undefined ? json({ error: "not found" }, 404) : json({ ...getItem(db, id), member_wrote: memberWrote(db, id) });
 			},
 			PATCH: jsonOnly(async (req, srv) => {
 				try {
 					updateItem(db, itemId(req.params.id), await req.json(), by(req, srv, "web"));
 					return json(getItem(db, itemId(req.params.id)));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// OK for agents: what a member wrote on it may reach an agent, which may then start on it by itself again.
+		"/api/items/:id/agents-ok": {
+			POST: jsonOnly((req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					const id = itemId(req.params.id);
+					okForAgents(db, id);
+					addNote(db, id, "OK for agents: what a member wrote here may reach an agent", by(req, srv));
+					return json({ ...getItem(db, id), member_wrote: memberWrote(db, id) });
 				} catch (e) {
 					return fail(e);
 				}

@@ -32,3 +32,4 @@
 	.ph-pair { flex-direction: column; align-items: stretch; }
 	.ph-qr { width: 200px; align-self: center; }
 }
+.ph-meta { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }

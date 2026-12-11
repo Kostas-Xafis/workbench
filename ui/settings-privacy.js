@@ -1,4 +1,4 @@
-/* ---------- Settings → Data → Vault, Sharing, Phones, Who can reach what, Data sources ---------- */
+/* ---------- Settings → Data → Vault, Sharing, Who can reach what, Data sources ---------- */
 // What's exposed and how secrets behave: the vault's timers and password, share links (their lengths and every live
 // one), who can reach the board, and every project's data sources. /api/settings/privacy never carries a secret.
 const privacy = {
@@ -172,7 +172,7 @@ function pvSources(info) {
 
 function setPrivacyRender() {
 	const info = privacy.info;
-	return `${privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : ""}${pvVault(info)}${pvSharing()}${pvJoin()}${pvPhones()}${pvReach(info)}${pvSources(info)}`;
+	return `${privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : ""}${pvVault(info)}${pvSharing()}${pvJoin()}${pvReach(info)}${pvSources(info)}`;
 }
 
 // The Data tab: the database and its copies (settings-data.js), then what's kept private and who can reach the board.
@@ -231,4 +231,4 @@ $("#settings-view").addEventListener("click", async (e) => {
 	await setPrivacyLoad();
 	if (state.report) refreshShares();
 });
-/* ---------- end: Data → Vault, Sharing, Phones, Who can reach what, Data sources ---------- */
+/* ---------- end: Data → Vault, Sharing, Who can reach what, Data sources ---------- */

@@ -106,16 +106,9 @@ export const ACCESS: Record<string, Rule> = {
 
 	// ---- Goals, rulings, links: per project (board-wide ones are the owner's) ----
 	"GET /api/goals": S(),
-	"POST /api/goals": S({ body: "required" }),
 	"GET /api/goals/items": S({ out: "keys-ref" }),
-	"PATCH /api/goals/:id": S({ id: "goal", body: "optional" }),
 	"GET /api/rulings": S(),
-	"POST /api/rulings": S({ body: "required" }),
-	"PATCH /api/rulings/:id": S({ id: "ruling", body: "optional" }),
 	"GET /api/links": S(),
-	"POST /api/links": S({ body: "required" }),
-	"PATCH /api/links/:id": S({ id: "link", body: "optional" }),
-	"DELETE /api/links/:id": S({ id: "link" }),
 	"GET /api/links/:id/icon": S({ id: "link" }),
 
 	// ---- Reports and pages ----
@@ -205,6 +198,16 @@ export const ACCESS: Record<string, Rule> = {
 	"POST /api/permissions/:id": O,
 	"POST /api/items/:id/land": O,
 	"PUT /api/items/:id/agent": O,
+	"POST /api/items/:id/agents-ok": O,
+	// What agents read as the project's own (project_overview, get_item, list_links): goals, rulings and links are
+	// the owner's to write, so nothing a member wrote reaches an agent that way.
+	"POST /api/goals": O,
+	"PATCH /api/goals/:id": O,
+	"POST /api/rulings": O,
+	"PATCH /api/rulings/:id": O,
+	"POST /api/links": O,
+	"PATCH /api/links/:id": O,
+	"DELETE /api/links/:id": O,
 	// A tracker's refresh runs its command on a computer.
 	"POST /api/trackers/:id/refresh": O,
 	"POST /api/runs/:id/desktop": O,
@@ -303,6 +306,9 @@ export class MemberView {
 		private readonly db: Db,
 		private readonly a: Asker,
 	) {}
+	get who() {
+		return this.a;
+	}
 
 	seesRef(ref: string) {
 		const r = ref.toLowerCase();
@@ -368,8 +374,13 @@ export class MemberView {
 	};
 
 	/** Fields of a kept object that name a hidden item (a ruling's item_ref and question) are emptied; counts of
-	 * what waits on an item, and what it waits on, are counted again from what they see. */
+	 * what waits on an item, and what it waits on, are counted again from what they see; what describes the owner's
+	 * computer (commands, folders, process ids, which device started a run, its session there) goes. */
 	fields(r: Record<string, unknown>) {
+		for (const k of ["command", "continueCommand", "cwd", "pid", "tag", "started_from"]) delete r[k];
+		if (typeof r.item_id === "number" && "started_at" in r) for (const k of ["session", "desktop"]) delete r[k];
+		if (typeof r.slug === "string" && "org" in r && "path" in r) delete r.path;
+		if (Array.isArray(r.limits) && r.limits.every((x) => typeof x === "string")) r.limits = (r.limits as string[]).filter((x) => this.error(x) === x);
 		const hiddenItem = (typeof r.item_id === "number" && !this.seesItem(r.item_id)) || (typeof r.item_ref === "string" && r.item_ref && !this.seesRef(r.item_ref));
 		if (hiddenItem) {
 			if ("item_id" in r) r.item_id = null;
@@ -392,7 +403,11 @@ export class MemberView {
 			const counts = c as Record<string, unknown>;
 			for (const k of Object.keys(counts)) {
 				if (Array.isArray(r[k])) counts[k] = (r[k] as unknown[]).length;
-				else if (k === "running" && Array.isArray(r.devices)) counts[k] = (r.devices as { running?: unknown[] }[]).reduce((n, d) => n + (d.running?.length ?? 0), 0);
+				else {
+					// Counted one level down: jobs' running per computer, GitHub's running per project.
+					const lists = Object.values(r).filter((v): v is Record<string, unknown>[] => Array.isArray(v) && v.some((e) => e && typeof e === "object" && Array.isArray((e as Record<string, unknown>)[k])));
+					if (lists.length) counts[k] = lists[0].reduce((n, e) => n + (Array.isArray(e[k]) ? (e[k] as unknown[]).length : 0), 0);
+				}
 			}
 		}
 		// The jobs view: a computer with nothing of theirs on it isn't named.
@@ -419,6 +434,43 @@ export class MemberView {
 		if (typeof v === "string") return this.text(v);
 		return v;
 	};
+
+	/**
+	 * Whether an item matches a search as they see it: in its own words, or a note of it they're shown whole. A note
+	 * that names an item they can't see is replaced when shown (text()), so it can't match either: otherwise a
+	 * search could test guesses at a hidden answer copied into it.
+	 */
+	matchesItem(id: number, q: string): boolean {
+		const want = q.trim().toLowerCase();
+		if (!want) return true;
+		const row = this.db.query("SELECT ref, title, body, area FROM items WHERE id = ?").get(id) as { ref: string; title: string; body: string; area: string } | null;
+		if (!row) return false;
+		if (row.ref === want.replace(/^wb-/, "") || `${row.title}\n${row.body}\n${row.area}`.toLowerCase().includes(want)) return true;
+		const notes = this.db.query("SELECT text FROM notes WHERE item_id = ?").all(id) as { text: string }[];
+		return notes.some((n) => n.text.toLowerCase().includes(want) && this.text(n.text) !== HIDDEN_LINE);
+	}
+	/** A search's answer: what matched only on words they aren't shown goes; a report's snippet is cut from what they see. */
+	searched(data: unknown, q: string): unknown {
+		const want = q.trim().toLowerCase();
+		if (!want) return data;
+		const fit = (o: unknown): boolean => {
+			if (!o || typeof o !== "object" || Array.isArray(o)) return true;
+			const r = o as Record<string, unknown>;
+			if (typeof r.id === "number" && typeof r.ref === "string" && typeof r.title === "string") return this.matchesItem(r.id, want);
+			if (typeof r.text === "string" && "question" in r) return `${r.text} ${r.question ?? ""} ${r.item_ref ?? ""}`.toLowerCase().includes(want);
+			if (typeof r.id === "number" && "snippet" in r && typeof r.title === "string") {
+				const t = (this.db.query("SELECT text FROM report_versions WHERE report_id = ? ORDER BY n DESC LIMIT 1").get(r.id) as { text: string } | null)?.text ?? "";
+				const seen = t.split("\n").map((l) => (this.text(l) === HIDDEN_LINE ? "" : l)).join("\n");
+				const at = seen.toLowerCase().indexOf(want);
+				r.snippet = at < 0 ? "" : (at > 60 ? "…" : "") + seen.slice(Math.max(0, at - 60), at + want.length + 80);
+				return at >= 0 || `${r.title} ${r.name ?? ""}`.toLowerCase().includes(want);
+			}
+			return true;
+		};
+		const walk = (v: unknown): unknown =>
+			Array.isArray(v) ? v.filter(fit).map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v;
+		return walk(data);
+	}
 
 	/** A JSON answer as they may have it; `status` says whether it's an error (whose words are checked too). */
 	sift(data: unknown, out?: Out, status = 200, given = ""): unknown {
@@ -512,6 +564,28 @@ function bodyRefusal(db: Db, a: Asker, body: Record<string, unknown>): string | 
 	return null;
 }
 
+/* ---------- What a member writes ---------- */
+
+export type WriteMark = { item: number; note: number };
+/** Where the items and notes stand before a member's write. */
+export function beforeWrite(db: Db): WriteMark {
+	const n = (sql: string) => (db.query(sql).get() as { n: number | null }).n ?? 0;
+	return { item: n("SELECT MAX(id) AS n FROM items"), note: n("SELECT MAX(id) AS n FROM notes") };
+}
+/**
+ * After a member's write: every item it made (a bug a failed check files too) or wrote in (a note, an answer, an
+ * unblocked item's history that copies their answer), and `also` (the item it addressed), is marked as theirs
+ * (items.member_touched): no agent starts on it by itself until the owner says OK (dispatch.ts memberWrote).
+ */
+export function markWrites(db: Db, a: Asker, before: WriteMark, also: (number | undefined)[] = []) {
+	if (a.owner) return;
+	const ids = new Set<number>(also.filter((x): x is number => typeof x === "number"));
+	for (const r of db.query("SELECT id FROM items WHERE id > ?").all(before.item) as { id: number }[]) ids.add(r.id);
+	for (const r of db.query("SELECT DISTINCT item_id AS id FROM notes WHERE id > ?").all(before.note) as { id: number }[]) ids.add(r.id);
+	const set = db.query("UPDATE items SET member_touched = ? WHERE id = ?");
+	for (const id of ids) set.run(a.person.name, id);
+}
+
 /* ---------- The guard ---------- */
 
 const json = (data: unknown, status: number) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -553,6 +627,8 @@ export async function guarded(
 		if (req.method !== "GET" && req.method !== "HEAD" && !rule.raw) {
 			const body = (await req.clone().json().catch(() => null)) as Record<string, unknown> | null;
 			if (body && typeof body === "object" && !Array.isArray(body)) {
+				// An item's branch is what Merge it merges, and its session what an agent resumes: the owner's to set.
+				if ("branch" in body || "session" in body) return json({ error: ownerOnly(db, a, "set an item's branch or session") }, 403);
 				if ("project" in body && !a.sees(String(body.project ?? ""))) return json({ error: `no project ${String(body.project ?? "")}` }, 404);
 				const no = bodyRefusal(db, a, body);
 				if (no) return json({ error: no }, 404);
@@ -560,7 +636,19 @@ export async function guarded(
 			if (rule.body === "required" && !(body && "project" in body)) return json({ error: "say which project (one you can see)" }, 400);
 		}
 	}
+	const write = rule.cls === "scoped" && req.method !== "GET" && req.method !== "HEAD";
+	const mark = write ? beforeWrite(db) : null;
 	const res = await run();
+	// What they wrote is marked as theirs: the items made or written in, and the item or picture's item addressed.
+	if (mark && res && res.ok) {
+		const addressed =
+			rule.id === "item"
+				? resolveItem(db, params.id ?? "")
+				: rule.id === "image"
+					? ((db.query("SELECT item_id FROM images WHERE id = ?").get(Number(params.id)) as { item_id: number } | null)?.item_id ?? undefined)
+					: undefined;
+		markWrites(db, a, mark, [addressed]);
+	}
 	if (!res || (rule.raw && res.ok)) return res;
 	const type = res.headers.get("content-type") ?? "";
 	const view = new MemberView(db, a);
@@ -581,7 +669,9 @@ export async function guarded(
 	const headers = new Headers(res.headers);
 	headers.delete("content-length");
 	headers.delete("etag");
-	return new Response(JSON.stringify(view.sift(data, rule.out, res.status, given)), { status: res.status, headers });
+	const q = new URL(req.url).searchParams.get("q") ?? "";
+	const sifted = view.sift(data, rule.out, res.status, given);
+	return new Response(JSON.stringify(q && res.ok ? view.searched(sifted, q) : sifted), { status: res.status, headers });
 }
 
 /** Every handler of a route table (Bun.serve's shape), guarded by its rule in ACCESS. */

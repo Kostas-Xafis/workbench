@@ -1,3 +1,4 @@
+import { guardedFetch } from "./netguard";
 const MAX_BYTES = 512 * 1024;
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36";
 
@@ -15,8 +16,9 @@ function sniff(data: Uint8Array, header: string): string | null {
 	return header.startsWith("image/") && !header.includes("svg") ? header.split(";")[0] : null;
 }
 
+/** Only addresses outside the board and its network (netguard.ts): a link's icon is an address anyone may give. */
 async function get(url: string) {
-	return fetch(url, { headers: { "user-agent": UA }, redirect: "follow", signal: AbortSignal.timeout(6000) });
+	return guardedFetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(6000) });
 }
 
 async function image(url: string): Promise<Icon | null> {

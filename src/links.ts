@@ -140,7 +140,8 @@ export function waitOn(db: Db, id: number, targets: number[], author = "agent"):
 	updateItem(db, id, { status: "waiting" }, author);
 	addLinks(db, id, list);
 	const now = blockersOf(db, id);
-	addNote(db, id, `Waits on ${now.map(describe).join(", ")}`, author);
+	// Another project's item by its ref alone: its title stays in its own project.
+	addNote(db, id, `Waits on ${now.map((l) => (l.project === me.project ? describe(l) : label(l))).join(", ")}`, author);
 	return now;
 }
 
@@ -172,13 +173,17 @@ export function resumeWaiting(db: Db, blockerId: number, how?: How): Resumed[] {
 	const waiters = db.query("SELECT item_id AS id FROM item_links WHERE blocker_id = ?").all(blockerId) as { id: number }[];
 	if (!waiters.length) return [];
 	const words = how === "answered" ? "" : lastWords(db, blockerId);
-	const what =
+	const said =
 		how === "answered"
 			? `${label(b)} was answered${b.answer ? `: ${short(b.answer)}` : ""}`
 			: `${label(b)} was ${how === "done" ? "finished" : "dropped"}${words ? `: ${words}` : ""}`;
+	// Into another project's item, only that it was dealt with: its answer or last words stay in its own project
+	// (who can see one project may not see the other: people.ts).
+	const bare = how === "answered" ? `${label(b)} was answered` : `${label(b)} was ${how === "done" ? "finished" : "dropped"}`;
 	const out: Resumed[] = [];
 	for (const { id } of waiters) {
 		const w = row(db, id);
+		const what = w && w.project !== b.project ? bare : said;
 		db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?").run(id, blockerId);
 		if (!w || w.status !== "waiting") continue;
 		// Still held up by another item that isn't dealt with.

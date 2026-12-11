@@ -15,7 +15,7 @@ import { agentOrder } from "./order";
 import { blockersOf } from "./links";
 import { getSetting } from "./settings";
 import { listTrackers, type MeterView } from "./trackers";
-import { itemRefusal, latestRun, startRefusal, startRun, type From, type Run } from "./dispatch";
+import { itemRefusal, latestRun, memberWrote, startRefusal, startRun, type From, type Run } from "./dispatch";
 
 export const AUTOPILOT: From = { where: "auto", label: "autopilot", by: "board" };
 
@@ -93,7 +93,8 @@ const brokeOnAutopilot = (db: Db, i: Item) => {
 };
 /** The first item of the project's Next up an agent can run, or why there's none. */
 export function autopilotPick(db: Db, project: string): { item?: Item; why: string } {
-	const next = agentOrder(db, project).filter((i) => i.status === "todo" && i.kind !== "idea" && !blockersOf(db, i.id).length && !brokeOnAutopilot(db, i));
+	// Never what a member wrote or changed (dispatch.ts memberWrote): it waits for the owner.
+	const next = agentOrder(db, project).filter((i) => i.status === "todo" && i.kind !== "idea" && !blockersOf(db, i.id).length && !brokeOnAutopilot(db, i) && !memberWrote(db, i.id));
 	let first = "";
 	for (const i of next) {
 		const why = itemRefusal(db, i);

@@ -118,3 +118,7 @@
 .run-queued-msg > :first-child { margin-top: 0; }
 .run-queued-msg > :last-child { margin-bottom: 0; }
 @media (max-width: 760px) { .perm-strip { padding: var(--sp-2) var(--sp-3) 0; } }
+
+/* A member wrote or changed the item: agents wait for the owner (dispatch.js memberLine). */
+.run-member { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 12.5px; margin-bottom: 6px; }
+.run-member span { flex: 1; min-width: 12em; }

@@ -256,9 +256,12 @@ describe("the board", () => {
 		expect(asWeb.code).toBe(0);
 		const said = ((await (await api(`/api/items/${demoRef}`)).json()) as { notes: { author: string; text: string }[] }).notes.find((n) => n.text === "Said as web");
 		expect(said?.author).toBe("Nikos");
+		// What he files is his: nothing starts an agent on it by itself, and the owner sees why.
+		const filed = (await (await his("/api/items", { method: "POST", body: JSON.stringify({ project: "demo", owner: "agent", kind: "task", title: "Filed by Nikos" }) })).json()) as { id: number };
+		expect(((await (await api(`/api/items/${filed.id}`)).json()) as { member_wrote: string }).member_wrote).toBe("Nikos");
 		// A body naming a hidden item answers as a missing one.
-		const a = await his("/api/rulings", { method: "POST", body: JSON.stringify({ project: "demo", text: "x", item: hidden[0] }) });
-		const b = await his("/api/rulings", { method: "POST", body: JSON.stringify({ project: "demo", text: "x", item: "zzzz" }) });
+		const a = await his("/api/jobs", { method: "POST", body: JSON.stringify({ project: "demo", title: "x", item: hidden[0] }) });
+		const b = await his("/api/jobs", { method: "POST", body: JSON.stringify({ project: "demo", title: "x", item: "zzzz" }) });
 		expect([a.status, (await a.text()).replace(hidden[0], "?")]).toEqual([b.status, (await b.text()).replace("zzzz", "?")]);
 		// What's the owner's: refused, with why.
 		for (const [method, path] of [["GET", "/api/data"], ["GET", "/api/vault"], ["PATCH", "/api/settings"], ["POST", "/api/orgs"], ["GET", "/api/sync/tables"], ["GET", "/api/data/export"], ["POST", "/mcp"], ["GET", "/api/helper"]] as const) {

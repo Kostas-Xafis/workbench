@@ -127,7 +127,8 @@ const AG_STEERS = ["stop", "land", "ask", "again", "run", "landclean"];
 const agBtn = (act, id, label, { primary = false, why = "", title = "" } = {}) => MEMBER && AG_STEERS.includes(act) ? "" :
 	`<button type="button" class="${primary ? "primary" : "ghost"} sm" data-act="${act}" data-id="${id}"${why ? ` disabled title="${esc(why)}"` : title ? ` title="${esc(title)}"` : ""}>${esc(label)}</button>`;
 const agCard = (x, cls, body) => `<div class="ag-card ${cls}" role="option" tabindex="0" aria-selected="false" data-id="${x.item.id}" data-ref="${esc(x.item.ref)}">${body}</div>`;
-const agTitle = (i) => `<div class="ag-title">${esc(i.title)}</div>`;
+// A member wrote or changed it: nothing starts an agent on it by itself until the owner says OK (in the item).
+const agTitle = (i) => `<div class="ag-title">${esc(i.title)}</div>${i.member_touched && OWNER ? `<div class="ag-member">${esc(i.member_touched)} wrote or changed this. Agents wait for you to start it.</div>` : ""}`;
 
 function agRunningCard(x) {
 	const i = x.item, r = x.run;

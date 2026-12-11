@@ -7,6 +7,11 @@
 TAB_IC.orgs = '<path d="M3 14V3.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V14M10 6.5h2a1 1 0 0 1 1 1V14M1.75 14h12.5M5.5 5h2M5.5 7.75h2M5.5 10.5h2"/>';
 addSettingsTab({ key: "orgs", label: "Organizations", local: true, render: () => orgsTab(), load: () => orgsTabLoad(), poll: () => orgsTabLoad() }, "projects");
 TAB_ALIAS.organizations = "orgs";
+// Settings → People (settings-phones.js): its own tab, after Organizations. A member's device on the cloud board has
+// it too, reduced to themselves and their own devices; on a board on a computer only that computer manages devices.
+TAB_IC.people = '<circle cx="6" cy="5.25" r="2.25"/><path d="M1.75 13.5c.4-2.4 2.1-3.75 4.25-3.75s3.85 1.35 4.25 3.75M10.5 3.25a2.1 2.1 0 0 1 0 4.1M12 9.9c1.3.45 2 1.6 2.25 3.6"/>';
+addSettingsTab({ key: "people", label: "People", local: !(MEMBER && CLOUD), render: () => pvPhones(), load: () => phonesLoad().then(() => renderSettings()), poll: () => phonesLoad().then(() => renderSettings()) }, "orgs");
+Object.assign(TAB_ALIAS, { phones: "people", devices: "people" });
 
 async function orgsTabLoad() {
 	await Promise.allSettled([loadSettingsProjects(), loadOrgs(), phonesLoad()]);

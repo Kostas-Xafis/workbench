@@ -193,7 +193,7 @@ export class Pairing {
 			return Object.assign(new Error(msg), { status: 400 });
 		};
 		const open = this.current(now);
-		if (!open || !this.code) throw fail("No pairing code is open. On the computer, open Settings → Data and click Pair a phone.");
+		if (!open || !this.code) throw fail("No pairing code is open. On the computer, open Settings → People and click Pair a phone.");
 		const given = normalCode(input);
 		const want = this.code.value;
 		if (given.length !== want.length || !timingSafe(given, want)) {
@@ -257,7 +257,7 @@ export function phoneGate(
 		open,
 		cookie,
 		bearer = false,
-		unpaired = "This phone isn't paired with the board. On the computer, open Settings → Data and click Pair a phone.",
+		unpaired = "This phone isn't paired with the board. On the computer, open Settings → People and click Pair a phone.",
 	}: { port: number; loopback: (req: Request, srv: Server<unknown>) => boolean; open: string[]; cookie?: string; bearer?: boolean; unpaired?: string },
 ) {
 	const seen = new Map<string, number>();

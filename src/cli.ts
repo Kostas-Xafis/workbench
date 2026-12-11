@@ -43,6 +43,7 @@ import {
 	goalsWithStats,
 	goalTitle,
 	needGoal,
+	resolveGoal,
 	updateGoal,
 	type GoalInfo,
 	type GoalStatus,
@@ -89,7 +90,8 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
-import { MemberView } from "./access";
+import { beforeWrite, markWrites, MemberView } from "./access";
+import { ownerOnly, visibleProjects } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns, githubText } from "./ghruns";
@@ -206,7 +208,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb org remove <org>              remove one: its projects go back to Personal, nothing else changes
   wb org move <project> <org|personal>   put a project in an organization, or back in Personal
   wb serve [--lan]                 run the board on http://localhost:${port}; --lan also on your network, for
-                                   phones paired in Settings → Data (plain http: a trusted network only)
+                                   phones paired in Settings → People (plain http: a trusted network only)
   wb run <ref>                     start a Claude Code agent on an agent's to-do, in its project's folder, as the
                                    board's Run does (Settings → Agents: off until turned on there, with its limits)
     --model fable|opus|sonnet|haiku|default   for this run only (the item's choice and Settings' are the others)
@@ -342,6 +344,18 @@ export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
 export async function runCli(given: CliCtx): Promise<number> {
+	// A member's computer: what it writes is marked as theirs (access.ts markWrites), so no agent starts on it by itself.
+	if (!given.who || given.who.owner) return runCliAs(given);
+	const before = beforeWrite(given.db);
+	const code = await runCliAs(given);
+	if (code === 0) {
+		const at = ITEM_ARG[given.args[0]];
+		markWrites(given.db, given.who, before, [at === undefined ? undefined : resolveItem(given.db, given.args[at] ?? "")]);
+	}
+	return code;
+}
+
+async function runCliAs(given: CliCtx): Promise<number> {
 	// A member's computer: everything it prints goes through what they may see (access.ts), errors too.
 	const view = given.who && !given.who.owner ? new MemberView(given.db, given.who) : null;
 	const ctx: CliCtx = view ? { ...given, out: (l) => given.out(view.text(l)), err: (l) => given.err(view.error(l, JSON.stringify([given.args, given.o]))) } : given;
@@ -594,7 +608,24 @@ export async function runCli(given: CliCtx): Promise<number> {
 			const goal = o.goal?.trim().replace(/^#/, "");
 			if (goal && /^\d+$/.test(goal) && !sees((db.query("SELECT project FROM goals WHERE id = ?").get(Number(goal)) as { project: string } | null)?.project))
 				die(`no goal ${o.goal}`);
+			// A goal by its title: looked up only among the projects they see, and missing reads like hidden.
+			if (goal && !/^\d+$/.test(goal) && !["none", "no"].includes(goal.toLowerCase())) {
+				const where = currentProject(false);
+				let found: number | undefined;
+				for (const p of where ? [where] : [...(visibleProjects(db, view.who) ?? [])]) {
+					try {
+						found = resolveGoal(db, goal, p);
+					} catch {
+						die(`no goal "${o.goal}"`);
+					}
+					if (found !== undefined) break;
+				}
+				if (found === undefined) die(`no goal "${o.goal}"`);
+				(o as { goal?: string }).goal = `#${found}`;
+			}
 			if (o.item && itemSeen(resolveItem(db, o.item)) === undefined) die(`no item "${o.item}"`);
+			// An item's branch is what Merge it merges, and its session what an agent resumes: the owner's to set.
+			if (o.branch !== undefined || o.session !== undefined) die(ownerOnly(db, view.who, "set an item's branch or session")!);
 		}
 		const counted = <T extends object>(i: T): T => (view ? (view.fields(i as Record<string, unknown>), i) : i);
 		switch (cmd) {
@@ -615,7 +646,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 					q: o.q,
 					goal,
 				})
-					.filter((i) => sees(i.project))
+					.filter((i) => sees(i.project) && (!view || !o.q || view.matchesItem(i.id, o.q)))
 					.map(counted);
 				// What waits on Kostas leaves out notices: they don't wait. They're counted after it.
 				const notices = o.mine && !o.kind ? items.filter((i) => i.kind === "notice") : [];
@@ -1224,7 +1255,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				const { getPerson } = await import("./people");
 				const list = listDevices(db);
 				if (!list.length)
-					out("no phones paired: pair one in Settings → Data, with the board under --lan");
+					out("no phones paired: pair one in Settings → People, with the board under --lan");
 				// Whose each one is, when the board has more than one person (wb people groups them).
 				const many = list.some((d) => d.person !== list[0].person) || list.some((d) => getPerson(db, d.person)?.role !== "owner");
 				for (const d of list)
@@ -1234,7 +1265,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				break;
 			}
 			case "people": {
-				// Who is on the board, each with their devices and what they see (people.ts). Settings → Data → People
+				// Who is on the board, each with their devices and what they see (people.ts). Settings → People
 				// changes them; give and take change a member's organizations here.
 				const { listDevices } = await import("./devices");
 				const { findPerson, giveOrg, orgsOf, peopleText, takeOrg } = await import("./people");

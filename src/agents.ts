@@ -128,6 +128,8 @@ const brief = (i: Item) => ({
 	stale: i.stale ?? null,
 	updated_at: i.updated_at,
 	done_at: i.done_at,
+	// A member wrote or changed it: agents wait for the owner (dispatch.ts memberWrote).
+	member_touched: i.member_touched ?? "",
 });
 export type AgentItem = ReturnType<typeof brief>;
 /** A run as the Agents place shows it: without its tail and command. */

@@ -80,6 +80,8 @@ export type Item = {
 	desktop?: string;
 	/** How many waiting items this open one holds up, and how many items it waits on (listItems and getItem; see links.ts). */
 	unblocks?: number;
+	/** A member who wrote or changed it ('' = nobody but the owner and agents): agents wait for the owner's OK. */
+	member_touched?: string;
 	waiting_on?: number;
 	created_at: string;
 	updated_at: string;
@@ -179,6 +181,9 @@ export function createSchema(db: Db) {
 	if (!itemCols.includes("pick")) db.run("ALTER TABLE items ADD COLUMN pick TEXT NOT NULL DEFAULT 'one'");
 	if (!itemCols.includes("recommended")) db.run("ALTER TABLE items ADD COLUMN recommended TEXT NOT NULL DEFAULT ''");
 	if (!itemCols.includes("picks")) db.run("ALTER TABLE items ADD COLUMN picks TEXT NOT NULL DEFAULT ''");
+	// A member of the board (people.ts) wrote or changed what an agent would read on it: their name; '' when only the
+	// owner and agents did. Nothing starts an agent on it by itself until the owner says OK (dispatch.ts memberWrote).
+	if (!itemCols.includes("member_touched")) db.run("ALTER TABLE items ADD COLUMN member_touched TEXT NOT NULL DEFAULT ''");
 	// Queue mode (queue.ts): out of the one-at-a-time pass until this time, UTC; NULL = not deferred.
 	if (!itemCols.includes("deferred_until")) db.run("ALTER TABLE items ADD COLUMN deferred_until TEXT");
 	// The order Kostas gives a project's agent work (order.ts); NULL = unranked.

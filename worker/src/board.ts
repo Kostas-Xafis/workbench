@@ -32,6 +32,7 @@ import { createHash } from "node:crypto";
 import { addDevice, deviceName, Pairing, phoneGate, type OpenCode } from "../../src/devices";
 import { getPerson, OWNER_ID, ownerOnly, type Asker } from "../../src/people";
 import { CLOUD_PATHS, guarded, ruleFor } from "../../src/access";
+import { setBoardHost } from "../../src/netguard";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "../../src/routes";
 import { readRows, SYNC_FORMAT, tableInfo, tableNames, wipe, writeRows, type Cell } from "../../src/sync";
 import { SqliteDb } from "./sqlite";
@@ -200,6 +201,9 @@ export class Board extends DurableObject<Env> {
 	async fetch(req: Request): Promise<Response> {
 		const url = new URL(req.url);
 		this.origin = url.origin;
+		// A link's icon is never fetched from the board itself (src/netguard.ts).
+		setBoardHost(url.hostname);
+		setBoardHost(url.host);
 		const ip = req.headers.get("cf-connecting-ip") ?? "";
 		const srv = { requestIP: () => ({ address: ip, family: ip.includes(":") ? "IPv6" : "IPv4", port: 0 }) } as unknown as Server<unknown>;
 		this.due();

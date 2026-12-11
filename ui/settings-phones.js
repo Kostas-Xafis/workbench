@@ -1,4 +1,4 @@
-/* ---------- Settings → Data → People (phones, and on the cloud board every device) ---------- */
+/* ---------- Settings → People (phones, and on the cloud board every device) ---------- */
 // The people on the board, each with their devices (people.ts, devices.ts). "Pair a phone" opens a one-time code with
 // its QR code, for the person picked beside it (the owner picks; someone new is named in place); each device has
 // Remove, and the owner also Move to… (another person), Rename and Remove for a person, and Remove all. /api/devices
@@ -10,7 +10,8 @@ const phones = { info: null, error: "", busy: false, timer: 0, count: -1, for: n
 const join = { joined: "", busy: false, error: "", said: "" };
 
 async function phonesLoad() {
-	if (!OWNER) return;
+	// The owner's page; a member's too, which gets only themselves and their own devices.
+	if (!OWNER && !MEMBER) return;
 	try {
 		const info = await api("/api/devices");
 		// A phone that paired while the code was showing.
@@ -28,7 +29,7 @@ function phonesWatch() {
 	clearTimeout(phones.timer);
 	if (!phones.info?.pairing) return;
 	phones.timer = setTimeout(async () => {
-		if (settings.tab !== "data" || $("#settings-view").hidden) return;
+		if (settings.tab !== "people" || $("#settings-view").hidden) return;
 		await phonesLoad();
 		renderSettings();
 	}, 2000);
@@ -49,7 +50,7 @@ function pvJoin() {
 	else
 		rows.push(optRow({
 			label: "Join a shared board",
-			hint: `On a device that's already on it, open Settings → Data → <b>Add a device</b> and copy the link. Paste it here: this computer then uses that board, runs its agents and answers <code>wb</code> for it. The board that's here now stays on this computer, untouched.${join.error ? `<br><span class="error">${esc(join.error)}</span>` : ""}`,
+			hint: `On a device that's already on it, open Settings → People → <b>Add a device</b> and copy the link. Paste it here: this computer then uses that board, runs its agents and answers <code>wb</code> for it. The board that's here now stays on this computer, untouched.${join.error ? `<br><span class="error">${esc(join.error)}</span>` : ""}`,
 			control: `<span class="row"><input type="text" class="join-link" placeholder="https://…/pair?code=XXXX-XXXX" aria-label="The pairing link" autocomplete="off" spellcheck="false"${join.busy ? " disabled" : ""}><button type="button" class="primary sm" data-phones="join"${join.busy ? " disabled" : ""}>${join.busy ? "Joining…" : "Join"}</button></span>`,
 		}));
 	return optFold("Shared board", rows, { key: "set-data-join", open: !!join.joined || !!join.error, meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
@@ -115,7 +116,7 @@ function phPerson(info, p) {
 function pvPhones() {
 	const info = phones.info;
 	// People, each with their devices (people.ts). On a computer the devices are phones under --lan; on the cloud board every one.
-	if (!info) return optFold("People", [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`], { key: "set-data-phones" });
+	if (!info) return optGroup("People", [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`]);
 	const rows = [];
 	const p = info.pairing;
 	const add = CLOUD ? "Add a device" : "Pair a phone";
@@ -162,7 +163,8 @@ function pvPhones() {
 			control: `<button type="button" class="ghost sm danger" data-phones="remove-all">${info.me ? "Remove all others" : "Remove all"}</button>`,
 		}));
 	const meta = !info.lan ? "Phone access off" : `${people.length} ${people.length === 1 ? "person" : "people"} · ${list.length} device${list.length === 1 ? "" : "s"}`;
-	return optFold("People", rows, { key: "set-data-phones", open: !!p, meta, note: CLOUD ? "Everyone on the board, with their devices. Only devices added here get in." : "Everyone on the board, with their phones. Under <code>--lan</code>, only phones paired here get in." });
+	const note = MEMBER ? "You and your devices. Only devices added here get in." : CLOUD ? "Everyone on the board, with their devices. Only devices added here get in." : "Everyone on the board, with their phones. Under <code>--lan</code>, only phones paired here get in.";
+	return optGroup(`People <small class="ph-meta">${esc(meta)}</small>`, rows, note);
 }
 
 $("#settings-view").addEventListener("click", async (e) => {
@@ -183,10 +185,8 @@ $("#settings-view").addEventListener("click", async (e) => {
 				if (!orgs) return;
 				body = { name, orgs };
 			} else if (pick) body = { person: pick };
-			// From About → Health's Phone card too: over to Data with the code showing.
-			folds["set-data-phones"] = true;
-			localSet("folds", JSON.stringify(folds));
-			if (settings.tab !== "data") location.hash = "#settings/data";
+			// From About → Health's Phone card too: over to People with the code showing.
+			if (settings.tab !== "people") location.hash = "#settings/people";
 			phones.busy = true;
 			phones.info = await api("/api/devices/pairing", { method: "POST", body: JSON.stringify(body) });
 		} else if (act === "copy") {
