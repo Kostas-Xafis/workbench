@@ -322,7 +322,7 @@ export async function syncOn(input: string, o: SyncOnOptions): Promise<{ cfg: Sy
 	if (now) throw new Error(`this computer already syncs with ${now.url} (wb sync off first)`);
 	// A pairing link pasted whole carries its code.
 	if (!o.key && !o.code && linkCode(input)) o = { ...o, code: linkCode(input) };
-	if (!o.key === !o.code) throw new Error("give a pairing link from a device on the cloud board (Settings → Data → Add a device), a pairing code (--code), or the owner key (--key)");
+	if (!o.key === !o.code) throw new Error("give a pairing link from a device on the cloud board (Settings → People → Add a device), a pairing code (--code), or the owner key (--key)");
 	const url = cleanUrl(input);
 	await cloudPing(url);
 	const name = (o.name ?? hostname()).trim() || "Computer";
@@ -435,9 +435,16 @@ export async function cloudLogin(cfg: SyncConfig, name = "") {
 	return t.url;
 }
 
-/** A one-time code for pairing a phone or a browser with the cloud board, and the address that takes it. */
-export async function cloudPairing(cfg: SyncConfig) {
-	const info = await cloudJson<{ pairing: { code: string; expires: number; minutes: number } | null }>(cfg, "/api/devices/pairing", { method: "POST", body: "{}" });
+/**
+ * A one-time code for pairing a phone or a browser with the cloud board, and the address that takes it. `forWho`:
+ * whose device it adds, someone on the board or a new person's name (people.ts); else this computer's person. `orgs`:
+ * for a member, the organizations their devices see (they become theirs).
+ */
+export async function cloudPairing(cfg: SyncConfig, forWho = "", orgs: string[] = []) {
+	const info = await cloudJson<{ pairing: { code: string; expires: number; minutes: number; for?: string; orgs?: string[] } | null }>(cfg, "/api/devices/pairing", {
+		method: "POST",
+		body: JSON.stringify({ ...(forWho ? { person: forWho } : {}), ...(orgs.length ? { orgs } : {}) }),
+	});
 	if (!info.pairing) throw new Error("the cloud board made no code");
 	return { ...info.pairing, url: `${cfg.url}/pair?code=${encodeURIComponent(info.pairing.code)}` };
 }

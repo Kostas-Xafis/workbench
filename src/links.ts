@@ -10,7 +10,7 @@
  * Something that sets an answer or a status another way, or wants the resumed items back to act on them, calls
  * `resumeWaiting(db, blockerId, how)` itself: it is cheap and safe to call twice.
  */
-import { addNote, updateItem, type Db, type Item } from "./db";
+import { addNote, inheritMark, memberAuthor, updateItem, type Db, type Item } from "./db";
 
 /** What the board shows about an item on the other end of a link. */
 export type LinkRef = {
@@ -103,6 +103,24 @@ function refuse(db: Db, id: number, target: number): string | undefined {
 	if (reaches(db, target, id)) return `${label(t)} already waits on ${label(row(db, id)!)}, so they would wait on each other`;
 }
 
+/** Why `id` can't wait on one of `targets` (checked before anything is written), or ''. A new item (`id` 0) can't
+ * be waited on yet, so only that each target is there and open is checked. */
+export function linkRefusal(db: Db, id: number, targets: number[], author = ""): string {
+	for (const t of new Set(targets)) {
+		const why = refuse(db, id, t);
+		if (why) return why;
+	}
+	// A member (people.ts) links nothing to the owner's agent work they haven't written in: a link would hold it
+	// (waiting, or read as theirs: dispatch.ts memberWrote), and autopilot would pass it by.
+	if (memberAuthor(db, author))
+		for (const x of [id, ...targets]) {
+			const i = x ? row(db, x) : null;
+			if (i && i.owner === "agent" && !i.member_touched)
+				return `${label(i)} is agent work of the board's owner: a member can't make it wait on anything, or wait on it`;
+		}
+	return "";
+}
+
 /** Makes `id` wait on each of `targets` (more links on top of what it has); nothing is changed when one is refused. */
 export function addLinks(db: Db, id: number, targets: number[]) {
 	const list = [...new Set(targets)];
@@ -114,14 +132,23 @@ export function addLinks(db: Db, id: number, targets: number[]) {
 	db.transaction(() => list.forEach((t) => ins.run(id, t)))();
 }
 
-export function removeLinks(db: Db, id: number, targets: number[]) {
-	const del = db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?");
-	db.transaction(() => targets.forEach((t) => del.run(id, t)))();
+/** The one way a link goes. Its marks don't cross (people.ts): only text copied across does, where it's copied
+ * (resumeWaiting), so a link a member adds and takes away marks nothing it didn't write in. */
+function unlink(db: Db, id: number, blocker: number) {
+	db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?").run(id, blocker);
+}
+
+/** `id` stops waiting on `targets`; its history says so, signed (so a member's removal marks it, like any write). */
+export function removeLinks(db: Db, id: number, targets: number[], author = "") {
+	const had = new Set(blockersOf(db, id).map((l) => l.id));
+	const gone = targets.filter((t) => had.has(t));
+	db.transaction(() => gone.forEach((t) => unlink(db, id, t)))();
+	if (gone.length && author) addNote(db, id, `No longer waits on ${gone.map((t) => label(row(db, t)!)).join(", ")}`, author);
 }
 
 /** Called when an item leaves `waiting`: it waits on nothing any more. */
 export function clearLinks(db: Db, id: number) {
-	db.query("DELETE FROM item_links WHERE item_id = ?").run(id);
+	for (const { b } of db.query("SELECT blocker_id AS b FROM item_links WHERE item_id = ?").all(id) as { b: number }[]) unlink(db, id, b);
 }
 
 /**
@@ -130,6 +157,8 @@ export function clearLinks(db: Db, id: number) {
  */
 export function waitOn(db: Db, id: number, targets: number[], author = "agent"): LinkRef[] {
 	const list = [...new Set(targets)];
+	const no = linkRefusal(db, id, list, author);
+	if (no) throw new Error(no);
 	for (const t of list) {
 		const why = refuse(db, id, t);
 		if (why) throw new Error(why);
@@ -140,7 +169,8 @@ export function waitOn(db: Db, id: number, targets: number[], author = "agent"):
 	updateItem(db, id, { status: "waiting" }, author);
 	addLinks(db, id, list);
 	const now = blockersOf(db, id);
-	addNote(db, id, `Waits on ${now.map(describe).join(", ")}`, author);
+	// Another project's item by its ref alone: its title stays in its own project.
+	addNote(db, id, `Waits on ${now.map((l) => (l.project === me.project ? describe(l) : label(l))).join(", ")}`, author);
 	return now;
 }
 
@@ -172,17 +202,23 @@ export function resumeWaiting(db: Db, blockerId: number, how?: How): Resumed[] {
 	const waiters = db.query("SELECT item_id AS id FROM item_links WHERE blocker_id = ?").all(blockerId) as { id: number }[];
 	if (!waiters.length) return [];
 	const words = how === "answered" ? "" : lastWords(db, blockerId);
-	const what =
+	const said =
 		how === "answered"
 			? `${label(b)} was answered${b.answer ? `: ${short(b.answer)}` : ""}`
 			: `${label(b)} was ${how === "done" ? "finished" : "dropped"}${words ? `: ${words}` : ""}`;
+	// Into another project's item, only that it was dealt with: its answer or last words stay in its own project
+	// (who can see one project may not see the other: people.ts).
+	const bare = how === "answered" ? `${label(b)} was answered` : `${label(b)} was ${how === "done" ? "finished" : "dropped"}`;
 	const out: Resumed[] = [];
 	for (const { id } of waiters) {
 		const w = row(db, id);
-		db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?").run(id, blockerId);
+		const what = w && w.project !== b.project ? bare : said;
+		unlink(db, id, blockerId);
 		if (!w || w.status !== "waiting") continue;
 		// Still held up by another item that isn't dealt with.
 		const open = blockersOf(db, id).filter((x) => !resolved(x));
+		// Its answer or last words are copied into the waiter's history: so is whose they are (a member's mark).
+		if (what !== bare) inheritMark(db, blockerId, id);
 		if (open.length) {
 			addNote(db, id, `${what}. Still waiting on ${open.map(label).join(", ")}.`, "workbench");
 			continue;

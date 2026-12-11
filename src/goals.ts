@@ -313,13 +313,14 @@ export function checkItemGoal(db: Db, project: string, goalId: number) {
 	if (g.status !== "open") throw new Error(`goal #${goalId} (${g.title}) is ${g.status}; reopen it first`);
 }
 
-export function searchGoals(db: Db, q: string, project?: string): Goal[] {
+/** Goals whose words match; the first `limit` (-1: all, for a member's search to scope first: db.ts search). */
+export function searchGoals(db: Db, q: string, project?: string, limit = 10): Goal[] {
 	return db
 		.query(
 			`SELECT * FROM goals WHERE ($project = '' OR project = $project) AND (title LIKE $q OR body LIKE $q)
-			ORDER BY status = 'open' DESC, project, sort, id LIMIT 10`,
+			ORDER BY status = 'open' DESC, project, sort, id LIMIT $limit`,
 		)
-		.all({ project: project ?? "", q: `%${q}%` }) as Goal[];
+		.all({ project: project ?? "", q: `%${q}%`, limit }) as Goal[];
 }
 
 /* ---------- Words ---------- */

@@ -217,6 +217,37 @@ describe("push notifications", () => {
 		answer.delete(laptop.path);
 	});
 
+	test("a member's device is told only about the projects of their organizations", async () => {
+		expect((await post("/api/orgs", computer, { name: "Acme Press" })).status).toBe(201);
+		expect((await post("/api/projects", computer, { slug: "acme", name: "Acme", path: "" })).status).toBe(201);
+		expect((await post("/api/projects/acme", computer, { org: "acme-press" }, "PATCH")).status).toBe(200);
+		const made = (await (await post("/api/devices/pairing", computer, { name: "Maria", orgs: ["acme-press"] })).json()) as { pairing: { code: string } };
+		const res = await post("/api/pair", "", { code: made.pairing.code, name: "Maria's phone" });
+		const maria = await browser(/wb_device=([\w-]+)/.exec(res.headers.get("set-cookie") ?? "")![1], "/push/maria");
+		expect((await subscribe(maria)).status).toBe(201);
+		await item("Personal, not hers");
+		const hers = await item("Hers", { project: "acme" });
+		expect(await read(maria, await next(maria.path))).toMatchObject({ title: "Needs you · Acme", target: { item: hers.id } });
+		await Bun.sleep(500);
+		none(maria.path);
+		// Held through quiet hours, then the organization taken away: what was held for it never goes out.
+		const h = new Date().getUTCHours();
+		const hh = (n: number) => `${String((n + 24) % 24).padStart(2, "0")}:00`;
+		expect((await subscribe(maria, { quiet: true, from: hh(h - 1), to: hh(h + 2) })).status).toBe(201);
+		await item("Held for her", { project: "acme" });
+		await Bun.sleep(300);
+		none(maria.path);
+		const people = ((await (await api("/api/devices", computer)).json()) as { people: { id: string; name: string }[] }).people;
+		const id = people.find((p) => p.name === "Maria")!.id;
+		expect((await post(`/api/people/${id}/orgs`, computer, { orgs: [] }, "PUT")).status).toBe(200);
+		expect((await subscribe(maria, { quiet: false })).status).toBe(201);
+		await item("Anything at all");
+		await Bun.sleep(500);
+		none(maria.path);
+		// The owner's devices had all of them: not for the tests after this one.
+		got.length = 0;
+	});
+
 	test("removing a device removes its subscription", async () => {
 		expect((await subscribe(laptop)).status).toBe(201);
 		expect((await post(`/api/devices/${phoneId}`, computer, {}, "DELETE")).status).toBe(200);

@@ -26,6 +26,10 @@ const rdSelect = (field, options, value, label) => `<select class="rd-val" data-
 const rdInput = (field, value, label, more = "", ph = "—") => `<input class="rd-val" data-field="${field}" value="${esc(value ?? "")}" aria-label="${esc(label)}" placeholder="${esc(ph)}" spellcheck="false"${more}>`;
 const rdAuthor = (a) => a === "kostas" || a === "web" ? rdName() : a === "agent" ? "Agent" : a === "import" ? "Imported" : RD_SYSTEM.has(a) ? "Board" : a || "Someone";
 const rdMine = (a) => a === "kostas" || a === "web";
+// Someone else on the board (people.ts): history holds a member's name as their author.
+const rdPerson = (a) => !!a && !rdMine(a) && a !== "agent" && a !== "import" && !RD_SYSTEM.has(a);
+// Who gave an item's answer, as its last answer change says: "" when it's yours (or unknown).
+const rdAnsweredBy = (i) => { const a = [...(i.notes ?? [])].reverse().find((n) => /(^| · )answer: .* → /.test(n.text))?.author; return rdPerson(a) ? a : ""; };
 const asDataUrl = (file) => new Promise((ok, no) => {
 	const f = new FileReader();
 	f.onload = () => ok(f.result);
@@ -43,8 +47,8 @@ function rdThread(notes) {
 		if (n.text === "created") continue;
 		const parts = n.text.includes("\n") ? null : n.text.split(" · ").map((p) => p.trim());
 		const change = parts?.every((p) => RD_CHANGE.test(p));
-		const said = change && rdMine(n.author) && parts.map((p) => p.match(/^answer: .* → (.+)$/)?.[1]).find((a) => a && a !== "—");
-		if (said) out.push({ type: "mine", note: { ...n, text: `Answered: ${said}` } });
+		const said = change && (rdMine(n.author) || rdPerson(n.author)) && parts.map((p) => p.match(/^answer: .* → (.+)$/)?.[1]).find((a) => a && a !== "—");
+		if (said) out.push({ type: rdMine(n.author) ? "mine" : "note", note: { ...n, text: `Answered: ${said}` } });
 		else if (change || (RD_SYSTEM.has(n.author) && !n.text.includes("\n"))) {
 			const last = out.at(-1);
 			if (last?.type === "changes") last.notes.push(n); else out.push({ type: "changes", notes: [n] });
@@ -55,7 +59,8 @@ function rdThread(notes) {
 const rdTime = (at) => `<time title="${esc(at)} UTC">${esc(ago(at))}</time>`;
 function rdEntry(e) {
 	if (e.type === "changes") {
-		const line = (n) => `<div class="rd-change">${esc(n.text)} <span class="rd-dot">·</span> ${rdTime(n.at)}</div>`;
+		// Someone else's change says who made it.
+		const line = (n) => `<div class="rd-change">${rdPerson(n.author) ? `${esc(n.author)}: ` : ""}${esc(n.text)} <span class="rd-dot">·</span> ${rdTime(n.at)}</div>`;
 		if (e.notes.length === 1) return line(e.notes[0]);
 		return `<details class="rd-changes"><summary>${e.notes.length} changes <span class="rd-dot">·</span> ${rdTime(e.notes.at(-1).at)}</summary>${e.notes.map(line).join("")}</details>`;
 	}
@@ -73,7 +78,8 @@ const RD_PROPS = [
 	{ order: 40, html: (i) => readerProp("Priority", rdSelect("priority", RD_PRIORITY, i.priority, "Priority")) },
 	{ order: 50, html: (i) => readerProp("Project", rdSelect("project", state.allProjects.filter((p) => !p.archived_at || p.slug === i.project).map((p) => [p.slug, p.name]), i.project, "Project")) },
 	{ order: 60, html: (i, r) => r.compose ? "" : readerProp("Area", rdInput("area", i.area, "Area", ' list="areas"')) },
-	{ order: 70, html: (i, r) => r.compose ? "" : readerProp("Branch", rdInput("branch", i.branch, "Branch")) },
+	// The branch is what Merge it merges, the session what an agent resumes: a member reads them (access.ts).
+	{ order: 70, html: (i, r) => r.compose ? "" : readerProp("Branch", MEMBER ? esc(i.branch || "—") : rdInput("branch", i.branch, "Branch")) },
 	{ order: 80, html: (i, r) => {
 		if (r.compose) return "";
 		// The server's link (a Claude Code or a Desktop session, dispatch.ts desktopLink), opened by the page itself.
@@ -82,7 +88,7 @@ const RD_PROPS = [
 		const run = !i.session && typeof runsOf === "function" ? runsOf(i).find((x) => x.session) : null;
 		const href = i.desktop || sessionHref(i.session || "") || run?.desktop || "";
 		const more = run ? ` title="${esc(`From its run of ${ago(run.started_at)}`)}"` : "";
-		return readerProp("Session", rdInput("session", i.session, "Session", more, run?.session) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
+		return readerProp("Session", (MEMBER ? esc(i.session || "—") : rdInput("session", i.session, "Session", more, run?.session)) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
 	} },
 	// A decision's choices, one per line.
 	{ order: 85, html: (i) => i.kind !== "decision" ? "" : readerProp("Choices", `<textarea class="rd-val" data-field="options" rows="${Math.max(2, optionsOf(i).length)}" placeholder="One per line" aria-label="Choices, one per line">${esc(optionsOf(i).join("\n"))}</textarea>`) },
@@ -283,7 +289,7 @@ function createReader(host, opts = {}) {
 			if (!i.id || !ASK_KINDS.includes(i.kind)) return "";
 			// Sent, and on its way: say so at once; nothing here can be clicked again meanwhile.
 			if (r.busy?.id === i.id && r.busy.shows) return `<div class="rd-answered"><span class="rd-label">Your answer</span><div>${esc(r.busy.shows)}</div></div>`;
-			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">Your answer</span><div>${esc(i.answer)}</div></div>` : "";
+			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : "Your answer"}</span><div>${esc(i.answer)}</div></div>` : "";
 			if (i.kind !== "decision") {
 				return `<div class="rd-act"><div class="rd-acts"><button type="button" class="rd-choice rd-ok" data-rd-ack>${i.kind === "review" ? "No objections" : "Got it"} ${rdKey("A")}</button>
 					<button type="button" class="rd-choice rd-no" data-rd-object>Object… ${rdKey("O")}</button></div>${resumeHtml(i) ? `<div class="rd-act-foot">${resumeHtml(i)}</div>` : ""}</div>`;

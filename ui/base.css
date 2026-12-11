@@ -100,3 +100,16 @@ html.no-keys #search { padding-right: 10px; }
 @media (max-width: 760px) {
 	html :is(.search-wrap kbd, kbd.ib-k, .ib-hint, kbd.pj-k, .key-hint, kbd.rd-k:not(.rd-choice > kbd), .rd-keyhint, .rd-muted:has(> kbd.rd-k)) { display: none; }
 }
+
+/* A member's device (people.ts): what only the owner may do is refused by the server (access.ts, the owner-only
+   routes), so its controls aren't offered either. Goals, rulings, links, trackers, autopilot, updates, an ask's
+   default answer and deadline. */
+html[data-member] :is(
+	[data-goal-add], [data-goal-edit], #goal-order,
+	#ruling-add-open, [data-edit-ruling], [data-retire], [data-unretire],
+	#link-new, #link-edit, #link-refresh, #link-delete,
+	[data-tracker-new], #tv-record, #tv-refresh, #tv-edit, #tv-delete,
+	.pj-auto, [data-agents-ok],
+	[data-ask-date], [data-ask-change], [data-ask-nodate], [data-ask-default], [data-ask-when],
+	[data-upd="check"], [data-upd="skip"], [data-upd="unskip"], [data-upd="auto"]
+) { display: none !important; }

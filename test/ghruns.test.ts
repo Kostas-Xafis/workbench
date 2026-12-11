@@ -22,6 +22,7 @@ import {
 	type RunsRead,
 } from "../src/ghruns";
 import { runCli } from "../src/cli";
+import { askerOf } from "../src/people";
 import { freshDb } from "./helpers";
 
 const T0 = Date.parse("2026-12-10T13:30:00Z");
@@ -338,7 +339,7 @@ describe("GET /api/jobs and wb jobs", () => {
 			loopback: () => true,
 			localRead: () => true,
 			boardOnly: () => true,
-			gate: { check: () => null, device: () => null, token: () => "" } as any,
+			gate: { check: () => null, device: () => null, who: () => askerOf(db, null), token: () => "" } as any,
 			pairing: { current: () => null } as any,
 			pairUrls: () => [],
 			cookie: () => "",

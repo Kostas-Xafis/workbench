@@ -323,16 +323,20 @@ export function sinceMs(since: string | null | undefined, now = Date.now()): num
  * Every device's jobs: the running ones (newest first), then those that finished since `since` (default: the last
  * 24 hours; newest first, at most `recent` per device). Devices with a running job first, then by name.
  */
-export function jobsView(db: Db, o: { since?: string | null; recent?: number; now?: number } = {}): JobsView {
+export function jobsView(db: Db, o: { since?: string | null; recent?: number; now?: number; projects?: Set<string> | null } = {}): JobsView {
 	const now = o.now ?? Date.now();
 	const since = sinceMs(o.since, now);
 	const limit = o.recent ?? RECENT_PER_DEVICE;
-	const running = db.query("SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at DESC, id DESC").all() as Row[];
+	// Someone who sees only some projects (people.ts): their jobs, before each computer's newest are taken, so what's
+	// cut can't be counted.
+	const only = o.projects ? "AND project IN (SELECT value FROM json_each($projects))" : "";
+	const scope: Record<string, string> = o.projects ? { projects: JSON.stringify([...o.projects]) } : {};
+	const running = db.query(`SELECT * FROM jobs WHERE status = 'running' ${only} ORDER BY started_at DESC, id DESC`).all(scope) as Row[];
 	const recent = db
 		.query(
-			"SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ended_at DESC, id DESC) AS k FROM jobs WHERE status != 'running' AND ended_at >= ?) WHERE k <= ? ORDER BY ended_at DESC, id DESC",
+			`SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ended_at DESC, id DESC) AS k FROM jobs WHERE status != 'running' AND ended_at >= $since ${only}) WHERE k <= $limit ORDER BY ended_at DESC, id DESC`,
 		)
-		.all(dbTime(since), limit) as Row[];
+		.all({ since: dbTime(since), limit, ...scope }) as Row[];
 	const by = new Map<string, JobsView["devices"][number]>();
 	const of = (d: string) => by.get(d) ?? (by.set(d, { device: d, running: [], recent: [] }), by.get(d)!);
 	for (const r of running) of(r.device).running.push(jobOf(db, r, now));

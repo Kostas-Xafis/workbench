@@ -32,7 +32,7 @@ describe("pairing codes", () => {
 		const { code } = p.open();
 		expect(p.redeem(` ${code.toLowerCase().replace("-", " ")} `, "10.0.0.2")).toBe(true);
 		expect(p.current()).toBeNull();
-		expect(() => p.redeem(code, "10.0.0.2")).toThrow(/No pairing code is open.*Settings → Data/);
+		expect(() => p.redeem(code, "10.0.0.2")).toThrow(/No pairing code is open.*Settings → People/);
 	});
 
 	test("expires after 10 minutes", () => {
@@ -384,6 +384,29 @@ describe("the gate", () => {
 		expect((await call(LOCAL, "/api/devices", { method: "DELETE", ...asJson({}) })).json().devices).toEqual([]);
 		expect((await call("127.0.0.5", "/api/items", { headers: a })).status).toBe(401);
 		expect((await call("127.0.0.6", "/api/items", { headers: b })).status).toBe(401);
+	});
+
+	test("a phone paired for someone new is theirs, and what it writes says their name", async () => {
+		// Her phone sees the projects of the organization she's given: the item's.
+		expect((await call(LOCAL, "/api/orgs", { method: "POST", ...asJson({ name: "Acme Press" }) })).status).toBe(201);
+		expect((await call(LOCAL, "/api/projects/demo", { method: "PATCH", ...asJson({ org: "acme-press" }) })).status).toBe(200);
+		const opened = await call(LOCAL, "/api/devices/pairing", { method: "POST", ...asJson({ name: "Maria", orgs: ["acme-press"] }) });
+		expect(opened.json().pairing.for).toBe("Maria");
+		const r = await call("127.0.0.9", "/api/pair", { method: "POST", ...asJson({ code: opened.json().pairing.code, name: "Maria's phone" }) });
+		expect(r.status).toBe(201);
+		const jar = { cookie: r.setCookie[0].split(";")[0] };
+		const info = (await call(LOCAL, "/api/devices")).json();
+		const maria = info.people.find((p: { name: string }) => p.name === "Maria");
+		expect(maria.devices.map((d: { name: string }) => d.name)).toEqual(["Maria's phone"]);
+		expect(info.you).toEqual({ person: "kostas", owner: true });
+		expect((await call("127.0.0.9", `/api/items/${item}/notes`, { method: "POST", ...asJson({ text: "From Maria" }, jar) })).status).toBe(200);
+		expect((await call(LOCAL, `/api/items/${item}/notes`, { method: "POST", ...asJson({ text: "From this computer" }) })).status).toBe(200);
+		const notes = (await call(LOCAL, `/api/items/${item}`)).json().notes.map((n: { author: string; text: string }) => `${n.author}: ${n.text}`);
+		expect(notes).toContain("Maria: From Maria");
+		expect(notes).toContain("kostas: From this computer");
+		// Removing her removes her phone at once.
+		expect((await call(LOCAL, `/api/people/${maria.id}`, { method: "DELETE", ...asJson({}) })).status).toBe(200);
+		expect((await call("127.0.0.9", "/api/items", { headers: jar })).status).toBe(401);
 	});
 
 	test("rate limit: an address with too many wrong codes has to wait", async () => {

@@ -10,7 +10,7 @@ import { addItem, getItem, type Db, type Item, type ItemPatch } from "./db";
 import { capRefusal, DEFAULT_KINDS, deadlineText, wayOut } from "./asks";
 import { checkBrief } from "./brief";
 import { addImage, type Prepared } from "./images";
-import { waitOn } from "./links";
+import { linkRefusal, waitOn } from "./links";
 import { ASKING_KINDS, similarRulings } from "./rulings";
 import { ownerFor, yourName } from "./settings";
 
@@ -70,6 +70,9 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 		if (b.status === "done" || b.status === "dropped") throw new Refusal(`wb-${b.ref} is ${b.status}: it can't wait on anything`);
 		if (waitsOn.includes(f.blocks)) throw new Refusal(`the new item can't both wait on wb-${b.ref} and block it`);
 	}
+	// What it would wait on, checked before it's filed: a refused link files nothing.
+	const no = linkRefusal(db, 0, waitsOn, f.author) || (f.blocks !== undefined ? linkRefusal(db, f.blocks, [], f.author) : "");
+	if (no) throw new Refusal(no);
 	const images = f.images ? await f.images.read() : [];
 	const id = addItem(db, { ...item, kind }, f.author);
 	for (const m of images) addImage(db, id, m.image, m.caption, f.author);

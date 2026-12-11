@@ -1,8 +1,9 @@
 /**
  * Organizations: the GitHub model, your own projects and the organizations you work for on one board. An organization
  * is a name and a place in the board's order; a project is in one (`projects.org`, its slug) or in none, which the
- * board calls Personal ('' in the data). Nothing else hangs on it: every device on the board sees every organization,
- * and removing one only puts its projects back in Personal.
+ * board calls Personal ('' in the data). The owner sees every organization; a member (people.ts) sees only the ones
+ * they're given (people_orgs), and never Personal. Removing one puts its projects back in Personal and takes it from
+ * every member.
  *
  * Before organizations, a board had one name (the setting `org`). The first open of the database after the update
  * makes it an organization of its own, with no projects in it, and clears the setting (migrateOrgSetting).
@@ -127,6 +128,8 @@ export function removeOrg(db: Db, slug: string): number {
 	let moved = 0;
 	db.transaction(() => {
 		moved = db.query("UPDATE projects SET org = '' WHERE org = ?").run(slug).changes;
+		// Out of every member's organizations (people.ts): its projects are Personal now, which members never see.
+		db.query("DELETE FROM people_orgs WHERE org = ?").run(slug);
 		db.query("DELETE FROM orgs WHERE slug = ?").run(slug);
 	})();
 	return moved;

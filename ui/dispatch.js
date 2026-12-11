@@ -289,7 +289,8 @@ function headHtml(item, r, list) {
 /* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
    saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
 function choiceHtml(item) {
-	if (!runs.info?.starts || !item?.id) return "";
+	// A member's device: agents are the owner's to start and steer (access.ts), so no picker, no buttons.
+	if (MEMBER || !runs.info?.starts || !item?.id) return "";
 	const own = hasOwnChoice(item);
 	const now = choiceText((k) => itemChoice(item, k));
 	// Named for what it answers: which agent works this item.
@@ -309,6 +310,7 @@ function choiceHtml(item) {
 	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
+	if (MEMBER) return "";
 	const b = [];
 	const live = r && !r.ended_at;
 	if (live) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);
@@ -343,21 +345,29 @@ function actsHtml(item, r) {
 const canExplain = (i) => !!i?.id && OPEN.includes(i.status) && !runLive(i);
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
+/** A member wrote or changed it (or what it waits on): nothing starts an agent on it by itself, and the owner sees why,
+ *  with OK for agents (people.ts, dispatch.ts memberWrote). */
+const memberWho = (item) => item?.member_wrote ?? item?.member_touched ?? "";
+function memberLine(item) {
+	const who = memberWho(item);
+	if (!who || !OWNER) return "";
+	return `<div class="run-member"><span>${esc(who)} wrote or changed this. Agents wait for you to start it.</span><button type="button" class="ghost sm" data-agents-ok title="What ${esc(who)} wrote may reach an agent: autopilot and unblocked work may start one on it by themselves again">OK for agents</button></div>`;
+}
 /** The run box for an item, as HTML ("" when there's no run and nothing to start). */
 function runPanel(item) {
 	if (!item?.id) return "";
 	const r = runOf(item);
 	if (!r) {
-		if (!runs.info?.on || !canExplain(item)) return "";
+		if (!runs.info?.on || !canExplain(item)) return memberLine(item) ? `<div class="run-box">${memberLine(item)}</div>` : "";
 		const why = restartWhy(item), kind = restartKind(item);
 		const explains = "Explain this changes nothing: an agent writes here what the item is, where it stands and what it asks of you.";
 		const hint = kind === "take" ? `Run with an agent makes it the agent's task and starts Claude Code on it in ${runFolder(item)}. ${explains}`
 			: kind ? `Run starts Claude Code on it in ${runFolder(item)}, headless: it reads the item, works it, and finishes it or files what it needs from you and waits. ${explains}`
 			: explains;
-		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || hint)}</p></div>`;
+		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${memberLine(item)}${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || hint)}</p></div>`;
 	}
 	const list = runsOf(item);
-	return `<div class="run-box">${headHtml(item, r, list)}
+	return `<div class="run-box">${memberLine(item)}${headHtml(item, r, list)}
 		${r.error ? `<p class="run-err">${esc(r.error)}</p>` : ""}
 		${r.refused ? `<p class="run-err">Its permissions refused ${esc(r.refused)}. What a run may do is in Settings → Agents → The command.</p>` : ""}
 		${feedHtml(r)}${runQueuedHtml(r)}${runPermsHtml(r)}${choiceHtml(item)}${actsHtml(item, r)}</div>`;
@@ -501,6 +511,15 @@ async function runPanelClick(e, p) {
 	const pick = q("[data-run-pick]");
 	if (pick) { runView.sel = Number(pick.dataset.runPick); runPanelDraw(); return runPanelPoll(p); }
 	if (q("[data-run-all]")) { runView.all.add(runOf(p.item)?.id); return runPanelDraw(); }
+	if (q("[data-agents-ok]")) {
+		try {
+			Object.assign(p.item, await api(`/api/items/${p.item.id}/agents-ok`, { method: "POST", body: "{}" }));
+			p.item.member_wrote = "";
+			toast("OK for agents");
+		} catch (err) { toast(err.message); }
+		if (typeof readerRedraw === "function") readerRedraw(p.item.id);
+		return runPanelDraw();
+	}
 	const copy = q("[data-run-copy]");
 	if (copy) {
 		toast((await copyText(copy.dataset.runCopy)) ? "Copied: paste it in a terminal on the computer it ran on" : `Couldn't copy it: ${copy.dataset.runCopy}`);

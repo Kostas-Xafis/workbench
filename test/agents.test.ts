@@ -13,6 +13,7 @@ import { mcpHttp } from "../src/mcp";
 import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
 import { updateSettings } from "../src/settings";
+import { askerOf } from "../src/people";
 import { freshDb } from "./helpers";
 
 const dir = mkdtempSync(join(process.env.WB_TEST_DIR!, "agents-"));
@@ -545,7 +546,7 @@ describe("Merge it: a run that lands a done item's branch", () => {
 			loopback: () => true,
 			localRead: () => true,
 			boardOnly: () => true,
-			gate: { check: () => null, device: () => null, token: () => "" } as any,
+			gate: { check: () => null, device: () => null, who: () => askerOf(db, null), token: () => "" } as any,
 			pairing: { current: () => null } as any,
 			pairUrls: () => [],
 			cookie: () => "",

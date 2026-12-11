@@ -139,7 +139,8 @@ async function loadLinks() {
 	redraw();
 }
 async function loadSources() {
-	const sources = await api("/api/sources");
+	// Data sources are the owner's (a member's device is refused them): none to offer here.
+	const sources = MEMBER ? [] : await api("/api/sources");
 	if (JSON.stringify(sources) === JSON.stringify(state.sources)) return;
 	state.sources = sources;
 	redraw();
@@ -158,6 +159,7 @@ let currentLink = null;
 function setOptions(sel, values) { sel.innerHTML = values.map((v) => `<option value="${esc(v.value ?? v)}">${esc(v.label ?? v)}</option>`).join(""); }
 
 function openLink(link) {
+	if (MEMBER) return; // the owner's to write (access.ts)
 	currentLink = link;
 	setOptions(linkForm.project, [{ value: "", label: "Every project" }, ...state.projects.map((p) => ({ value: p.slug, label: p.name }))]);
 	linkForm.label.value = link.label ?? "";

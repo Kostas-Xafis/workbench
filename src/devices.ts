@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import type { Server } from "bun";
 import type { Db } from "./db";
+import { askerOf, OWNER_ID, type Asker } from "./people";
 
 export type Device = {
 	id: string;
@@ -16,6 +17,8 @@ export type Device = {
 	last_seen_at: string | null;
 	last_ip: string;
 	user_agent: string;
+	/** Whose it is (people.ts): a person's id, "kostas" for the owner. */
+	person: string;
 };
 
 export function createDeviceTables(db: Db) {
@@ -26,11 +29,15 @@ export function createDeviceTables(db: Db) {
 		paired_at TEXT NOT NULL DEFAULT (datetime('now')),
 		last_seen_at TEXT,
 		last_ip TEXT NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT ''
+		user_agent TEXT NOT NULL DEFAULT '',
+		person TEXT NOT NULL DEFAULT 'kostas'
 	)`);
+	// Devices paired before people (people.ts) are the owner's.
+	if (!(db.query("PRAGMA table_info(devices)").all() as { name: string }[]).some((c) => c.name === "person"))
+		db.run("ALTER TABLE devices ADD COLUMN person TEXT NOT NULL DEFAULT 'kostas'");
 }
 
-const COLS = "id, name, paired_at, last_seen_at, last_ip, user_agent";
+const COLS = "id, name, paired_at, last_seen_at, last_ip, user_agent, person";
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 /** Uniform picks from `alphabet` (no modulo bias). */
 function randomChars(alphabet: string, n: number) {
@@ -54,19 +61,20 @@ export function removeAllDevices(db: Db, keep = ""): number {
 	return db.query("DELETE FROM devices WHERE id != ?").run(keep).changes;
 }
 
-/** A new device and its token. The token is returned once, here, and never stored. */
-export function addDevice(db: Db, { name, ip = "", ua = "" }: { name: string; ip?: string; ua?: string }) {
+/** A new device and its token, for `person` (the owner unless said). The token is returned once, here, and never stored. */
+export function addDevice(db: Db, { name, ip = "", ua = "", person = OWNER_ID }: { name: string; ip?: string; ua?: string; person?: string }) {
 	const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 	let id = "";
 	do id = randomChars("23456789abcdefghjkmnpqrstuvwxyz", 4);
 	while (db.query("SELECT 1 FROM devices WHERE id = ?").get(id));
 	const clean = name.replace(/\s+/g, " ").trim().slice(0, 60) || deviceName(ua);
-	db.query("INSERT INTO devices (id, name, token_hash, last_seen_at, last_ip, user_agent) VALUES (?, ?, ?, datetime('now'), ?, ?)").run(
+	db.query("INSERT INTO devices (id, name, token_hash, last_seen_at, last_ip, user_agent, person) VALUES (?, ?, ?, datetime('now'), ?, ?, ?)").run(
 		id,
 		clean,
 		hash(token),
 		ip,
 		ua.slice(0, 300),
+		person,
 	);
 	return { device: db.query(`SELECT ${COLS} FROM devices WHERE id = ?`).get(id) as Device, token };
 }
@@ -103,7 +111,19 @@ const normalCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
  * The one open pairing code (a new one replaces it), kept in the server's memory unless given a store (the cloud
  * board keeps it in its database): on a computer, a restart closes it. `now` is passed in so tests can move the clock.
  */
-export type OpenCode = { value: string; expires: number; wrong: number };
+export type OpenCode = {
+	value: string;
+	expires: number;
+	wrong: number;
+	/** Whose device it adds (people.ts): a person's id, or '' with `person_name` for someone new; '' and '' for the owner. */
+	person?: string;
+	person_name?: string;
+	/** For someone new: the organizations they see once it's used, comma-separated slugs. */
+	person_orgs?: string;
+};
+/** Who a code adds a device for: someone on the board (their id), or a new person (their name, and the organizations
+ * they'll see). Neither: the owner. */
+export type PairFor = { person?: string; name?: string; orgs?: string[] };
 
 export class Pairing {
 	private held: OpenCode | null = null;
@@ -123,9 +143,21 @@ export class Pairing {
 		else this.held = c;
 	}
 
-	open(now = Date.now()) {
-		this.code = { value: randomChars(CODE_ALPHABET, 8), expires: now + CODE_MINUTES * 60e3, wrong: 0 };
+	open(now = Date.now(), forWho: PairFor = {}) {
+		this.code = {
+			value: randomChars(CODE_ALPHABET, 8),
+			expires: now + CODE_MINUTES * 60e3,
+			wrong: 0,
+			person: forWho.person ?? "",
+			person_name: forWho.name ?? "",
+			person_orgs: (forWho.orgs ?? []).join(","),
+		};
 		return { code: showCode(this.code.value), expires: this.code.expires };
+	}
+	/** Who the open code adds a device for, or null when none is open. */
+	openFor(now = Date.now()): PairFor | null {
+		if (!this.current(now) || !this.code) return null;
+		return { person: this.code.person ?? "", name: this.code.person_name ?? "", orgs: splitOrgs(this.code.person_orgs) };
 	}
 	close() {
 		this.code = null;
@@ -147,6 +179,11 @@ export class Pairing {
 	 * an Error that says why. Too many wrong ones from one address make it wait; too many in all close the code.
 	 */
 	redeem(input: string, ip: string, now = Date.now()): true {
+		this.take(input, ip, now);
+		return true;
+	}
+	/** redeem(), and who the code was for. */
+	take(input: string, ip: string, now = Date.now()): PairFor {
 		const misses = this.recent(ip, now);
 		if (misses.length >= TRIES_PER_ADDRESS)
 			throw Object.assign(new Error("Too many wrong codes from this phone. Wait 10 minutes, then try again."), { status: 429 });
@@ -156,7 +193,7 @@ export class Pairing {
 			return Object.assign(new Error(msg), { status: 400 });
 		};
 		const open = this.current(now);
-		if (!open || !this.code) throw fail("No pairing code is open. On the computer, open Settings → Data and click Pair a phone.");
+		if (!open || !this.code) throw fail("No pairing code is open. On the computer, open Settings → People and click Pair a phone.");
 		const given = normalCode(input);
 		const want = this.code.value;
 		if (given.length !== want.length || !timingSafe(given, want)) {
@@ -169,11 +206,14 @@ export class Pairing {
 			}
 			throw fail("That code is wrong, or it has expired. Check it on the computer.");
 		}
+		const forWho = { person: this.code.person ?? "", name: this.code.person_name ?? "", orgs: splitOrgs(this.code.person_orgs) };
 		this.code = null;
 		this.misses.delete(ip);
-		return true;
+		return forWho;
 	}
 }
+
+const splitOrgs = (s: string | undefined) => (s ? s.split(",").filter(Boolean) : []);
 
 function timingSafe(a: string, b: string) {
 	let d = 0;
@@ -217,7 +257,7 @@ export function phoneGate(
 		open,
 		cookie,
 		bearer = false,
-		unpaired = "This phone isn't paired with the board. On the computer, open Settings → Data and click Pair a phone.",
+		unpaired = "This phone isn't paired with the board. On the computer, open Settings → People and click Pair a phone.",
 	}: { port: number; loopback: (req: Request, srv: Server<unknown>) => boolean; open: string[]; cookie?: string; bearer?: boolean; unpaired?: string },
 ) {
 	const seen = new Map<string, number>();
@@ -257,6 +297,19 @@ export function phoneGate(
 
 	const wrap = (h: AnyHandler): AnyHandler => (req, srv) => check(req, srv) ?? h(req, srv);
 
+	/**
+	 * WHO ASKS: the person behind a request (people.ts), resolved here, once per request, for every route of the board
+	 * on a computer and of the cloud board. This computer itself (loopback) is the owner; a device is its person's.
+	 * What a person may see or do beyond the owner-only checks (stage two: the organizations a member is in) is to
+	 * hang on what this returns.
+	 */
+	const asked = new WeakMap<Request, Asker>();
+	const who = (req: Request, srv: Server<unknown>): Asker => {
+		let a = asked.get(req);
+		if (!a) asked.set(req, (a = askerOf(db, loopback(req, srv) ? null : device(req, srv))));
+		return a;
+	};
+
 	/** Every route of the server, wrapped. A route value the gate can't wrap stops the server from starting. */
 	function routes<R extends string>(all: Bun.Serve.Routes<unknown, R>): Bun.Serve.Routes<unknown, R> {
 		const out: Record<string, unknown> = {};
@@ -273,5 +326,5 @@ export function phoneGate(
 		return out as Bun.Serve.Routes<unknown, R>;
 	}
 
-	return { check, device, routes, wrap, token: (req: Request) => cookieValue(req, name) };
+	return { check, device, who, routes, wrap, token: (req: Request) => cookieValue(req, name) };
 }

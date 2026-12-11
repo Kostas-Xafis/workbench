@@ -29,6 +29,7 @@ import {
 	itemOptions,
 	KINDS,
 	listItems,
+	memberLine,
 	listLinks,
 	listReports,
 	open,
@@ -100,7 +101,7 @@ import {
 	type TrackerPatch,
 } from "./trackers";
 import { briefText } from "./today";
-import { latestRun, runLine } from "./dispatch";
+import { latestRun, memberWrote, runLine } from "./dispatch";
 import { askPermission, permissionResult, waitPermission } from "./live";
 import { FILE_MINUTES, getForAgent, getReply, listForAgent, listReply, type Delivery } from "./vaultask";
 import { endJob, startJob, thisComputer, updateJob, type Job } from "./jobs";
@@ -357,7 +358,7 @@ function itemLine(c: Conn, i: Item, withProject: boolean) {
 		i.area ? `(${i.area})` : "",
 	].filter(Boolean);
 	const due = OPEN.includes(i.status) && i.owner === "kostas" ? deadlineText(i) : "";
-	const extra = [i.goal_id != null && `goal: ${goalTitle(c.db, i.goal_id)}`, i.branch && `branch ${i.branch}`, i.answer && `answered: ${i.answer}`, due, i.image_count && `${i.image_count} image${i.image_count > 1 ? "s" : ""}`, i.unblocks && `unblocks ${i.unblocks}`, i.stale && staleLabel(i.stale)].filter(Boolean).join(" · ");
+	const extra = [i.member_touched && `(${memberLine(i.member_touched)})`, i.goal_id != null && `goal: ${goalTitle(c.db, i.goal_id)}`, i.branch && `branch ${i.branch}`, i.answer && `answered: ${i.answer}`, due, i.image_count && `${i.image_count} image${i.image_count > 1 ? "s" : ""}`, i.unblocks && `unblocks ${i.unblocks}`, i.stale && staleLabel(i.stale)].filter(Boolean).join(" · ");
 	return `${bits.join(" ")}: ${i.title}${extra ? ` · ${extra}` : ""}`;
 }
 
@@ -383,6 +384,9 @@ function itemText(c: Conn, i: NonNullable<ReturnType<typeof getItem>>) {
 		`wb-${i.ref}: ${i.title}`,
 		`${i.project} · ${i.kind} · for ${WHO(c, i.owner)} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
 	];
+	// A member wrote or changed it, or what it waits on: the agent reads it as their request (people.ts).
+	const member = memberWrote(c.db, i.id);
+	if (member) lines.push(`(${memberLine(member)})`);
 	if (i.stale) lines.push(`stale: ${staleLabel(i.stale)} (since ${i.stale.since})`);
 	if (i.branch || i.session) lines.push([i.branch && `branch ${i.branch}`, i.session && `session ${i.session}`].filter(Boolean).join(" · "));
 	if (i.goal_id != null) lines.push(`goal: #${i.goal_id} ${goalTitle(c.db, i.goal_id)}`);
@@ -419,6 +423,7 @@ const itemJson = (i: Item) => ({
 	priority: i.priority,
 	rank: i.rank ?? undefined,
 	area: i.area || undefined,
+	member: i.member_touched ? memberLine(i.member_touched) : undefined,
 	branch: i.branch || undefined,
 	session: i.session || undefined,
 	options: itemOptions(i).length ? itemOptions(i) : undefined,

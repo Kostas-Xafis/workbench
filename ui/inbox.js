@@ -257,6 +257,8 @@ function ibEmptyText() {
 	return { title, text, go };
 }
 function ibEmptyHtml() {
+	// A member with no organization sees no project at all: say why, once.
+	if (MEMBER && !state.orgs.length) return `<div class="ib-empty" role="presentation">${emptyState("No projects yet", `${setting("name") || "The owner"} hasn't given you an organization yet. Its projects show here once they do.`, "")}</div>`;
 	const { title, text, go } = ibEmptyText();
 	return `<div class="ib-empty" role="presentation">${emptyState(title, text, go)}</div>`;
 }
