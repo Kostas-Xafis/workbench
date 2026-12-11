@@ -44,6 +44,8 @@ hooks.readerProps.push({
 	order: 90,
 	html(i) {
 		if (!askShows(i)) return "";
+		// A member reads it: what goes ahead by itself is the owner's to set (access.ts).
+		if (MEMBER) return readerProp("If you say nothing", `<span class="rd-text">${esc(askDefaultText(i) || "Nothing: it waits")}${i.decide_by ? ` · ${esc(localDate(parseTime(i.decide_by)))}` : ""}</span>`);
 		const options = i.kind === "decision" && i.pick !== "many" ? optionsOf(i) : [];
 		const what = options.length
 			? `<select class="rd-val" data-ask-default aria-label="If you say nothing">${[["", "Nothing: it waits"], ...options.map((o) => [o, o])].map(([v, l]) => `<option value="${esc(v)}"${v === (i.default_answer || "") ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`

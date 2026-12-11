@@ -154,10 +154,14 @@ export const getRun = (db: Db, id: number) => {
 	const r = db.query(`SELECT ${COLS} FROM ${FROM} WHERE r.id = ?`).get(id) as Run | null;
 	return r ? withLink(r) : undefined;
 };
-/** The newest first; `item` for one item's. */
-export function listRuns(db: Db, { item, limit = 20 }: { item?: number; limit?: number } = {}): Run[] {
+/** The newest first; `item` for one item's; `projects` for someone who sees only those (scoped before the limit, so
+ * what's cut can't be counted). */
+export function listRuns(db: Db, { item, limit = 20, projects }: { item?: number; limit?: number; projects?: Set<string> | null } = {}): Run[] {
+	const where = [item ? "r.item_id = $item" : "", projects ? `r.project IN (SELECT value FROM json_each($projects))` : ""].filter(Boolean);
 	return (
-		db.query(`SELECT ${COLS} FROM ${FROM} ${item ? "WHERE r.item_id = $item" : ""} ORDER BY r.id DESC LIMIT $limit`).all({ limit, ...(item ? { item } : {}) }) as Run[]
+		db
+			.query(`SELECT ${COLS} FROM ${FROM} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY r.id DESC LIMIT $limit`)
+			.all({ limit, ...(item ? { item } : {}), ...(projects ? { projects: JSON.stringify([...projects]) } : {}) }) as Run[]
 	).map(withLink);
 }
 /** The newest run that worked on the item (or merged it). An explanation isn't one: it says nothing of how the work
@@ -1890,7 +1894,7 @@ export async function sendUnblocked(db: Db, now = new Date()): Promise<Run[]> {
 /* ---------- What the board shows ---------- */
 
 /** Settings → Agents and the board: the limits, what's used of them, whether `from` may start one, recent runs. */
-export async function runsInfo(db: Db, from: From | null) {
+export async function runsInfo(db: Db, from: From | null, projects?: Set<string> | null) {
 	const l = limits(db);
 	const active = running(db);
 	const today = startedToday(db).length;
@@ -1924,7 +1928,7 @@ export async function runsInfo(db: Db, from: From | null) {
 		// Tool calls waiting for your yes or no (live.ts): the Inbox and the run box show them.
 		permissions: pendingPermissions(db),
 		active: active.map(strip),
-		runs: listRuns(db, { limit: 30 }).map(strip),
+		runs: listRuns(db, { limit: 30, projects }).map(strip),
 	};
 }
 

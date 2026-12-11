@@ -66,8 +66,8 @@ import {
 	removeDevice,
 	type PairFor,
 } from "./devices";
-import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setOrgsOf, orgsOf, type Asker } from "./people";
-import { guardRoutes } from "./access";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
+import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
 import { todayData } from "./today";
@@ -81,7 +81,7 @@ import { codeLinksOf, repoStateOf } from "./git";
 import { candidateFolders, checkFolder, folderState, health } from "./health";
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
 import { getSetting, getSettings, settingDefs, updateSettings } from "./settings";
-import { addRuling, getRuling, listRulings, updateRuling } from "./rulings";
+import { addRuling, draftRuling, getRuling, listRulings, updateRuling } from "./rulings";
 import { addOrg, checkOrg, listOrgs, orgsWithProjects, pairOrgName, removeOrg, renameOrg, setOrgOrder } from "./orgs";
 import { checkNow, updateInfo } from "./updates";
 import {
@@ -871,10 +871,13 @@ export function boardRoutes(h: BoardHost) {
 				},
 			});
 		},
-		"/api/search": (req) => {
+		"/api/search": (req, srv) => {
 			const u = new URL(req.url).searchParams;
 			const q = (u.get("q") ?? "").trim();
-			return json(q ? search(db, q, u.get("project") || undefined) : { items: [], reports: [], links: [], rulings: [], goals: [] });
+			// Someone who sees only some projects: scoped before each list is cut (access.ts MemberView.scope).
+			const w = who(req, srv);
+			const scope = w.owner ? undefined : new MemberView(db, w).scope(q);
+			return json(q ? search(db, q, u.get("project") || undefined, scope) : { items: [], reports: [], links: [], rulings: [], goals: [] });
 		},
 		// Rulings, live and retired (rulings.ts): the board's sidebar part and its view.
 		"/api/rulings": {
@@ -1347,6 +1350,8 @@ export function boardRoutes(h: BoardHost) {
 					const id = itemId(req.params.id);
 					okForAgents(db, id);
 					addNote(db, id, "OK for agents: what a member wrote here may reach an agent", by(req, srv));
+					// The ruling its answer would have made, held back while it was a member's (rulings.ts).
+					if (getItem(db, id)?.kind === "decision") draftRuling(db, id, by(req, srv));
 					return json({ ...getItem(db, id), member_wrote: memberWrote(db, id) });
 				} catch (e) {
 					return fail(e);
@@ -1392,7 +1397,8 @@ export function boardRoutes(h: BoardHost) {
 			GET: async (req, srv) => {
 				const item = new URL(req.url).searchParams.get("item");
 				if (item) return json(listRuns(db, { item: itemId(item), limit: 10 }));
-				return json(await runsInfo(db, runFrom(req, srv)));
+				// Someone who sees only some projects: their runs, before the newest 30 are taken.
+				return json(await runsInfo(db, runFrom(req, srv), visibleProjects(db, who(req, srv))));
 			},
 			POST: jsonOnly(async (req, srv) => {
 				const from = runFrom(req, srv);
@@ -1653,7 +1659,7 @@ export function boardRoutes(h: BoardHost) {
 			PUT: jsonOnly(async (req, srv) => {
 				try {
 					const { result, words } = await req.json();
-					return json(saveStep(db, itemId(req.params.id), Number(req.params.n) - 1, { result: String(result ?? ""), words }, deviceOf(req, srv)));
+					return json(saveStep(db, itemId(req.params.id), Number(req.params.n) - 1, { result: String(result ?? ""), words }, deviceOf(req, srv), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}

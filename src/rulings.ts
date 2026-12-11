@@ -70,9 +70,9 @@ function cleanText(text: unknown): string {
 	return s;
 }
 
-type ItemRow = { id: number; ref: string; project: string; title: string; body: string; answer: string; updated_at: string };
+type ItemRow = { id: number; ref: string; project: string; title: string; body: string; answer: string; updated_at: string; member_touched: string };
 const itemRow = (db: Db, id: number) =>
-	db.query("SELECT id, ref, project, title, body, answer, updated_at FROM items WHERE id = ?").get(id) as ItemRow | null;
+	db.query("SELECT id, ref, project, title, body, answer, updated_at, member_touched FROM items WHERE id = ?").get(id) as ItemRow | null;
 
 /* ---------- Reading ---------- */
 
@@ -180,6 +180,9 @@ export function draftText(title: string, answer: string): string {
 export function draftRuling(db: Db, itemId: number, author = ""): Ruling | undefined {
 	const item = itemRow(db, itemId);
 	if (!item?.answer.trim()) return undefined;
+	// Agents read rulings as the owner's: none is drafted from what a member wrote until the owner says OK for
+	// agents on it (routes.ts agents-ok drafts it then).
+	if (item.member_touched) return undefined;
 	const had = answerRuling(db, itemId);
 	if (had && had.from_answer === item.answer) return had;
 	const text = draftText(item.title, item.answer);

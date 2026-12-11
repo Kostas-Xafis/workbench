@@ -196,6 +196,7 @@ function everyOptions(current) {
 }
 
 async function editTracker(t) {
+	if (MEMBER) return; // the owner's to write (access.ts)
 	let presets;
 	try { presets = await loadPresets(); } catch (e) { return toast(e.message); }
 	trkEditing = t;

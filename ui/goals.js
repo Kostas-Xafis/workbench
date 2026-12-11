@@ -91,6 +91,7 @@ const goalForm = $("#goal-form");
 let goalEditing = null;
 
 function openGoal(g) {
+	if (MEMBER) return; // the owner's to write (access.ts)
 	goalEditing = g;
 	goalForm.reset();
 	$("#goal-heading").textContent = g ? "Edit goal" : "New goal";

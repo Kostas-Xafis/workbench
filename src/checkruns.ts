@@ -8,7 +8,7 @@
  * and finished, the outcome). The newest run of an item is its current one; a finished run stays as history until
  * the item is back to todo and someone starts again (or "Start over" on a finished run).
  */
-import { addItem, addNote, getItem, updateItem, type Db, type Item } from "./db";
+import { addItem, addNote, getItem, inheritMark, markItem, memberAuthor, updateItem, type Db, type Item } from "./db";
 import { addImage, imageData, imageInfo, removeImage, setImageCaption } from "./images";
 import { waitOn } from "./links";
 import { yourName } from "./settings";
@@ -301,7 +301,9 @@ function stepOf(db: Db, item: Item, step: number) {
 const caption = (s: Step, result: string, words: string) =>
 	`Step ${s.n}: ${firstWords(s.title)}${result === "fail" ? ` — failed${words ? `: ${words.replace(/\s+/g, " ").trim().slice(0, 160)}` : ""}` : ""}`;
 
-function saveRow(db: Db, item: Item, run: number, s: Step, patch: Partial<Row>, device: string) {
+/** Every step result is written here: by a member (`author`), the check is theirs (db.ts addNote says why). */
+function saveRow(db: Db, item: Item, run: number, s: Step, patch: Partial<Row>, device: string, author: string) {
+	markItem(db, item.id, memberAuthor(db, author));
 	const old = db.query("SELECT * FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(item.id, run, s.n - 1) as Row | null;
 	const row = { result: "", words: "", images: "[]", ...old, ...patch };
 	db.query(
@@ -312,7 +314,7 @@ function saveRow(db: Db, item: Item, run: number, s: Step, patch: Partial<Row>, 
 }
 
 /** Records pass or fail (or "" to clear) with a few words. A fail needs the words or a photo: a bug needs something to go on. */
-export function saveStep(db: Db, id: number, step: number, input: { result: string; words?: string }, device = ""): RunState {
+export function saveStep(db: Db, id: number, step: number, input: { result: string; words?: string }, device = "", author = "kostas"): RunState {
 	const item = checkItem(db, id);
 	if (item.status === "done" || item.status === "dropped") throw new Error(`wb-${item.ref} is ${item.status}`);
 	const { s } = stepOf(db, item, step);
@@ -323,7 +325,7 @@ export function saveStep(db: Db, id: number, step: number, input: { result: stri
 	const old = db.query("SELECT images FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(id, log.run, step) as { images: string } | null;
 	const imgs = idList(old?.images ?? "[]");
 	if (input.result === "fail" && !words && !imgs.length) throw new Error("Say what went wrong, or add a photo");
-	saveRow(db, item, log.run, s, { result: input.result, words }, device);
+	saveRow(db, item, log.run, s, { result: input.result, words }, device, author);
 	// The photos say how the step went.
 	for (const m of imgs) {
 		if (imageInfo(db, m)) setImageCaption(db, m, caption(s, input.result, words), "kostas");
@@ -340,7 +342,7 @@ export function addStepPhoto(db: Db, id: number, step: number, image: Parameters
 	if (log.finished_at) throw new Error("this run is finished: start over to run it again");
 	const row = db.query("SELECT result, words, images FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(id, log.run, step) as Pick<Row, "result" | "words" | "images"> | null;
 	const imgId = addImage(db, id, image, caption(s, row?.result ?? "", row?.words ?? ""), author);
-	saveRow(db, item, log.run, s, { images: JSON.stringify([...idList(row?.images ?? "[]"), imgId]) }, device);
+	saveRow(db, item, log.run, s, { images: JSON.stringify([...idList(row?.images ?? "[]"), imgId]) }, device, author);
 	return runState(db, id);
 }
 
@@ -350,7 +352,7 @@ export function removeStepPhoto(db: Db, id: number, step: number, imageId: numbe
 	const row = log && (db.query("SELECT images FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(id, log.run, step) as { images: string } | null);
 	if (!log || log.finished_at || !row || !idList(row.images).includes(imageId)) throw new Error("that photo isn't on this step");
 	const { s } = stepOf(db, item, step);
-	saveRow(db, item, log.run, s, { images: JSON.stringify(idList(row.images).filter((x) => x !== imageId)) }, "");
+	saveRow(db, item, log.run, s, { images: JSON.stringify(idList(row.images).filter((x) => x !== imageId)) }, "", author);
 	removeImage(db, imageId, author);
 	return runState(db, id);
 }
@@ -419,6 +421,8 @@ export function finishRun(db: Db, id: number, device = "", author = "kostas"): R
 				},
 				author,
 			);
+			// The bug carries the check's words, and the steps' (perhaps a member's): it's marked as the check is.
+			inheritMark(db, id, bugId);
 			for (const m of idList(r.images)) {
 				const img = imageInfo(db, m);
 				const data = img && imageData(db, m);

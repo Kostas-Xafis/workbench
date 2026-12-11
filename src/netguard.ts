@@ -38,15 +38,38 @@ export function badIp(ip: string): string | null {
 		return null;
 	}
 	if (!a.includes(":")) return null;
-	const mapped = /^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/.exec(a);
-	if (mapped) return badIp(mapped[1]);
-	const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
-	if (hex) {
-		const n = (parseInt(hex[1], 16) << 16) | parseInt(hex[2], 16);
-		return badIp([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."));
-	}
-	if (a === "::" || a === "::1" || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a)) return `${a} is a local or private address`;
+	const g = v6(a);
+	if (!g) return `${a} isn't an address the board reads`;
+	const bad = `${a} is a local or private address`;
+	// IPv4 inside IPv6 (compatible ::a.b.c.d, mapped ::ffff:, translated ::ffff:0:, NAT64 64:ff9b::/96 and
+	// 64:ff9b:1::/48, 6to4 2002::/16, Teredo 2001::/32): refused outright, whatever the IPv4 in it.
+	if (g.slice(0, 5).every((x) => x === 0)) return bad; // ::/80: ::, ::1, ::a.b.c.d, ::ffff:a.b.c.d
+	if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff) return bad; // ::ffff:0:a.b.c.d
+	if (g[0] === 0x64 && g[1] === 0xff9b) return bad;
+	if (g[0] === 0x2002 || (g[0] === 0x2001 && g[1] === 0)) return bad;
+	if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00) return bad;
 	return null;
+}
+
+/** An IPv6 address as its 8 groups, or null when it isn't one. */
+function v6(a: string): number[] | null {
+	let s = a.split("%")[0];
+	const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+	if (tail) {
+		const p = v4(tail[1]);
+		if (!p) return null;
+		s = s.slice(0, -tail[1].length) + `${((p[0] << 8) | p[1]).toString(16)}:${((p[2] << 8) | p[3]).toString(16)}`;
+	}
+	const halves = s.split("::");
+	if (halves.length > 2) return null;
+	const part = (h: string) => (h ? h.split(":") : []);
+	const head = part(halves[0]);
+	const rest = halves.length === 2 ? part(halves[1]) : [];
+	const fill = halves.length === 2 ? 8 - head.length - rest.length : 0;
+	if (fill < 0 || (halves.length === 1 && head.length !== 8)) return null;
+	const all = [...head, ...Array(fill).fill("0"), ...rest];
+	if (all.length !== 8 || !all.every((x) => /^[0-9a-f]{1,4}$/.test(x))) return null;
+	return all.map((x) => parseInt(x, 16));
 }
 
 /** This computer's own addresses (none where there are no interfaces to read: the Worker). */
@@ -71,7 +94,8 @@ async function resolve(host: string): Promise<string[] | null> {
 /** Why the board won't fetch this address, or null when it may. */
 export async function refusal(url: URL): Promise<string | null> {
 	if (url.protocol !== "http:" && url.protocol !== "https:") return "only http and https addresses";
-	const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+	// "localhost." is localhost: a name's trailing dot goes.
+	const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
 	if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return `${host || "no host"} is this computer or its network`;
 	if (own.has(host) || own.has(url.host.toLowerCase())) return "that's the board itself";
 	const literal = badIp(host);

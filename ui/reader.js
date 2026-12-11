@@ -78,7 +78,8 @@ const RD_PROPS = [
 	{ order: 40, html: (i) => readerProp("Priority", rdSelect("priority", RD_PRIORITY, i.priority, "Priority")) },
 	{ order: 50, html: (i) => readerProp("Project", rdSelect("project", state.allProjects.filter((p) => !p.archived_at || p.slug === i.project).map((p) => [p.slug, p.name]), i.project, "Project")) },
 	{ order: 60, html: (i, r) => r.compose ? "" : readerProp("Area", rdInput("area", i.area, "Area", ' list="areas"')) },
-	{ order: 70, html: (i, r) => r.compose ? "" : readerProp("Branch", rdInput("branch", i.branch, "Branch")) },
+	// The branch is what Merge it merges, the session what an agent resumes: a member reads them (access.ts).
+	{ order: 70, html: (i, r) => r.compose ? "" : readerProp("Branch", MEMBER ? esc(i.branch || "—") : rdInput("branch", i.branch, "Branch")) },
 	{ order: 80, html: (i, r) => {
 		if (r.compose) return "";
 		// The server's link (a Claude Code or a Desktop session, dispatch.ts desktopLink), opened by the page itself.
@@ -87,7 +88,7 @@ const RD_PROPS = [
 		const run = !i.session && typeof runsOf === "function" ? runsOf(i).find((x) => x.session) : null;
 		const href = i.desktop || sessionHref(i.session || "") || run?.desktop || "";
 		const more = run ? ` title="${esc(`From its run of ${ago(run.started_at)}`)}"` : "";
-		return readerProp("Session", rdInput("session", i.session, "Session", more, run?.session) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
+		return readerProp("Session", (MEMBER ? esc(i.session || "—") : rdInput("session", i.session, "Session", more, run?.session)) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
 	} },
 	// A decision's choices, one per line.
 	{ order: 85, html: (i) => i.kind !== "decision" ? "" : readerProp("Choices", `<textarea class="rd-val" data-field="options" rows="${Math.max(2, optionsOf(i).length)}" placeholder="One per line" aria-label="Choices, one per line">${esc(optionsOf(i).join("\n"))}</textarea>`) },

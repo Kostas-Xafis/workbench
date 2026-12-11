@@ -34,6 +34,7 @@ import {
 	type Item,
 	type ItemPatch,
 	type Status,
+	memberLine,
 } from "./db";
 import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, type Db } from "./db";
 import { agentOrder, moveInOrder } from "./order";
@@ -63,11 +64,11 @@ import {
 	updateRuling,
 	type Ruling,
 } from "./rulings";
-import { latestRun, runLine } from "./dispatch";
+import { latestRun, memberWrote, runLine } from "./dispatch";
 import { noteAlive } from "./alive";
 import { deadlineText, defaultText, itemRecommended, resolveAsk } from "./asks";
 import { staleLabel } from "./stale";
-import { removeLinks, waitOn } from "./links";
+import { linkRefusal, removeLinks, waitOn } from "./links";
 import { addImage, imageData, imageInfo, imageSummary, prepareImage, removeImage } from "./images";
 import { askCap, askDays, dayStartHour, ownerDefaultsText, yourName } from "./settings";
 import {
@@ -90,7 +91,7 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
-import { beforeWrite, markWrites, MemberView } from "./access";
+import { MemberView } from "./access";
 import { ownerOnly, visibleProjects } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
@@ -344,18 +345,6 @@ export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
 export async function runCli(given: CliCtx): Promise<number> {
-	// A member's computer: what it writes is marked as theirs (access.ts markWrites), so no agent starts on it by itself.
-	if (!given.who || given.who.owner) return runCliAs(given);
-	const before = beforeWrite(given.db);
-	const code = await runCliAs(given);
-	if (code === 0) {
-		const at = ITEM_ARG[given.args[0]];
-		markWrites(given.db, given.who, before, [at === undefined ? undefined : resolveItem(given.db, given.args[at] ?? "")]);
-	}
-	return code;
-}
-
-async function runCliAs(given: CliCtx): Promise<number> {
 	// A member's computer: everything it prints goes through what they may see (access.ts), errors too.
 	const view = given.who && !given.who.owner ? new MemberView(given.db, given.who) : null;
 	const ctx: CliCtx = view ? { ...given, out: (l) => given.out(view.text(l)), err: (l) => given.err(view.error(l, JSON.stringify([given.args, given.o]))) } : given;
@@ -446,7 +435,7 @@ async function runCliAs(given: CliCtx): Promise<number> {
 			who,
 			KIND_MARK[i.kind].padEnd(6),
 			showProject ? i.project.padEnd(12) : "",
-			`${status}${i.title}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
+			`${status}${i.title}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
 			where ? ` ${where}` : "",
 			i.stale ? ` ⚠ ${staleLabel(i.stale)}` : "",
 		]
@@ -472,6 +461,9 @@ async function runCliAs(given: CliCtx): Promise<number> {
 		out(
 			`${i.project} · ${i.kind} · for ${i.owner === "kostas" ? yourName(db) : "an agent"} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
 		);
+		// A member wrote or changed it, or what it waits on: an agent reads it as their request (people.ts).
+		const member = memberWrote(db, id);
+		if (member) out(`(${memberLine(member)})`);
 		if (i.stale) out(`stale: ${staleLabel(i.stale)} (since ${i.stale.since})`);
 		if (i.branch || i.session)
 			out([i.branch && `branch ${i.branch}`, i.session && `session ${i.session}`].filter(Boolean).join(" · "));
@@ -624,8 +616,10 @@ async function runCliAs(given: CliCtx): Promise<number> {
 				(o as { goal?: string }).goal = `#${found}`;
 			}
 			if (o.item && itemSeen(resolveItem(db, o.item)) === undefined) die(`no item "${o.item}"`);
-			// An item's branch is what Merge it merges, and its session what an agent resumes: the owner's to set.
-			if (o.branch !== undefined || o.session !== undefined) die(ownerOnly(db, view.who, "set an item's branch or session")!);
+			// An item's branch is what Merge it merges, its session what an agent resumes, and a default answer what
+			// goes ahead by itself at its deadline (asks.ts applyDue): the owner's to set.
+			if (o.branch !== undefined || o.session !== undefined || o.default !== undefined || o.recommend !== undefined || o["decide-by"] !== undefined)
+				die(ownerOnly(db, view.who, "set an item's branch, session, default answer, recommendation or deadline")!);
 		}
 		const counted = <T extends object>(i: T): T => (view ? (view.fields(i as Record<string, unknown>), i) : i);
 		switch (cmd) {
@@ -822,6 +816,8 @@ async function runCliAs(given: CliCtx): Promise<number> {
 				if (cmd === "wait" && !on.length && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
 				if (on.length) {
 					// Checked before anything changes, so a refused link leaves the item as it was.
+					const no = linkRefusal(db, id, on);
+					if (no) die(no);
 					const { status: _, ...rest } = patchFromOptions();
 					if (Object.keys(rest).length) updateItem(db, id, rest, author);
 					waitOn(db, id, on, author);

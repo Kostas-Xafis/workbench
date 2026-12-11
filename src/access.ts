@@ -20,7 +20,7 @@
  * A route that isn't in the table is refused to members: a route added later is never open by accident, and
  * test/access.test.ts fails until it's classified.
  */
-import { resolveItem, type Db } from "./db";
+import { resolveItem, type Db, type SearchScope } from "./db";
 import { ownerOnly, type Asker } from "./people";
 
 /** What an id in a route's path is: the thing it is looked up as, to find its project. */
@@ -122,7 +122,8 @@ export const ACCESS: Record<string, Rule> = {
 	// ---- Trackers: read and refreshed per project; their commands run on a computer, so the owner sets them ----
 	"GET /api/trackers": S(),
 	"GET /api/trackers/:id": S({ id: "tracker" }),
-	"POST /api/trackers/:id/reading": S({ id: "tracker" }),
+	// A reading is what agents read as the project's state (project_overview): the owner's to record.
+	"POST /api/trackers/:id/reading": O,
 
 	// ---- Agents, runs, jobs, code ----
 	"GET /api/runs/prompt/:id": S({ id: "item" }),
@@ -449,6 +450,30 @@ export class MemberView {
 		const notes = this.db.query("SELECT text FROM notes WHERE item_id = ?").all(id) as { text: string }[];
 		return notes.some((n) => n.text.toLowerCase().includes(want) && this.text(n.text) !== HIDDEN_LINE);
 	}
+	/** What of a report's text they're shown: a line naming a hidden item is gone. */
+	private reportSeen(id: number): string {
+		const t = (this.db.query("SELECT text FROM report_versions WHERE report_id = ? ORDER BY n DESC LIMIT 1").get(id) as { text: string } | null)?.text ?? "";
+		return t.split("\n").map((l) => (this.text(l) === HIDDEN_LINE ? "" : l)).join("\n");
+	}
+	/**
+	 * For a search (db.ts search), before any list is cut to its first few: whether a row they may see matches on
+	 * what they're shown of it. Cutting first and sifting after would let them count: 15 of their own matches and
+	 * one hidden would come back as 14.
+	 */
+	scope(q: string): SearchScope {
+		const want = q.trim().toLowerCase();
+		return {
+			sees: (p) => this.a.sees(p),
+			keep: (kind, row) => {
+				if (kind === "item") return this.matchesItem(Number(row.id), want);
+				if (kind === "report") return `${row.title} ${row.name ?? ""}`.toLowerCase().includes(want) || this.reportSeen(Number(row.id)).toLowerCase().includes(want);
+				const r = { ...row };
+				this.fields(r);
+				const text = this.text(String(r.text ?? ""));
+				return `${text === HIDDEN_LINE ? "" : text} ${r.question ?? ""} ${r.item_ref ?? ""} ${r.item_ref ? `wb-${r.item_ref}` : ""}`.toLowerCase().includes(want);
+			},
+		};
+	}
 	/** A search's answer: what matched only on words they aren't shown goes; a report's snippet is cut from what they see. */
 	searched(data: unknown, q: string): unknown {
 		const want = q.trim().toLowerCase();
@@ -459,8 +484,7 @@ export class MemberView {
 			if (typeof r.id === "number" && typeof r.ref === "string" && typeof r.title === "string") return this.matchesItem(r.id, want);
 			if (typeof r.text === "string" && "question" in r) return `${r.text} ${r.question ?? ""} ${r.item_ref ?? ""}`.toLowerCase().includes(want);
 			if (typeof r.id === "number" && "snippet" in r && typeof r.title === "string") {
-				const t = (this.db.query("SELECT text FROM report_versions WHERE report_id = ? ORDER BY n DESC LIMIT 1").get(r.id) as { text: string } | null)?.text ?? "";
-				const seen = t.split("\n").map((l) => (this.text(l) === HIDDEN_LINE ? "" : l)).join("\n");
+				const seen = this.reportSeen(r.id);
 				const at = seen.toLowerCase().indexOf(want);
 				r.snippet = at < 0 ? "" : (at > 60 ? "…" : "") + seen.slice(Math.max(0, at - 60), at + want.length + 80);
 				return at >= 0 || `${r.title} ${r.name ?? ""}`.toLowerCase().includes(want);
@@ -566,25 +590,8 @@ function bodyRefusal(db: Db, a: Asker, body: Record<string, unknown>): string | 
 
 /* ---------- What a member writes ---------- */
 
-export type WriteMark = { item: number; note: number };
-/** Where the items and notes stand before a member's write. */
-export function beforeWrite(db: Db): WriteMark {
-	const n = (sql: string) => (db.query(sql).get() as { n: number | null }).n ?? 0;
-	return { item: n("SELECT MAX(id) AS n FROM items"), note: n("SELECT MAX(id) AS n FROM notes") };
-}
-/**
- * After a member's write: every item it made (a bug a failed check files too) or wrote in (a note, an answer, an
- * unblocked item's history that copies their answer), and `also` (the item it addressed), is marked as theirs
- * (items.member_touched): no agent starts on it by itself until the owner says OK (dispatch.ts memberWrote).
- */
-export function markWrites(db: Db, a: Asker, before: WriteMark, also: (number | undefined)[] = []) {
-	if (a.owner) return;
-	const ids = new Set<number>(also.filter((x): x is number => typeof x === "number"));
-	for (const r of db.query("SELECT id FROM items WHERE id > ?").all(before.item) as { id: number }[]) ids.add(r.id);
-	for (const r of db.query("SELECT DISTINCT item_id AS id FROM notes WHERE id > ?").all(before.note) as { id: number }[]) ids.add(r.id);
-	const set = db.query("UPDATE items SET member_touched = ? WHERE id = ?");
-	for (const id of ids) set.run(a.person.name, id);
-}
+/** Item fields only the owner sets: what Merge it merges, what an agent resumes, what goes ahead by itself. */
+const OWNER_FIELDS = ["branch", "session", "default_answer", "recommended", "decide_by"];
 
 /* ---------- The guard ---------- */
 
@@ -627,8 +634,9 @@ export async function guarded(
 		if (req.method !== "GET" && req.method !== "HEAD" && !rule.raw) {
 			const body = (await req.clone().json().catch(() => null)) as Record<string, unknown> | null;
 			if (body && typeof body === "object" && !Array.isArray(body)) {
-				// An item's branch is what Merge it merges, and its session what an agent resumes: the owner's to set.
-				if ("branch" in body || "session" in body) return json({ error: ownerOnly(db, a, "set an item's branch or session") }, 403);
+				// An item's branch is what Merge it merges, its session what an agent resumes, and a default answer what
+				// goes ahead by itself at its deadline (asks.ts applyDue): the owner's to set.
+				if (OWNER_FIELDS.some((k) => k in body)) return json({ error: ownerOnly(db, a, "set an item's branch, session, default answer, recommendation or deadline") }, 403);
 				if ("project" in body && !a.sees(String(body.project ?? ""))) return json({ error: `no project ${String(body.project ?? "")}` }, 404);
 				const no = bodyRefusal(db, a, body);
 				if (no) return json({ error: no }, 404);
@@ -636,19 +644,7 @@ export async function guarded(
 			if (rule.body === "required" && !(body && "project" in body)) return json({ error: "say which project (one you can see)" }, 400);
 		}
 	}
-	const write = rule.cls === "scoped" && req.method !== "GET" && req.method !== "HEAD";
-	const mark = write ? beforeWrite(db) : null;
 	const res = await run();
-	// What they wrote is marked as theirs: the items made or written in, and the item or picture's item addressed.
-	if (mark && res && res.ok) {
-		const addressed =
-			rule.id === "item"
-				? resolveItem(db, params.id ?? "")
-				: rule.id === "image"
-					? ((db.query("SELECT item_id FROM images WHERE id = ?").get(Number(params.id)) as { item_id: number } | null)?.item_id ?? undefined)
-					: undefined;
-		markWrites(db, a, mark, [addressed]);
-	}
 	if (!res || (rule.raw && res.ok)) return res;
 	const type = res.headers.get("content-type") ?? "";
 	const view = new MemberView(db, a);

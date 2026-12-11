@@ -10,7 +10,7 @@
  * Something that sets an answer or a status another way, or wants the resumed items back to act on them, calls
  * `resumeWaiting(db, blockerId, how)` itself: it is cheap and safe to call twice.
  */
-import { addNote, updateItem, type Db, type Item } from "./db";
+import { addNote, inheritMark, updateItem, type Db, type Item } from "./db";
 
 /** What the board shows about an item on the other end of a link. */
 export type LinkRef = {
@@ -103,6 +103,16 @@ function refuse(db: Db, id: number, target: number): string | undefined {
 	if (reaches(db, target, id)) return `${label(t)} already waits on ${label(row(db, id)!)}, so they would wait on each other`;
 }
 
+/** Why `id` can't wait on one of `targets` (checked before anything is written), or ''. A new item (`id` 0) can't
+ * be waited on yet, so only that each target is there and open is checked. */
+export function linkRefusal(db: Db, id: number, targets: number[]): string {
+	for (const t of new Set(targets)) {
+		const why = refuse(db, id, t);
+		if (why) return why;
+	}
+	return "";
+}
+
 /** Makes `id` wait on each of `targets` (more links on top of what it has); nothing is changed when one is refused. */
 export function addLinks(db: Db, id: number, targets: number[]) {
 	const list = [...new Set(targets)];
@@ -114,14 +124,24 @@ export function addLinks(db: Db, id: number, targets: number[]) {
 	db.transaction(() => list.forEach((t) => ins.run(id, t)))();
 }
 
+/**
+ * The one way a link goes. While it holds, what a member wrote on one side is in the other's brief (dispatch.ts
+ * memberWrote reads both sides); once it's gone that wouldn't show, so each side first takes the other's mark.
+ */
+function unlink(db: Db, id: number, blocker: number) {
+	if (!db.query("SELECT 1 FROM item_links WHERE item_id = ? AND blocker_id = ?").get(id, blocker)) return;
+	inheritMark(db, blocker, id);
+	inheritMark(db, id, blocker);
+	db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?").run(id, blocker);
+}
+
 export function removeLinks(db: Db, id: number, targets: number[]) {
-	const del = db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?");
-	db.transaction(() => targets.forEach((t) => del.run(id, t)))();
+	db.transaction(() => targets.forEach((t) => unlink(db, id, t)))();
 }
 
 /** Called when an item leaves `waiting`: it waits on nothing any more. */
 export function clearLinks(db: Db, id: number) {
-	db.query("DELETE FROM item_links WHERE item_id = ?").run(id);
+	for (const { b } of db.query("SELECT blocker_id AS b FROM item_links WHERE item_id = ?").all(id) as { b: number }[]) unlink(db, id, b);
 }
 
 /**
@@ -184,7 +204,7 @@ export function resumeWaiting(db: Db, blockerId: number, how?: How): Resumed[] {
 	for (const { id } of waiters) {
 		const w = row(db, id);
 		const what = w && w.project !== b.project ? bare : said;
-		db.query("DELETE FROM item_links WHERE item_id = ? AND blocker_id = ?").run(id, blockerId);
+		unlink(db, id, blockerId);
 		if (!w || w.status !== "waiting") continue;
 		// Still held up by another item that isn't dealt with.
 		const open = blockersOf(db, id).filter((x) => !resolved(x));

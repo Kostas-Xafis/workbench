@@ -159,6 +159,7 @@ let currentLink = null;
 function setOptions(sel, values) { sel.innerHTML = values.map((v) => `<option value="${esc(v.value ?? v)}">${esc(v.label ?? v)}</option>`).join(""); }
 
 function openLink(link) {
+	if (MEMBER) return; // the owner's to write (access.ts)
 	currentLink = link;
 	setOptions(linkForm.project, [{ value: "", label: "Every project" }, ...state.projects.map((p) => ({ value: p.slug, label: p.name }))]);
 	linkForm.label.value = link.label ?? "";
