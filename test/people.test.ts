@@ -5,7 +5,8 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { addItem, getItem, open } from "../src/db";
+import { addItem, getItem, open, updateProject } from "../src/db";
+import { addOrg } from "../src/orgs";
 import { addDevice, listDevices, Pairing, phoneGate } from "../src/devices";
 import {
 	addPerson,
@@ -16,6 +17,7 @@ import {
 	listPeople,
 	moveDevice,
 	OWNER_ID,
+	orgsOf,
 	ownerOnly,
 	peopleWithDevices,
 	removePerson,
@@ -156,12 +158,15 @@ describe("people", () => {
 	test("a pairing code carries whose device it adds", () => {
 		const p = new Pairing();
 		const { code } = p.open(Date.now(), { name: "Maria" });
-		expect(p.openFor()).toEqual({ person: "", name: "Maria" });
-		expect(p.take(code, "10.0.0.2")).toEqual({ person: "", name: "Maria" });
+		expect(p.openFor()).toEqual({ person: "", name: "Maria", orgs: [] });
+		expect(p.take(code, "10.0.0.2")).toEqual({ person: "", name: "Maria", orgs: [] });
 		const second = p.open(Date.now(), { person: "ab2cd" }).code;
-		expect(p.take(second, "10.0.0.2")).toEqual({ person: "ab2cd", name: "" });
+		expect(p.take(second, "10.0.0.2")).toEqual({ person: "ab2cd", name: "", orgs: [] });
+		// Someone new, with the organizations they'll see.
+		const third = p.open(Date.now(), { name: "Nikos", orgs: ["acme-press", "globex"] }).code;
+		expect(p.take(third, "10.0.0.2")).toEqual({ person: "", name: "Nikos", orgs: ["acme-press", "globex"] });
 		// No one named: the owner ('' and '').
-		expect(p.take(p.open().code, "10.0.0.2")).toEqual({ person: "", name: "" });
+		expect(p.take(p.open().code, "10.0.0.2")).toEqual({ person: "", name: "", orgs: [] });
 	});
 
 	test("the table moves with sync and is in the export; devices and their people column stay with their board", () => {
@@ -184,7 +189,7 @@ describe("people", () => {
 		expect(lines.some((l) => l.includes('"t":"people"') && l.includes("Maria"))).toBe(true);
 	});
 
-	test("wb people lists everyone with their devices; wb unpair from a member's computer removes only theirs", async () => {
+	test("wb people lists everyone with their devices; a member's computer can't unpair anything", async () => {
 		const db = freshDb();
 		const maria = addPerson(db, "Maria");
 		const mine = addDevice(db, { name: "Laptop" }).device;
@@ -195,13 +200,19 @@ describe("people", () => {
 		expect(text).toContain(`Maria  ${maria.id} · 2 devices`);
 		expect(text).toMatch(new RegExp(`  ${hers.id}  Pixel`));
 		expect((await wb(db, ["devices"])).text).toMatch(/Pixel\s+Maria\s+paired/);
+		// What a member sees: given and taken by name or id, an organization by name or slug.
+		addOrg(db, "Acme Press");
+		expect((await wb(db, ["people", "give", "maria", "Acme Press"])).text).toBe("Maria sees acme-press");
+		expect((await wb(db, ["people"])).text).toContain(`Maria  ${maria.id} · 2 devices · sees acme-press`);
+		expect((await wb(db, ["people", "take", maria.id, "acme-press"])).text).toBe("Maria sees nothing (no organization)");
+		expect((await wb(db, ["people", "give", "Kostas", "acme-press"])).text).toContain("the owner sees every organization already");
+		expect((await wb(db, ["people", "give", "maria", "nope"])).code).toBe(1);
 		const asMaria = { who: askerOf(db, herLaptop), device: herLaptop.id };
-		const refused = await wb(db, ["unpair", mine.id], asMaria);
-		expect(refused.code).toBe(1);
-		expect(refused.text).toContain("Only Kostas, the board's owner, can remove someone else's device");
-		expect((await wb(db, ["unpair", "all"], asMaria)).code).toBe(1);
-		expect((await wb(db, ["unpair", hers.id], asMaria)).code).toBe(0);
-		expect(listDevices(db).map((d) => d.name).sort()).toEqual(["Her laptop", "Laptop"]);
+		for (const id of [mine.id, "all", hers.id]) {
+			const refused = await wb(db, ["unpair", id], asMaria);
+			expect([refused.code, refused.text]).toEqual([1, expect.stringContaining("wb unpair is for the board's owner (Kostas)")]);
+		}
+		expect(listDevices(db)).toHaveLength(3);
 		// What Maria writes with wb on her computer is the cloud board's business (worker/src/cloudcli.ts names her).
 		expect(yourName(db)).toBe("Kostas");
 	});
@@ -247,12 +258,14 @@ function board(db: DB) {
 describe("people on the board's routes", () => {
 	test("a code for someone new adds them when it's used; their device writes under their name", async () => {
 		const db = freshDb();
+		addOrg(db, "Acme Press");
+		updateProject(db, "demo", { org: "acme-press" });
 		const laptop = addDevice(db, { name: "Laptop" }).device;
 		const b = board(db);
 		b.as(laptop);
-		const opened = await b.call("POST", "/api/devices/pairing", {}, { name: "Maria" });
+		const opened = await b.call("POST", "/api/devices/pairing", {}, { name: "Maria", orgs: ["acme-press"] });
 		expect(opened.status).toBe(201);
-		expect(opened.body.pairing.for).toBe("Maria");
+		expect(opened.body.pairing).toMatchObject({ for: "Maria", orgs: ["Acme Press"] });
 		// Nobody is added until the code is used.
 		expect(listPeople(db).map((p) => p.name)).toEqual(["Kostas"]);
 		b.as(null);
@@ -261,6 +274,7 @@ describe("people on the board's routes", () => {
 		const maria = findPerson(db, "Maria")!;
 		const pixel = listDevices(db).find((d) => d.name === "Pixel")!;
 		expect(pixel.person).toBe(maria.id);
+		expect(orgsOf(db, maria.id)).toEqual(["acme-press"]);
 
 		// History reads "Maria: …"; the owner's stays "kostas" (and "web" for what the page files).
 		const id = addItem(db, { title: "Pick a colour", project: "demo", kind: "decision", options: ["Red", "Blue"] }, "agent");
@@ -319,6 +333,7 @@ describe("people on the board's routes", () => {
 			await b.call("DELETE", "/api/devices", {}, {}),
 			await b.call("POST", "/api/devices/pairing", {}, { name: "Nikos" }),
 			await b.call("PATCH", "/api/settings", {}, { name: "Maria" }),
+			await b.call("PUT", `/api/people/${maria.id}/orgs`, { id: maria.id }, { orgs: [] }),
 		];
 		for (const r of no) expect([r.status, r.body.error]).toEqual([403, expect.stringContaining("Only Kostas, the board's owner, can")]);
 		expect(listDevices(db)).toHaveLength(3);
@@ -326,7 +341,7 @@ describe("people on the board's routes", () => {
 		const own = await b.call("POST", "/api/devices/pairing", {}, {});
 		expect([own.status, own.body.pairing.for, own.body.you]).toEqual([201, "Maria", { person: maria.id, owner: false }]);
 		expect((await b.call("DELETE", `/api/devices/${tablet.id}`, { id: tablet.id }, {})).status).toBe(200);
-		expect((await b.call("PATCH", "/api/settings", {}, { "day.start": 5 })).status).toBe(200);
+		expect((await b.call("GET", "/api/settings")).status).toBe(200);
 
 		// The owner does all of it.
 		b.as(laptop);

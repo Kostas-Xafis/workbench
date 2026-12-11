@@ -125,7 +125,8 @@ const SET_TABS = [
 	{ key: "data", label: "Data", local: true, render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
 	{ key: "about", label: "About", local: false, render: () => aboutRender(), load: () => aboutLoad(), poll: () => aboutPoll() },
 ];
-const setTabs = () => SET_TABS.filter((t, i) => SET_TABS.findIndex((x) => x.key === t.key) === i);
+// A member's device has no tab it can't use: no wall saying so either.
+const setTabs = () => SET_TABS.filter((t, i) => SET_TABS.findIndex((x) => x.key === t.key) === i && !(MEMBER && t.local));
 // Tabs that were folded into others: an old address (#settings/health) opens the tab that holds it now.
 const TAB_ALIAS = { start: "about", health: "about", you: "about", look: "about", updates: "about", privacy: "data" };
 const currentTab = () => setTabs().find((t) => t.key === settings.tab) ?? setTabs()[0];
@@ -322,7 +323,7 @@ function aboutRender() {
 		computer ? setStartRender() : "",
 		OWNER ? setUpdFold() : "",
 		computer ? healthFold() : "",
-		OWNER ? "" : `<p class="hint">Your name, updates and health open on the computer the board runs on.</p>`,
+		OWNER || MEMBER ? "" : `<p class="hint">Your name, updates and health open on the computer the board runs on.</p>`,
 	].join("");
 }
 async function aboutLoad() {

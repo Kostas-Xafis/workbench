@@ -75,6 +75,8 @@ export const OPTION_SPEC = {
 	"keep-local": { type: "boolean" },
 	// wb sync pair --for "Maria": whose device the code adds (people.ts)
 	for: { type: "string" },
+	// wb sync pair --org acme-press (repeat, or a comma list): what a member's devices see
+	org: { type: "string", multiple: true },
 	// wb run: what this one run starts with (dispatch.ts Choices)
 	model: { type: "string" },
 	effort: { type: "string" },

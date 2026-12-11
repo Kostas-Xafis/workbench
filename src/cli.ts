@@ -235,7 +235,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    ones that finished in the last day (--all: the last 100); then each project's GitHub
                                    Actions runs (going, and finished in the last day), read with gh by the board
   wb devices                       phones paired with the board, and when each was last seen
-  wb people                        who is on the board, each with their devices (Settings → Data → People)
+  wb people                        who is on the board, each with their devices and what they see
+  wb people give|take <person> <org>   a member sees an organization's projects, or no longer (the owner sees all)
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
   wb sync ...                      the board on Cloudflare instead of this computer (docs/cloud.md): wb sync help
@@ -299,39 +300,49 @@ export function cliHelpers(ctx: CliCtx): {
 	currentProject: (required?: boolean) => string | undefined;
 	refIds: (refs: string[] | undefined) => number[];
 	idArg: () => number;
+	sees: (project: string | undefined) => boolean;
+	itemSeen: (id: number | undefined) => number | undefined;
 } {
 	const { db, args, o } = ctx;
 	/** A refusal: the command stops and prints "wb: <msg>", with exit code 1. */
 	function die(msg: string): never {
 		throw new Error(msg);
 	}
+	// A member's computer on the cloud board (people.ts): projects they can't see, and their items, aren't there.
+	const sees = (project: string | undefined) => !ctx.who || ctx.who.sees(project);
+	const itemSeen = (id: number | undefined) =>
+		id !== undefined && sees((db.query("SELECT project FROM items WHERE id = ?").get(id) as { project: string } | null)?.project) ? id : undefined;
 	function currentProject(required = true) {
 		if (o.project) {
-			if (!projects(db).some((p) => p.slug === o.project)) die(`unknown project "${o.project}" (wb projects)`);
+			if (!projects(db).some((p) => p.slug === o.project) || !sees(o.project)) die(`unknown project "${o.project}" (wb projects)`);
 			return o.project;
 		}
-		const p = projectForPath(db, ctx.cwd);
+		const found = projectForPath(db, ctx.cwd);
+		const p = found && sees(found.slug) ? found : undefined;
 		if (!p && required) die("not inside a known project; pass --project (wb projects)");
 		return p?.slug;
 	}
 
 	/** The ids of items named on the command line (--on, --not-on, --blocks). */
 	function refIds(refs: string[] | undefined) {
-		return (refs ?? []).map((r) => resolveItem(db, r) ?? die(`no item "${r}"`));
+		return (refs ?? []).map((r) => itemSeen(resolveItem(db, r)) ?? die(`no item "${r}"`));
 	}
 
 	function idArg() {
-		const id = resolveItem(db, args[1]);
+		const id = itemSeen(resolveItem(db, args[1]));
 		if (id === undefined) die(`no item "${args[1] ?? ""}"`);
 		return id;
 	}
-	return { die, currentProject, refIds, idArg };
+	return { die, currentProject, refIds, idArg, sees, itemSeen };
 }
+
+/** What a member's computer may run (cli.ts on the cloud board, scoped to the projects they see). */
+export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "projects", "guide"]);
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
 export async function runCli(ctx: CliCtx): Promise<number> {
 	const { db, args, o, author, out, err } = ctx;
-	const { currentProject, refIds, idArg } = cliHelpers(ctx);
+	const { currentProject, refIds, idArg, sees, itemSeen } = cliHelpers(ctx);
 	const die: (msg: string) => never = cliHelpers(ctx).die;
 	const cmd = args[0];
 	// The item an agent's command acts on, a sign of life on it (alive.ts): looked up first, as `wb image rm` takes the
@@ -466,8 +477,11 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 		if (checkRun) out(`\n${checkRun}`);
 		const linkLine = (l: { ref: string; title: string; status: string; answer: string }) =>
 			`  wb-${l.ref} ${l.answer ? "answered" : l.status}: ${l.title}`;
-		if (i.waits_on.length) out(`\nwaits on:\n${i.waits_on.map(linkLine).join("\n")}`);
-		if (i.blocks.length) out(`\nblocks (waiting on this):\n${i.blocks.map(linkLine).join("\n")}`);
+		// Items of a project the reader can't see aren't named.
+		const waits = i.waits_on.filter((l) => itemSeen(l.id) !== undefined);
+		const blocks = i.blocks.filter((l) => itemSeen(l.id) !== undefined);
+		if (waits.length) out(`\nwaits on:\n${waits.map(linkLine).join("\n")}`);
+		if (blocks.length) out(`\nblocks (waiting on this):\n${blocks.map(linkLine).join("\n")}`);
 		const rulings = itemRulings(db, i.id);
 		if (rulings.length) out(`\nrulings from it:\n${rulings.map((r) => `  ${rulingRow(r, false)}`).join("\n")}`);
 		const run = latestRun(db, i.id);
@@ -567,9 +581,12 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 	}
 
 	try {
+		// A member's computer (people.ts, access.ts): the commands on items of the projects they see, and no others.
+		if (ctx.who && !ctx.who.owner && !MEMBER_COMMANDS.has(cmd))
+			die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
 		switch (cmd) {
 			case "ls": {
-				const project = o.project ?? currentProject(false);
+				const project = o.project ? currentProject() : currentProject(false);
 				const status: Status[] = o.all ? [] : ["doing", "todo", "waiting"];
 				const goal =
 					o.goal === undefined
@@ -584,7 +601,7 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 					status,
 					q: o.q,
 					goal,
-				});
+				}).filter((i) => sees(i.project));
 				// What waits on Kostas leaves out notices: they don't wait. They're counted after it.
 				const notices = o.mine && !o.kind ? items.filter((i) => i.kind === "notice") : [];
 				if (notices.length) items = items.filter((i) => i.kind !== "notice");
@@ -811,6 +828,7 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 			}
 			case "edit": {
 				const id = idArg();
+				if (o.project && !sees(o.project)) die(`unknown project "${o.project}" (wb projects)`);
 				let patch = patchFromOptions();
 				const goal = goalOption(o.project ?? getItem(db, id)!.project);
 				if (goal !== undefined) patch.goal_id = goal;
@@ -1094,7 +1112,7 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				break;
 			}
 			case "projects":
-				for (const p of projects(db))
+				for (const p of projects(db).filter((x) => sees(x.slug)))
 					out(`${p.slug.padEnd(14)} ${p.name.padEnd(18)} ${p.path}${p.archived_at ? "  (archived)" : ""}`);
 				break;
 			case "project": {
@@ -1201,10 +1219,20 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				break;
 			}
 			case "people": {
-				// Who is on the board, each with their devices (people.ts). Settings → Data → People changes them.
+				// Who is on the board, each with their devices and what they see (people.ts). Settings → Data → People
+				// changes them; give and take change a member's organizations here.
 				const { listDevices } = await import("./devices");
-				const { peopleText } = await import("./people");
-				out(peopleText(db, listDevices(db)));
+				const { findPerson, giveOrg, orgsOf, peopleText, takeOrg } = await import("./people");
+				const sub = args[1];
+				if (sub === "give" || sub === "take") {
+					const p = findPerson(db, args[2]);
+					const org = args[3] ? findOrg(db, args[3]) : undefined;
+					if (!p || !org) die(`usage: wb people ${sub} <person> <organization> (wb people, wb org list them)`);
+					(sub === "give" ? giveOrg : takeOrg)(db, p.id, org.slug);
+					const now = orgsOf(db, p.id);
+					out(`${p.name} sees ${now.length ? now.join(", ") : "nothing (no organization)"}`);
+				} else if (sub) die("usage: wb people [give|take <person> <organization>]");
+				else out(peopleText(db, listDevices(db)));
 				break;
 			}
 			case "unpair": {

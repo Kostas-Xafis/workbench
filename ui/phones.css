@@ -20,6 +20,9 @@
 .ph-dev-act select, .ph-for { max-width: 180px; }
 .ph-dev-act select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 4px 8px; font-size: 13px; color: var(--ink); }
 .ph-for-who { font-weight: 500; color: var(--muted); }
+.ph-sees { color: var(--muted); font-size: 12px; }
+.ph-org-ticks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+.ph-org-tick { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 @media (max-width: 520px) {
 	.ph-person .ph-dev { grid-template-columns: minmax(0, 1fr); padding-left: 8px; }
 	.ph-dev-act { justify-content: flex-start; }

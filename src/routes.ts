@@ -66,7 +66,8 @@ import {
 	removeDevice,
 	type PairFor,
 } from "./devices";
-import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, type Asker } from "./people";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setOrgsOf, orgsOf, type Asker } from "./people";
+import { guardRoutes } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
 import { todayData } from "./today";
@@ -81,7 +82,7 @@ import { candidateFolders, checkFolder, folderState, health } from "./health";
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
 import { getSetting, getSettings, settingDefs, updateSettings } from "./settings";
 import { addRuling, getRuling, listRulings, updateRuling } from "./rulings";
-import { addOrg, orgsWithProjects, pairOrgName, removeOrg, renameOrg, setOrgOrder } from "./orgs";
+import { addOrg, checkOrg, listOrgs, orgsWithProjects, pairOrgName, removeOrg, renameOrg, setOrgOrder } from "./orgs";
 import { checkNow, updateInfo } from "./updates";
 import {
 	BACKUP_DIR,
@@ -236,7 +237,10 @@ export function boardRoutes(h: BoardHost) {
 		// Whose device it adds: someone on the board, someone new (named when it's used), or the owner.
 		const f = pairing.openFor();
 		const whose = f?.name || (f?.person ? (getPerson(db, f.person)?.name ?? "") : "") || (getPerson(db, OWNER_ID)?.name ?? "");
-		return { ...open, minutes: CODE_MINUTES, urls, qr: urls[0] ? qrSvg(urls[0]) : "", for: whose, person: f?.person ?? "" };
+		// And what they'll see: the organizations given to them, or (someone new) named on the code.
+		const orgSlugs = f?.name ? (f.orgs ?? []) : f?.person && f.person !== OWNER_ID ? orgsOf(db, f.person) : [];
+		const orgs = orgSlugs.map((o) => listOrgs(db).find((x) => x.slug === o)?.name ?? o);
+		return { ...open, minutes: CODE_MINUTES, urls, qr: urls[0] ? qrSvg(urls[0]) : "", for: whose, person: f?.person ?? "", orgs, org_slugs: orgSlugs, owner: !f?.name && (!f?.person || f.person === OWNER_ID) };
 	};
 	// The device that asks, when it is one: null for this computer's own page, which needs none.
 	const asker = (req: Request, srv: Server<unknown>) => (loopback(req, srv) ? null : gate.device(req, srv));
@@ -274,12 +278,15 @@ export function boardRoutes(h: BoardHost) {
 	const jobDevice = (req: Request, srv: Server<unknown>) => (h.cloud ? (gate.device(req, srv)?.name ?? "") : thisComputer());
 
 	// Every GET answers with an ETag, and 304 when the page already has it (fresh.ts).
-	return etagRoutes(defineRoutes({
+	// Every route guarded by its rule (access.ts): a member's device gets only what its person may see.
+	return etagRoutes(guardRoutes(db, gate.who, defineRoutes({
 		// no-cache: the browser asks again each time (cheap, it gets 304), so an updated board shows at once. Its files
 		// go by their versions, so the browser keeps them and asks for none of them again until one changes.
 		// A paired phone gets its cookie again, so it lasts as long as the phone keeps opening the board.
 		"/": async (req, srv) => {
-			const page = versionedPage(await new Response(h.file("page")).text(), await h.uiVersions());
+			let page = versionedPage(await new Response(h.file("page")).text(), await h.uiVersions());
+			// A member's device: the page knows, to offer only what it may do (ui/core.js MEMBER).
+			if (!who(req, srv).owner) page = page.replace(/<html\b/, '<html data-member="1"');
 			const res = new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
 			const token = gate.token(req);
 			if (token && !loopback(req, srv) && gate.device(req, srv)) res.headers.append("set-cookie", h.cookie(token));
@@ -347,6 +354,9 @@ export function boardRoutes(h: BoardHost) {
 					// The person the code was made for (a new one is added now), else the owner.
 					const person = forWho.name ? personNamed(db, forWho.name) : forWho.person ? getPerson(db, forWho.person) : getPerson(db, OWNER_ID);
 					if (!person) throw new Error("The person this code was made for is no longer on the board. Ask for a new code.");
+					// Someone new sees the organizations the code was made with (one removed since is left out).
+					if (forWho.name && forWho.orgs?.length && person.role !== "owner")
+						setOrgsOf(db, person.id, forWho.orgs.filter((o) => db.query("SELECT 1 FROM orgs WHERE slug = ?").get(o)));
 					const { device, token } = addDevice(db, { name: String(name ?? ""), ip, ua: req.headers.get("user-agent") ?? "", person: person.id });
 					console.log(`phone paired: ${device.name} (${device.id}) from ${ip}`);
 					return Response.json(
@@ -414,7 +424,7 @@ export function boardRoutes(h: BoardHost) {
 			POST: jsonOnly(async (req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
 				try {
-					const body = (await req.json().catch(() => ({}))) as { person?: unknown; name?: unknown };
+					const body = (await req.json().catch(() => ({}))) as { person?: unknown; name?: unknown; orgs?: unknown };
 					const w = who(req, srv);
 					const ref = String(body?.person || body?.name || "").trim();
 					const p = ref ? findPerson(db, ref) : w.person;
@@ -422,6 +432,13 @@ export function boardRoutes(h: BoardHost) {
 					if (forWho.person !== w.person.id) {
 						const no = refuseMember(req, srv, "add a device for someone else");
 						if (no) return no;
+					}
+					// { orgs }: what a member's devices see (people.ts). Someone on the board gets them now; someone new
+					// when the code is used. Never the owner's, who sees everything.
+					if (Array.isArray(body?.orgs) && w.owner && p?.role !== "owner") {
+						const orgs = body.orgs.map((o) => checkOrg(db, o)).filter(Boolean);
+						if (p) setOrgsOf(db, p.id, orgs);
+						else forWho.orgs = orgs;
 					}
 					pairing.open(Date.now(), forWho);
 					return json(devicesInfo(req, srv), 201);
@@ -431,6 +448,11 @@ export function boardRoutes(h: BoardHost) {
 			}),
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				// A member cancels only a code for themselves.
+				if (pairing.openFor()?.person !== who(req, srv).person.id) {
+					const no = refuseMember(req, srv, "cancel this code");
+					if (no) return no;
+				}
 				pairing.close();
 				return json(devicesInfo(req, srv));
 			}),
@@ -477,6 +499,21 @@ export function boardRoutes(h: BoardHost) {
 					const { name } = await req.json();
 					addPerson(db, name);
 					return json(devicesInfo(req, srv), 201);
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// { orgs: [slug…] }: a member's organizations become these, which their devices see from the next request on.
+		"/api/people/:id/orgs": {
+			PUT: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					const { orgs } = await req.json();
+					setOrgsOf(db, req.params.id, (Array.isArray(orgs) ? orgs : []).map((o: unknown) => checkOrg(db, o)).filter(Boolean));
+					return json(devicesInfo(req, srv));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1686,5 +1723,5 @@ export function boardRoutes(h: BoardHost) {
 				}
 			}),
 		},
-	}));
+	})));
 }

@@ -387,7 +387,10 @@ describe("the gate", () => {
 	});
 
 	test("a phone paired for someone new is theirs, and what it writes says their name", async () => {
-		const opened = await call(LOCAL, "/api/devices/pairing", { method: "POST", ...asJson({ name: "Maria" }) });
+		// Her phone sees the projects of the organization she's given: the item's.
+		expect((await call(LOCAL, "/api/orgs", { method: "POST", ...asJson({ name: "Acme Press" }) })).status).toBe(201);
+		expect((await call(LOCAL, "/api/projects/demo", { method: "PATCH", ...asJson({ org: "acme-press" }) })).status).toBe(200);
+		const opened = await call(LOCAL, "/api/devices/pairing", { method: "POST", ...asJson({ name: "Maria", orgs: ["acme-press"] }) });
 		expect(opened.json().pairing.for).toBe("Maria");
 		const r = await call("127.0.0.9", "/api/pair", { method: "POST", ...asJson({ code: opened.json().pairing.code, name: "Maria's phone" }) });
 		expect(r.status).toBe(201);

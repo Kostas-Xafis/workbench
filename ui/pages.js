@@ -139,7 +139,8 @@ async function loadLinks() {
 	redraw();
 }
 async function loadSources() {
-	const sources = await api("/api/sources");
+	// Data sources are the owner's (a member's device is refused them): none to offer here.
+	const sources = MEMBER ? [] : await api("/api/sources");
 	if (JSON.stringify(sources) === JSON.stringify(state.sources)) return;
 	state.sources = sources;
 	redraw();

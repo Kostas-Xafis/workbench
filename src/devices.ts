@@ -118,9 +118,12 @@ export type OpenCode = {
 	/** Whose device it adds (people.ts): a person's id, or '' with `person_name` for someone new; '' and '' for the owner. */
 	person?: string;
 	person_name?: string;
+	/** For someone new: the organizations they see once it's used, comma-separated slugs. */
+	person_orgs?: string;
 };
-/** Who a code adds a device for: someone on the board (their id), or a new person (their name). Neither: the owner. */
-export type PairFor = { person?: string; name?: string };
+/** Who a code adds a device for: someone on the board (their id), or a new person (their name, and the organizations
+ * they'll see). Neither: the owner. */
+export type PairFor = { person?: string; name?: string; orgs?: string[] };
 
 export class Pairing {
 	private held: OpenCode | null = null;
@@ -141,13 +144,20 @@ export class Pairing {
 	}
 
 	open(now = Date.now(), forWho: PairFor = {}) {
-		this.code = { value: randomChars(CODE_ALPHABET, 8), expires: now + CODE_MINUTES * 60e3, wrong: 0, person: forWho.person ?? "", person_name: forWho.name ?? "" };
+		this.code = {
+			value: randomChars(CODE_ALPHABET, 8),
+			expires: now + CODE_MINUTES * 60e3,
+			wrong: 0,
+			person: forWho.person ?? "",
+			person_name: forWho.name ?? "",
+			person_orgs: (forWho.orgs ?? []).join(","),
+		};
 		return { code: showCode(this.code.value), expires: this.code.expires };
 	}
 	/** Who the open code adds a device for, or null when none is open. */
 	openFor(now = Date.now()): PairFor | null {
 		if (!this.current(now) || !this.code) return null;
-		return { person: this.code.person ?? "", name: this.code.person_name ?? "" };
+		return { person: this.code.person ?? "", name: this.code.person_name ?? "", orgs: splitOrgs(this.code.person_orgs) };
 	}
 	close() {
 		this.code = null;
@@ -196,12 +206,14 @@ export class Pairing {
 			}
 			throw fail("That code is wrong, or it has expired. Check it on the computer.");
 		}
-		const forWho = { person: this.code.person ?? "", name: this.code.person_name ?? "" };
+		const forWho = { person: this.code.person ?? "", name: this.code.person_name ?? "", orgs: splitOrgs(this.code.person_orgs) };
 		this.code = null;
 		this.misses.delete(ip);
 		return forWho;
 	}
 }
+
+const splitOrgs = (s: string | undefined) => (s ? s.split(",").filter(Boolean) : []);
 
 function timingSafe(a: string, b: string) {
 	let d = 0;

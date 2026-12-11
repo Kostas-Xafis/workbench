@@ -14,6 +14,8 @@
  *   move with `wb sync` (NOT_MOVED): a subscription belongs to a device, and devices belong to one board.
  */
 import type { Db } from "../../src/db";
+import { listDevices } from "../../src/devices";
+import { askerOf } from "../../src/people";
 import { listTrackers, meterText } from "../../src/trackers";
 import { makeVapid, sendPush, unb64u, type Vapid } from "./webpush";
 
@@ -22,7 +24,8 @@ export const KINDS = ["needs", "done", "stuck", "resumed", "reports", "trackers"
 export type Kind = (typeof KINDS)[number];
 /** What tapping a notification opens, as the page's openTarget takes it. */
 export type Target = { item?: number; report?: number; tracker?: number; today?: 1 } | null;
-export type PushEvent = { kind: Kind; title: string; body: string; tag: string; target: Target };
+/** `project`: whose it is ('' for every project), so a member's device gets only what they see (src/people.ts). */
+export type PushEvent = { kind: Kind; title: string; body: string; tag: string; target: Target; project?: string };
 export type Prefs = { kinds: Partial<Record<Kind, boolean>>; quiet: boolean; from: string; to: string; weekend: boolean };
 
 /** More events than this for one device at once come as one notification that sums them up. */
@@ -103,7 +106,7 @@ export class Watch {
 		const names = new Map((db.query("SELECT slug, name FROM projects").all() as { slug: string; name: string }[]).map((p) => [p.slug, p.name]));
 		const where = (slug: string) => names.get(slug) || slug || "every project";
 		const out: PushEvent[] = [];
-		const ev = (kind: Kind, title: string, body: string, tag: string, target: Target) => out.push({ kind, title, body, tag, target });
+		const ev = (kind: Kind, title: string, body: string, tag: string, target: Target, project: string) => out.push({ kind, title, body, tag, target, project });
 		for (const i of rows) {
 			const was = items.get(i.id);
 			items.set(i.id, i);
@@ -111,10 +114,10 @@ export class Watch {
 			if (first || (was && was.status === i.status && was.owner === i.owner && was.kind === i.kind)) continue;
 			const at = where(i.project);
 			const target = { item: i.id };
-			if (needsYou(i) && !needsYou(was)) ev("needs", `Needs you · ${at}`, `${i.kind}: ${i.title}`, `wb-${i.ref}`, target);
-			else if (i.owner === "agent" && i.status === "done" && was && was.status !== "done") ev("done", `Done · ${at}`, i.title, `wb-${i.ref}`, target);
-			else if (i.owner === "agent" && i.status === "todo" && was?.status === "waiting" && was.waiting_on > 0) ev("resumed", `Can carry on · ${at}`, i.title, `wb-${i.ref}`, target);
-			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${at}`, i.title, `wb-${i.ref}`, target);
+			if (needsYou(i) && !needsYou(was)) ev("needs", `Needs you · ${at}`, `${i.kind}: ${i.title}`, `wb-${i.ref}`, target, i.project);
+			else if (i.owner === "agent" && i.status === "done" && was && was.status !== "done") ev("done", `Done · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
+			else if (i.owner === "agent" && i.status === "todo" && was?.status === "waiting" && was.waiting_on > 0) ev("resumed", `Can carry on · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
+			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
 		}
 		// A run asks for a permission (src/live.ts): it waits for you, so it's a "needs you".
 		const perms = db
@@ -125,7 +128,7 @@ export class Watch {
 		if (first) this.permission = (db.query("SELECT MAX(id) AS n FROM run_permissions").get() as { n: number | null }).n ?? 0;
 		for (const p of perms) {
 			this.permission = Math.max(this.permission, p.id);
-			if (!first) ev("needs", `Agent asks · ${where(p.project)}`, `wb-${p.ref} wants to run: ${p.what}`, `perm-${p.id}`, { item: p.item });
+			if (!first) ev("needs", `Agent asks · ${where(p.project)}`, `wb-${p.ref} wants to run: ${p.what}`, `perm-${p.id}`, { item: p.item }, p.project);
 		}
 		const reports = db
 			.query("SELECT r.id, r.project, r.name, r.title, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version FROM reports r")
@@ -136,8 +139,8 @@ export class Watch {
 			this.reports.set(r.id, version);
 			// Day pages are made by the board itself, so they don't ping.
 			if (first || r.name.startsWith("day-")) continue;
-			if (was === undefined) ev("reports", `New report · ${where(r.project)}`, r.title, `report-${r.id}`, { report: r.id });
-			else if (version > was) ev("reports", `Report updated · ${where(r.project)}`, `${r.title} (v${version})`, `report-${r.id}`, { report: r.id });
+			if (was === undefined) ev("reports", `New report · ${where(r.project)}`, r.title, `report-${r.id}`, { report: r.id }, r.project);
+			else if (version > was) ev("reports", `Report updated · ${where(r.project)}`, `${r.title} (v${version})`, `report-${r.id}`, { report: r.id }, r.project);
 		}
 		for (const t of listTrackers(db)) {
 			const was = this.trackers.get(t.id);
@@ -146,8 +149,8 @@ export class Watch {
 			const at = t.project ? where(t.project) : "every project";
 			const worst = t.reading?.meters.filter((m) => m.level === t.level).map(meterText).join(" · ") ?? "";
 			if (RANK[t.level] > RANK[was.level] && RANK[t.level] >= 2)
-				ev("trackers", `${t.level === "bad" ? "Tracker bad" : "Tracker warning"} · ${at}`, `${t.title}: ${worst}`, `trk-${t.id}`, { tracker: t.id });
-			else if (t.error && !was.error) ev("trackers", `Tracker failing · ${at}`, `${t.title}: ${t.error}`, `trk-${t.id}`, { tracker: t.id });
+				ev("trackers", `${t.level === "bad" ? "Tracker bad" : "Tracker warning"} · ${at}`, `${t.title}: ${worst}`, `trk-${t.id}`, { tracker: t.id }, t.project);
+			else if (t.error && !was.error) ev("trackers", `Tracker failing · ${at}`, `${t.title}: ${t.error}`, `trk-${t.id}`, { tracker: t.id }, t.project);
 		}
 		return out;
 	}
@@ -261,7 +264,10 @@ export class Push {
 		const sends: Promise<unknown>[] = [];
 		for (const sub of this.subs(from)) {
 			const prefs = cleanPrefs(JSON.parse(sub.prefs || "{}"));
-			const wanted = events.filter((e) => prefs.kinds[e.kind] !== false);
+			// A member's device: only what's in the projects they see.
+			const device = listDevices(this.db).find((d) => d.id === sub.device_id);
+			const who = device ? askerOf(this.db, device) : null;
+			const wanted = events.filter((e) => prefs.kinds[e.kind] !== false && !!who && who.sees(e.project));
 			if (!wanted.length) continue;
 			if (quietAt(prefs, sub.tz, now)) {
 				this.hold(sub, wanted);

@@ -48,7 +48,7 @@ import type { CodeLinks, RepoState } from "../../src/git";
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
-import type { Asker } from "../../src/people";
+import { OWNER_ID, type Asker } from "../../src/people";
 
 type RouteCtx = { device: { id: string; name: string } | null; who?: Asker };
 /** What a run started from a device says it came from: the device, and a member's name with it. */
@@ -175,8 +175,10 @@ export class Helpers {
 		return [...out.values()].filter((h) => this.deviceOk(h.device));
 	}
 
+	/** A device on the board that's the owner's: a member's computer is never a helper (src/access.ts), so no job for
+	 * a project they can't see ever goes to it, and nothing it reports is taken. */
 	private deviceOk(device: string) {
-		return !!this.db.query("SELECT 1 FROM devices WHERE id = ?").get(device);
+		return !!this.db.query("SELECT 1 FROM devices WHERE id = ? AND person = ?").get(device, OWNER_ID);
 	}
 
 	/** The helper for a job: one with `need` (a folder) when given, else preferably one with `prefer`, a WebSocket first. */

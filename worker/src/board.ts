@@ -30,7 +30,8 @@ import { createSchema, tidy, type Db } from "../../src/db";
 import { applyDue } from "../../src/asks";
 import { createHash } from "node:crypto";
 import { addDevice, deviceName, Pairing, phoneGate, type OpenCode } from "../../src/devices";
-import { getPerson, OWNER_ID, type Asker } from "../../src/people";
+import { getPerson, OWNER_ID, ownerOnly, type Asker } from "../../src/people";
+import { CLOUD_PATHS, guarded, ruleFor } from "../../src/access";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "../../src/routes";
 import { readRows, SYNC_FORMAT, tableInfo, tableNames, wipe, writeRows, type Cell } from "../../src/sync";
 import { SqliteDb } from "./sqlite";
@@ -118,13 +119,16 @@ export class Board extends DurableObject<Env> {
 			db.run("ALTER TABLE pairing_code ADD COLUMN person TEXT NOT NULL DEFAULT ''");
 			db.run("ALTER TABLE pairing_code ADD COLUMN person_name TEXT NOT NULL DEFAULT ''");
 		}
+		if (!cols("pairing_code").includes("person_orgs")) db.run("ALTER TABLE pairing_code ADD COLUMN person_orgs TEXT NOT NULL DEFAULT ''");
 		if (!cols("login_tickets").includes("person")) db.run(`ALTER TABLE login_tickets ADD COLUMN person TEXT NOT NULL DEFAULT '${OWNER_ID}'`);
 		const pairing = new Pairing({
-			load: () => (db.query("SELECT value, expires, wrong, person, person_name FROM pairing_code WHERE id = 1").get() as OpenCode | null) ?? null,
+			load: () => (db.query("SELECT value, expires, wrong, person, person_name, person_orgs FROM pairing_code WHERE id = 1").get() as OpenCode | null) ?? null,
 			save: (c) => {
 				db.run("DELETE FROM pairing_code");
 				if (c)
-					db.query("INSERT INTO pairing_code (id, value, expires, wrong, person, person_name) VALUES (1, ?, ?, ?, ?, ?)").run(c.value, c.expires, c.wrong, c.person ?? "", c.person_name ?? "");
+					db
+						.query("INSERT INTO pairing_code (id, value, expires, wrong, person, person_name, person_orgs) VALUES (1, ?, ?, ?, ?, ?, ?)")
+						.run(c.value, c.expires, c.wrong, c.person ?? "", c.person_name ?? "", c.person_orgs ?? "");
 			},
 		});
 		const gate = phoneGate(db, {
@@ -214,6 +218,13 @@ export class Board extends DurableObject<Env> {
 			const no = this.host.gate.check(req, srv);
 			if (no) return no;
 		}
+		// A member's device (src/people.ts, src/access.ts): what only this board answers is in CLOUD_PATHS, and what isn't
+		// there is refused, like any route of the table that isn't in ACCESS.
+		const who = this.host.gate.who(req, srv);
+		if (!who.owner && (path.startsWith("/api/push") || path.startsWith("/api/sync/") || path.startsWith("/api/helper"))) {
+			const rule = ruleFor(req.method, path.startsWith("/api/helper") ? "/api/helper" : path, CLOUD_PATHS);
+			if (!rule || rule.cls === "owner") return json({ error: ownerOnly(this.db, who, "do this here") }, 403);
+		}
 		// ---------- Push notifications (push.ts) ----------
 		if (path === "/api/push" || path.startsWith("/api/push/")) {
 			const device = this.host.gate.device(req, srv);
@@ -232,9 +243,14 @@ export class Board extends DurableObject<Env> {
 		// ---- The computer helper (helper.ts): what needs a computer, done by one that syncs with this board. ----
 		if (path.startsWith("/api/helper/") || path === "/api/helper") return this.helpers.fetch(req, url, this.host.gate.device(req, srv));
 		if (!m) return new Response("not found", { status: 404 });
+		// A member: the route's rule (src/access.ts) before the computer helper or "needs a computer" answers it.
+		const rule = ruleFor(req.method, m.pattern);
+		if (!who.owner && (!rule || rule.cls === "owner")) return json({ error: ownerOnly(this.db, who, "do this here") }, 403);
 		try {
 			const device = this.host.gate.device(req, srv);
-			const done = await this.helpers.route(m.pattern, req, url, { device, who: this.host.gate.who(req, srv), boardOnly: this.host.boardOnly(req, srv), localRead: this.host.localRead(req, srv) });
+			const done = await guarded(this.db, who, rule, req, m.params, () =>
+				this.helpers.route(m.pattern, req, url, { device, who, boardOnly: this.host.boardOnly(req, srv), localRead: this.host.localRead(req, srv) }),
+			);
 			if (done) {
 				// Run, Stop, Refresh: what they changed goes to the other devices (push.ts), as any write's does.
 				if (req.method !== "GET" && req.method !== "HEAD") this.pushAfter(device?.id ?? null);

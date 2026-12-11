@@ -165,7 +165,10 @@ describe("the board", () => {
 		type Info = { you: { person: string; owner: boolean }; pairing: { code: string; for: string } | null; people: { id: string; name: string; devices: { name: string }[] }[] };
 		// The owner key's device is the owner's.
 		expect(((await (await api("/api/devices")).json()) as Info).you).toEqual({ person: "kostas", owner: true });
-		const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Maria" }) })).json()) as Info;
+		// She'll see the demo project's organization, and only that.
+		expect((await api("/api/orgs", { method: "POST", body: JSON.stringify({ name: "Acme Press" }) })).status).toBe(201);
+		expect((await api("/api/projects/demo", { method: "PATCH", body: JSON.stringify({ org: "acme-press" }) })).status).toBe(200);
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Maria", orgs: ["acme-press"] }) })).json()) as Info;
 		expect(made.pairing!.for).toBe("Maria");
 		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing!.code, name: "Maria's phone" }) }, "");
 		expect(paired.status).toBe(201);
@@ -199,6 +202,61 @@ describe("the board", () => {
 		expect(((await refused.json()) as { error: string }).error).toContain("the board's owner");
 		expect((await hers("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Nikos" }) })).status).toBe(403);
 		expect((await api("/api/devices/pairing", { method: "DELETE", body: "{}" })).status).toBe(200);
+	});
+
+	test("a member sees only their organization's projects: lists, ids, wb over the network, and nothing of the owner's", async () => {
+		// A project of another organization and a Personal one, each with an item; Maria sees neither.
+		expect((await api("/api/orgs", { method: "POST", body: JSON.stringify({ name: "Globex" }) })).status).toBe(201);
+		for (const [slug, org] of [["zz-globex-proj", "globex"], ["zz-home-proj", ""]])
+		{
+			expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug, name: `Hidden ${slug}`, path: "" }) })).status).toBe(201);
+			expect((await api(`/api/projects/${slug}`, { method: "PATCH", body: JSON.stringify({ org }) })).status).toBe(200);
+		}
+		const hidden: string[] = [];
+		for (const project of ["zz-globex-proj", "zz-home-proj"]) {
+			const { id } = (await (await api("/api/items", { method: "POST", body: JSON.stringify({ project, title: `Secret OPSX ${project}` }) })).json()) as { id: number };
+			hidden.push(((await (await api(`/api/items/${id}`)).json()) as { ref: string }).ref);
+		}
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Nikos", orgs: ["acme-press"] }) })).json()) as { pairing: { code: string } };
+		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing.code, name: "Nikos's phone" }) }, "");
+		const nikos = /wb_device=([^;]+)/.exec(paired.headers.get("set-cookie") ?? "")![1];
+		const his = (path: string, init: RequestInit = {}) => api(path, init, nikos);
+		const leaks = async (path: string) => {
+			const r = await his(path);
+			const text = await r.text();
+			expect([path, /zz-|OPSX/.test(text)]).toEqual([path, false]);
+			return { status: r.status, text };
+		};
+		for (const path of ["/api/projects", "/api/orgs", "/api/items", "/api/search?q=OPSX", "/api/today", "/api/queue", "/api/agents", "/api/runs", "/api/jobs", "/api/reports", "/api/links", "/api/trackers", "/api/goals", "/api/rulings", "/api/git", "/api/code", "/api/devices", "/api/settings", "/"])
+			// What a computer answers (git, code) may say none is online; it still says nothing it shouldn't.
+			expect([path, (await leaks(path)).status]).toEqual([path, ["/api/git", "/api/code", "/api/agents"].includes(path) ? expect.any(Number) : 200]);
+		expect(JSON.parse((await leaks("/api/projects")).text).map((p: { slug: string }) => p.slug)).toEqual(["demo"]);
+		expect((await leaks("/")).text).toContain('data-member="1"');
+		for (const ref of hidden) {
+			expect((await his(`/api/items/${ref}`)).status).toBe(404);
+			expect((await his(`/api/items/${ref}/notes`, { method: "POST", body: JSON.stringify({ text: "x" }) })).status).toBe(404);
+		}
+		expect((await his("/api/items", { method: "POST", body: JSON.stringify({ project: "zz-home-proj", title: "Sneak" }) })).status).toBe(404);
+		// wb from a computer of his: the same scope.
+		const cli = async (args: string[], options: Record<string, unknown> = {}) =>
+			(await (await his("/api/sync/cli", { method: "POST", body: JSON.stringify({ args, options, cwd: "/", author: "kostas" }) })).json()) as { lines: [string, string][]; code: number };
+		const ls = await cli(["ls"], { all: true });
+		expect(ls.code).toBe(0);
+		expect(ls.lines.map((l) => l[1]).join("\n")).not.toMatch(/zz-|OPSX/);
+		expect((await cli(["show", `wb-${hidden[0]}`])).code).toBe(1);
+		expect((await cli(["export"])).lines[0][1]).toContain("is for the board's owner");
+		// What's the owner's: refused, with why.
+		for (const [method, path] of [["GET", "/api/data"], ["GET", "/api/vault"], ["PATCH", "/api/settings"], ["POST", "/api/orgs"], ["GET", "/api/sync/tables"], ["GET", "/api/data/export"], ["POST", "/mcp"], ["GET", "/api/helper"]] as const) {
+			const r = await his(path, method === "GET" ? {} : { method, body: "{}" });
+			expect([method, path, r.status]).toEqual([method, path, 403]);
+		}
+		// Taken away, at once.
+		const info = (await (await api("/api/devices")).json()) as { people: { id: string; name: string }[] };
+		const id = info.people.find((p) => p.name === "Nikos")!.id;
+		expect((await api(`/api/people/${id}/orgs`, { method: "PUT", body: JSON.stringify({ orgs: [] }) })).status).toBe(200);
+		expect(JSON.parse(await (await his("/api/projects")).text())).toEqual([]);
+		// The owner still sees everything.
+		expect(((await (await api("/api/projects")).json()) as { slug: string }[]).map((p) => p.slug).sort()).toEqual(["demo", "zz-globex-proj", "zz-home-proj"]);
 	});
 
 	test("what needs a computer says so; what the page polls for comes back empty", async () => {

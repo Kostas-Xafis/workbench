@@ -392,6 +392,8 @@ $("#usage-btn").onclick = (e) => {
 	e.preventDefault();
 	location.href = state.project ? `/usage?project=${encodeURIComponent(state.project)}` : "/usage";
 };
+// A member's device has neither (the board refuses both): no button for them.
+if (MEMBER) for (const b of ["#vault-btn", "#usage-btn"]) $(b).hidden = true;
 $("#vault-btn").onclick = () => (location.hash === "#vault" ? goHome() : go("#vault"));
 defineView({
 	name: "vault",

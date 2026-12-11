@@ -25,7 +25,7 @@ import { updateSettings, yourName } from "./settings";
 export const OWNER_ID = "kostas";
 export type Role = "owner" | "member";
 export type Person = { id: string; name: string; role: Role; created_at: string };
-export type PersonWithDevices = Person & { devices: Device[] };
+export type PersonWithDevices = Person & { devices: Device[]; orgs: string[] };
 export const PERSON_NAME_MAX = 40;
 /** What a device whose person isn't on this board is shown as. */
 export const UNKNOWN_PERSON = "Unnamed person";
@@ -39,6 +39,13 @@ export function createPeopleTables(db: Db) {
 		role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
 		created_at TEXT NOT NULL DEFAULT (datetime('now')),
 		CHECK ((role = 'owner') = (id = 'kostas'))
+	)`);
+	// The organizations a member is given: what their devices see (the projects in them, and nothing else). The owner
+	// has none here and sees everything. Moves with the board, like people.
+	db.run(`CREATE TABLE IF NOT EXISTS people_orgs (
+		person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+		org TEXT NOT NULL REFERENCES orgs(slug) ON DELETE CASCADE,
+		PRIMARY KEY (person, org)
 	)`);
 	ensureOwner(db);
 }
@@ -66,7 +73,7 @@ export function listPeople(db: Db): Person[] {
 
 /** Each person with their devices, newest paired first. */
 export function peopleWithDevices(db: Db, devices: Device[]): PersonWithDevices[] {
-	return listPeople(db).map((p) => ({ ...p, devices: devices.filter((d) => d.person === p.id) }));
+	return listPeople(db).map((p) => ({ ...p, devices: devices.filter((d) => d.person === p.id), orgs: p.role === "owner" ? [] : orgsOf(db, p.id) }));
 }
 
 export function getPerson(db: Db, id: string): Person | undefined {
@@ -140,6 +147,7 @@ export function removePerson(db: Db, id: string): number {
 	let gone = 0;
 	db.transaction(() => {
 		gone = db.query("DELETE FROM devices WHERE person = ?").run(id).changes;
+		db.query("DELETE FROM people_orgs WHERE person = ?").run(id);
 		db.query("DELETE FROM people WHERE id = ?").run(id);
 	})();
 	return gone;
@@ -164,11 +172,74 @@ export type Asker = {
 	device: Device | null;
 	/** The owner (or this computer): may add, rename and remove people and give devices to someone else. */
 	owner: boolean;
+	/** What they may see: null for everything (the owner), else the organizations they're given. */
+	orgs: Set<string> | null;
+	/** Whether they may see this project: its organization is one of theirs (never Personal). Read at each call. */
+	sees: (project: string | null | undefined) => boolean;
 };
 
 export function askerOf(db: Db, device: Device | null): Asker {
 	const person = device ? (getPerson(db, device.person) ?? unknown(device.person)) : owner(db);
-	return { person, device, owner: person.role === "owner" };
+	const all = person.role === "owner";
+	const orgs = all ? null : new Set(orgsOf(db, person.id));
+	const sees = (project: string | null | undefined) => {
+		if (!orgs) return true;
+		if (!project) return false;
+		const row = db.query("SELECT org FROM projects WHERE slug = ?").get(project) as { org: string } | null;
+		return !!row && row.org !== "" && orgs.has(row.org);
+	};
+	return { person, device, owner: all, orgs, sees };
+}
+
+/** The projects an asker may see, by slug (archived ones too); null for everything. */
+export function visibleProjects(db: Db, a: Asker): Set<string> | null {
+	if (!a.orgs) return null;
+	const slugs = [...a.orgs];
+	if (!slugs.length) return new Set();
+	const rows = db.query(`SELECT slug FROM projects WHERE org != '' AND org IN (${slugs.map(() => "?").join(", ")})`).all(...slugs) as { slug: string }[];
+	return new Set(rows.map((r) => r.slug));
+}
+
+/* ---------- A member's organizations ---------- */
+
+/** A member's organizations, by slug, in the board's order. The owner's: none here (they see every one). */
+export function orgsOf(db: Db, person: string): string[] {
+	return (db.query("SELECT o.slug FROM people_orgs p JOIN orgs o ON o.slug = p.org WHERE p.person = ? ORDER BY o.sort, o.name COLLATE NOCASE").all(person) as { slug: string }[]).map((r) => r.slug);
+}
+
+function member(db: Db, id: string): Person {
+	const p = getPerson(db, id);
+	if (!p) throw new Error("no such person");
+	if (p.role === "owner") throw new Error("the owner sees every organization already");
+	if (!db.query("SELECT 1 FROM people WHERE id = ?").get(id)) throw new Error(`name ${p.name} first (Rename)`);
+	return p;
+}
+const knownOrg = (db: Db, org: string) => {
+	const o = db.query("SELECT slug FROM orgs WHERE slug = ?").get(org) as { slug: string } | null;
+	if (!o) throw new Error(`no organization "${org}"`);
+	return o.slug;
+};
+
+/** Gives a member an organization: their devices see its projects from the next request on. */
+export function giveOrg(db: Db, person: string, org: string) {
+	member(db, person);
+	db.query("INSERT OR IGNORE INTO people_orgs (person, org) VALUES (?, ?)").run(person, knownOrg(db, org));
+}
+
+/** Takes one away: its projects are gone from their devices at once. */
+export function takeOrg(db: Db, person: string, org: string) {
+	member(db, person);
+	db.query("DELETE FROM people_orgs WHERE person = ? AND org = ?").run(person, org);
+}
+
+/** A member's organizations become exactly these. */
+export function setOrgsOf(db: Db, person: string, orgs: string[]) {
+	member(db, person);
+	const want = [...new Set(orgs.map((o) => knownOrg(db, String(o))))];
+	db.transaction(() => {
+		db.query("DELETE FROM people_orgs WHERE person = ?").run(person);
+		for (const o of want) db.query("INSERT INTO people_orgs (person, org) VALUES (?, ?)").run(person, o);
+	})();
 }
 
 /**
@@ -188,7 +259,7 @@ export function peopleText(db: Db, devices: Device[]): string {
 	return peopleWithDevices(db, devices)
 		.map((p) =>
 			[
-				`${p.name}${p.role === "owner" ? " (owner)" : ""}  ${p.id} · ${plural(p.devices.length)}`,
+				`${p.name}${p.role === "owner" ? " (owner)" : ""}  ${p.id} · ${plural(p.devices.length)} · ${p.role === "owner" ? "sees everything" : p.orgs.length ? `sees ${p.orgs.join(", ")}` : "sees nothing yet (wb people give)"}`,
 				...(p.devices.length
 					? p.devices.map((d) => `  ${d.id}  ${d.name.padEnd(24)} last seen ${d.last_seen_at ?? "never"}`)
 					: [p.role === "owner" ? "  (this computer only)" : "  (no devices: wb sync pair --for \"name\" adds one)"]),

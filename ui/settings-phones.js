@@ -61,6 +61,38 @@ function phFor(info) {
 	const opts = (info.people ?? []).map((p) => `<option value="${esc(p.id)}"${p.id === (phones.for ?? info.you.person) ? " selected" : ""}>${esc(p.name)}${p.id === info.you.person ? " (you)" : ""}</option>`);
 	return `<select class="ph-for" aria-label="Whose device">${opts.join("")}<option value="+">Someone new…</option></select>`;
 }
+// What a person sees: the owner everything; a member the organizations given to them, and nothing else.
+const orgNameOf = (slug) => state.orgs.find((o) => o.slug === slug)?.name ?? slug;
+const phSees = (p) => p.role === "owner" ? "Sees every project" : p.orgs?.length ? `Sees ${p.orgs.map(orgNameOf).join(", ")}` : "Sees nothing yet: give them an organization";
+
+// Organizations to tick, asked in the page next to the button (askName's look): the slugs ticked, or null.
+function askOrgs(anchor, { text, chosen = [], yes = "Save" }) {
+	const dlg = document.createElement("dialog");
+	dlg.className = "k-confirm k-anchored";
+	const boxes = state.orgs.map((o) => `<label class="ph-org-tick"><input type="checkbox" value="${esc(o.slug)}"${chosen.includes(o.slug) ? " checked" : ""}> ${esc(o.name)}</label>`).join("");
+	dlg.innerHTML = `<form method="dialog"><p>${esc(text)}</p><div class="ph-org-ticks">${boxes || "<small>No organizations yet: make one in Settings → Organizations.</small>"}</div>
+		<small class="muted">Only the projects in these. Never Personal.</small>
+		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">${esc(yes)}</button></div></form>`;
+	document.body.append(dlg);
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = (answer) => {
+			if (done) return;
+			done = true;
+			if (dlg.open) dlg.close();
+			dlg.remove();
+			resolve(answer);
+		};
+		dlg.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); finish([...dlg.querySelectorAll("input:checked")].map((i) => i.value)); });
+		dlg.querySelector('[value="no"]').addEventListener("click", () => finish(null));
+		dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+		dlg.showModal();
+		const a = anchor.getBoundingClientRect(), w = dlg.offsetWidth, h = dlg.offsetHeight;
+		dlg.style.left = `${Math.max(8, Math.min(a.right - w, innerWidth - w - 8))}px`;
+		dlg.style.top = `${a.bottom + 6 + h < innerHeight ? a.bottom + 6 : Math.max(8, a.top - h - 6)}px`;
+	});
+}
+
 // A person with their devices: Rename and Remove for the owner (never on the owner), and per device Move to… and Remove.
 function phPerson(info, p) {
 	const owner = !!info.you?.owner, others = (info.people ?? []).filter((x) => x.id !== p.id);
@@ -74,8 +106,9 @@ function phPerson(info, p) {
 			<div class="ph-dev-act">${move}${rm}</div></div>`;
 	};
 	const n = p.devices.length;
-	const tools = owner ? `<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
+	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
 	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
+		<small class="ph-sees">${phSees(p)}</small>
 		${p.devices.map(dev).join("")}</div>`;
 }
 
@@ -99,6 +132,7 @@ function pvPhones() {
 			${p.qr ? `<div class="set-qr ph-qr" title="Scan with the phone's camera">${p.qr}</div>` : ""}
 			<div class="ph-pair-main">
 				<b>${CLOUD ? "One link adds any device" : "Scan this with the phone's camera"}${p.for ? ` <span class="ph-for-who">for ${esc(p.for)}</span>` : ""}</b>
+				${p.owner ? "" : `<small>${p.orgs?.length ? `It sees ${esc(p.orgs.join(", "))}, and nothing else.` : "It sees nothing until they're given an organization."}</small>`}
 				${CLOUD ? `<small><b>A phone:</b> scan the code with its camera. <b>A browser on any computer:</b> open the link. <b>Another computer with Workbench:</b> there, Settings → Data → <b>Join a shared board</b>, and paste the link (in a terminal: <code>wb sync on "the link"</code>).</small>
 				<div class="row"><button type="button" class="primary sm" data-phones="copy" data-link="${esc(p.urls[0] ?? "")}">Copy the link</button></div>` : ""}
 				<small>Or open <code>${esc((p.urls[0] ?? "").replace(/\/pair\?.*$/, ""))}</code> on the ${CLOUD ? "device" : "phone"} and type the code:</small>
@@ -140,11 +174,14 @@ $("#settings-view").addEventListener("click", async (e) => {
 			// Whose: the pick beside the button (the owner's only), someone new by name, or (New code) whose the last was.
 			let body = {};
 			const pick = $("#settings-view .ph-for")?.value;
-			if (act === "new") body = phones.info?.pairing?.person ? { person: phones.info.pairing.person } : { name: phones.info?.pairing?.for ?? "" };
+			if (act === "new") body = phones.info?.pairing?.person ? { person: phones.info.pairing.person } : { name: phones.info?.pairing?.for ?? "", orgs: phones.info?.pairing?.org_slugs ?? [] };
 			else if (pick === "+") {
 				const name = await askName(b, { text: "The new person's name", yes: "Next" });
 				if (!name) return;
-				body = { name };
+				// What they'll see: the organizations picked here, and nothing else.
+				const orgs = state.orgs.length ? await askOrgs(b, { text: `What ${name} sees`, yes: "Make the code" }) : [];
+				if (!orgs) return;
+				body = { name, orgs };
 			} else if (pick) body = { person: pick };
 			// From About → Health's Phone card too: over to Data with the code showing.
 			folds["set-data-phones"] = true;
@@ -175,6 +212,12 @@ $("#settings-view").addEventListener("click", async (e) => {
 			if (!(await confirmIn(b, { text: `Remove “${d?.name ?? "this phone"}”? It stops reaching the board at once, and has to pair again to come back.`, yes: "Remove", danger: true }))) return;
 			phones.info = await api(`/api/devices/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
 			toast("Removed");
+		} else if (act === "orgs") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			const orgs = p && (await askOrgs(b, { text: `What ${p.name} sees`, chosen: p.orgs }));
+			if (!orgs) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/orgs`, { method: "PUT", body: JSON.stringify({ orgs }) });
+			toast("Saved");
 		} else if (act === "rename") {
 			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
 			const name = p && (await askName(b, { text: `Rename ${p.name}`, value: p.name }));
