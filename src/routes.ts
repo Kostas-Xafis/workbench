@@ -64,7 +64,9 @@ import {
 	phoneGate,
 	removeAllDevices,
 	removeDevice,
+	type PairFor,
 } from "./devices";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, type Asker } from "./people";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
 import { todayData } from "./today";
@@ -221,24 +223,50 @@ export function boardRoutes(h: BoardHost) {
 		return id;
 	};
 	// Who is running a check: the paired phone's name, or a name from the browser ("Chrome on Android").
-	const deviceOf = (req: Request, srv: Server<unknown>) => gate.device(req, srv)?.name ?? deviceName(req.headers.get("user-agent") ?? "");
+	const deviceOf = (req: Request, srv: Server<unknown>) => {
+		const w = who(req, srv);
+		const name = w.device?.name ?? gate.device(req, srv)?.name ?? deviceName(req.headers.get("user-agent") ?? "");
+		return w.owner ? name : `${w.person.name}'s ${name}`;
+	};
 	// What Settings shows while a code is open: the code, until when, and the address with it for the QR code.
 	const pairingInfo = () => {
 		const open = pairing.current();
 		if (!open) return null;
 		const urls = h.pairUrls().map((u) => `${u}/pair?code=${open.code}`);
-		return { ...open, minutes: CODE_MINUTES, urls, qr: urls[0] ? qrSvg(urls[0]) : "" };
+		// Whose device it adds: someone on the board, someone new (named when it's used), or the owner.
+		const f = pairing.openFor();
+		const whose = f?.name || (f?.person ? (getPerson(db, f.person)?.name ?? "") : "") || (getPerson(db, OWNER_ID)?.name ?? "");
+		return { ...open, minutes: CODE_MINUTES, urls, qr: urls[0] ? qrSvg(urls[0]) : "", for: whose, person: f?.person ?? "" };
 	};
 	// The device that asks, when it is one: null for this computer's own page, which needs none.
 	const asker = (req: Request, srv: Server<unknown>) => (loopback(req, srv) ? null : gate.device(req, srv));
-	// `me`: the asking device's id ('' for this computer), which Settings marks and never offers to remove.
-	const devicesInfo = (req: Request, srv: Server<unknown>) => ({ lan: h.lan, cloud: h.cloud, devices: listDevices(db), pairing: pairingInfo(), me: asker(req, srv)?.id ?? "" });
+	// Who asks (people.ts), as the gate resolves it once per request (devices.ts, phoneGate's `who`). Every route
+	// that records an author (`by`), guards on the person (refuseMember) or tells agents who started them (runFrom)
+	// reads it from there.
+	const who = (req: Request, srv: Server<unknown>): Asker => gate.who(req, srv);
+	// The author a write from this request is recorded under: "kostas" (or "web") for the owner, as always; a
+	// member's name for a member's device.
+	const by = (req: Request, srv: Server<unknown>, mine = "kostas") => authorOf(who(req, srv), mine);
+	const refuseMember = (req: Request, srv: Server<unknown>, what?: string) => {
+		const no = ownerOnly(db, who(req, srv), what);
+		return no ? json({ error: no }, 403) : null;
+	};
+	// Settings → Data → People: everyone with their devices. `me`: the asking device's id ('' for this computer),
+	// which Settings marks and never offers to remove; `you`: whose it is, and whether they may change who's on the board.
+	const devicesInfo = (req: Request, srv: Server<unknown>) => {
+		const w = who(req, srv);
+		const devices = listDevices(db);
+		return { lan: h.lan, cloud: h.cloud, devices, people: peopleWithDevices(db, devices), pairing: pairingInfo(), me: w.device?.id ?? "", you: { person: w.person.id, owner: w.owner } };
+	};
 	// Agents the board starts (dispatch.ts). Who asks matters: the board's own page on this computer, or a paired
-	// phone, which Settings → Agents has to allow. Anything else starts nothing.
+	// phone, which Settings → Agents has to allow. Anything else starts nothing. A member's runs say so.
 	const runFrom = (req: Request, srv: Server<unknown>): From | null => {
-		if (boardOnly(req, srv)) return { where: "local", label: "this computer" };
-		const d = loopback(req, srv) ? null : gate.device(req, srv);
-		return d ? { where: "phone", label: `phone (${d.name})` } : null;
+		const w = who(req, srv);
+		const member = w.owner ? {} : { by: w.person.name };
+		const d = w.device;
+		if (boardOnly(req, srv)) return { where: "local", label: !member.by ? "this computer" : d ? `${w.person.name}'s ${d.name}` : w.person.name, ...member };
+		if (!d) return null;
+		return { where: "phone", label: member.by ? `${w.person.name}'s phone (${d.name})` : `phone (${d.name})`, ...member };
 	};
 
 	// Where a job runs when its reporter doesn't say (jobs.ts): the device whose token made the call on the cloud
@@ -315,8 +343,11 @@ export function boardRoutes(h: BoardHost) {
 				const ip = srv.requestIP(req)?.address ?? "";
 				try {
 					const { code, name } = await req.json().catch(() => ({}));
-					pairing.redeem(String(code ?? ""), ip);
-					const { device, token } = addDevice(db, { name: String(name ?? ""), ip, ua: req.headers.get("user-agent") ?? "" });
+					const forWho = pairing.take(String(code ?? ""), ip);
+					// The person the code was made for (a new one is added now), else the owner.
+					const person = forWho.name ? personNamed(db, forWho.name) : forWho.person ? getPerson(db, forWho.person) : getPerson(db, OWNER_ID);
+					if (!person) throw new Error("The person this code was made for is no longer on the board. Ask for a new code.");
+					const { device, token } = addDevice(db, { name: String(name ?? ""), ip, ua: req.headers.get("user-agent") ?? "", person: person.id });
 					console.log(`phone paired: ${device.name} (${device.id}) from ${ip}`);
 					return Response.json(
 						{ device: { id: device.id, name: device.name } },
@@ -371,16 +402,32 @@ export function boardRoutes(h: BoardHost) {
 			// device like the rest, and with none left only the owner key would get anyone back in.
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv, "remove every device");
+				if (no) return no;
 				removeAllDevices(db, asker(req, srv)?.id);
 				return json(devicesInfo(req, srv));
 			}),
 		},
 		"/api/devices/pairing": {
-			// A new code (it replaces one still open), good for CODE_MINUTES and one phone.
-			POST: jsonOnly((req, srv) => {
+			// A new code (it replaces one still open), good for CODE_MINUTES and one phone. { person } (an id or a name)
+			// or { name } (someone new): whose device it adds; nothing, the asker's own. Only the owner adds someone else's.
+			POST: jsonOnly(async (req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
-				pairing.open();
-				return json(devicesInfo(req, srv), 201);
+				try {
+					const body = (await req.json().catch(() => ({}))) as { person?: unknown; name?: unknown };
+					const w = who(req, srv);
+					const ref = String(body?.person || body?.name || "").trim();
+					const p = ref ? findPerson(db, ref) : w.person;
+					const forWho: PairFor = p ? { person: p.id } : { name: checkPersonName(db, ref) };
+					if (forWho.person !== w.person.id) {
+						const no = refuseMember(req, srv, "add a device for someone else");
+						if (no) return no;
+					}
+					pairing.open(Date.now(), forWho);
+					return json(devicesInfo(req, srv), 201);
+				} catch (e) {
+					return fail(e);
+				}
 			}),
 			DELETE: jsonOnly((req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
@@ -395,8 +442,72 @@ export function boardRoutes(h: BoardHost) {
 				// A tool with the device's own token can: that's `wb sync off`, taking this computer off the cloud board.
 				if (asker(req, srv)?.id === req.params.id.trim().toLowerCase() && !req.headers.get("authorization"))
 					return json({ error: "That's the device you're on. Remove it from another device, or take this computer off the cloud board with wb sync off." }, 400);
+				// A member removes their own devices only.
+				const d = listDevices(db).find((x) => x.id === req.params.id.trim().toLowerCase());
+				if (d && d.person !== who(req, srv).person.id) {
+					const no = refuseMember(req, srv, "remove someone else's device");
+					if (no) return no;
+				}
 				if (!removeDevice(db, req.params.id)) return json({ error: "no such device" }, 404);
 				return json(devicesInfo(req, srv));
+			}),
+			// { person }: the device is someone else's now (people.ts). The owner's call.
+			PATCH: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv, "give a device to someone else");
+				if (no) return no;
+				try {
+					const { person } = await req.json();
+					const p = findPerson(db, person);
+					if (!p) throw new Error("no such person");
+					moveDevice(db, req.params.id, p.id);
+					return json(devicesInfo(req, srv));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// People (people.ts): read with the devices (GET /api/devices); added, renamed and removed by the owner only.
+		"/api/people": {
+			POST: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					const { name } = await req.json();
+					addPerson(db, name);
+					return json(devicesInfo(req, srv), 201);
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		"/api/people/:id": {
+			// { name }. The owner's name is the board's `name` setting (Settings → You says the same).
+			PATCH: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					const { name } = await req.json();
+					renamePerson(db, req.params.id, name);
+					return json(devicesInfo(req, srv));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+			// Their devices go with them, at once. Never the owner, never the device that asks.
+			DELETE: jsonOnly((req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					if (who(req, srv).person.id === req.params.id) throw new Error("that's you");
+					removePerson(db, req.params.id);
+					return json(devicesInfo(req, srv));
+				} catch (e) {
+					return fail(e);
+				}
 			}),
 		},
 		"/api/projects": {
@@ -521,7 +632,13 @@ export function boardRoutes(h: BoardHost) {
 			PATCH: jsonOnly(async (req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
 				try {
-					return json(updateSettings(db, await req.json()));
+					const patch = await req.json();
+					// The name is the owner's (people.ts): theirs to change.
+					if (patch && typeof patch === "object" && "name" in patch) {
+						const no = refuseMember(req, srv, "change their own name");
+						if (no) return no;
+					}
+					return json(updateSettings(db, patch));
 				} catch (e) {
 					return fail(e);
 				}
@@ -718,10 +835,10 @@ export function boardRoutes(h: BoardHost) {
 		// Rulings, live and retired (rulings.ts): the board's sidebar part and its view.
 		"/api/rulings": {
 			GET: () => json(listRulings(db, { retired: "all" })),
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { project, text, item } = await req.json();
-					const id = addRuling(db, { project: String(project ?? ""), text, item: item ? itemId(String(item)) : undefined }, "kostas");
+					const id = addRuling(db, { project: String(project ?? ""), text, item: item ? itemId(String(item)) : undefined }, by(req, srv));
 					return json(getRuling(db, id), 201);
 				} catch (e) {
 					return fail(e);
@@ -729,10 +846,10 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/rulings/:id": {
-			PATCH: jsonOnly(async (req) => {
+			PATCH: jsonOnly(async (req, srv) => {
 				try {
 					const { text, project, retired } = await req.json();
-					return json(updateRuling(db, Number(req.params.id), { text, project, retired: retired === undefined ? undefined : !!retired }, "kostas"));
+					return json(updateRuling(db, Number(req.params.id), { text, project, retired: retired === undefined ? undefined : !!retired }, by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -752,10 +869,10 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Out of the queue until {until}: "tomorrow", a date, "in 3 days"; "none" brings it back.
 		"/api/items/:id/defer": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { until } = await req.json();
-					return json(deferItem(db, itemId(req.params.id), until ?? "tomorrow", "kostas"));
+					return json(deferItem(db, itemId(req.params.id), until ?? "tomorrow", by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -763,10 +880,10 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Back to the agent with your line {text} ("You decide, with your recommendation" when empty).
 		"/api/items/:id/give-back": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { text } = await req.json();
-					return json(giveBack(db, itemId(req.params.id), String(text ?? ""), "kostas"));
+					return json(giveBack(db, itemId(req.params.id), String(text ?? ""), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -937,19 +1054,19 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/trackers/:id/refresh": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
-					return json(await refreshTracker(db, Number(req.params.id), "kostas"));
+					return json(await refreshTracker(db, Number(req.params.id), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
 			}),
 		},
 		"/api/trackers/:id/reading": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { text, reading } = await req.json();
-					return json(recordReading(db, Number(req.params.id), reading ?? String(text ?? ""), "kostas"));
+					return json(recordReading(db, Number(req.params.id), reading ?? String(text ?? ""), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1153,11 +1270,11 @@ export function boardRoutes(h: BoardHost) {
 				if (u.get("bodies") === "open") for (const i of items) if (!["todo", "doing", "waiting"].includes(i.status)) delete (i as { body?: string }).body;
 				return json(items);
 			},
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
-					// The one way items are filed (filing.ts). What Kostas files on the page is never checked.
+					// The one way items are filed (filing.ts). What people file on the page is never checked.
 					const body = await req.json();
-					return json({ id: (await fileItem(db, { item: body, author: "web", byAgent: false })).id }, 201);
+					return json({ id: (await fileItem(db, { item: body, author: by(req, srv, "web"), byAgent: false })).id }, 201);
 				} catch (e) {
 					return fail(e);
 				}
@@ -1168,9 +1285,9 @@ export function boardRoutes(h: BoardHost) {
 				const id = resolveItem(db, req.params.id);
 				return id === undefined ? json({ error: "not found" }, 404) : json(getItem(db, id));
 			},
-			PATCH: jsonOnly(async (req) => {
+			PATCH: jsonOnly(async (req, srv) => {
 				try {
-					updateItem(db, itemId(req.params.id), await req.json(), "web");
+					updateItem(db, itemId(req.params.id), await req.json(), by(req, srv, "web"));
 					return json(getItem(db, itemId(req.params.id)));
 				} catch (e) {
 					return fail(e);
@@ -1178,10 +1295,10 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/items/:id/answer": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { answer } = await req.json();
-					answerItem(db, itemId(req.params.id), Array.isArray(answer) ? answer.map(String) : String(answer ?? ""), "kostas");
+					answerItem(db, itemId(req.params.id), Array.isArray(answer) ? answer.map(String) : String(answer ?? ""), by(req, srv));
 					return json(getItem(db, itemId(req.params.id)));
 				} catch (e) {
 					return fail(e);
@@ -1190,19 +1307,19 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// A notice: Got it (a review: No objections), or an objection in your words, back to the agent (asks.ts).
 		"/api/items/:id/ack": {
-			POST: jsonOnly((req) => {
+			POST: jsonOnly((req, srv) => {
 				try {
-					return json(resolveAsk(db, itemId(req.params.id), { ack: true }, "kostas"));
+					return json(resolveAsk(db, itemId(req.params.id), { ack: true }, by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
 			}),
 		},
 		"/api/items/:id/object": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { text } = await req.json();
-					return json(resolveAsk(db, itemId(req.params.id), { object: String(text ?? "") }, "kostas"));
+					return json(resolveAsk(db, itemId(req.params.id), { object: String(text ?? "") }, by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1415,7 +1532,7 @@ export function boardRoutes(h: BoardHost) {
 			POST: jsonOnly(async (req, srv) => {
 				if (!runFrom(req, srv)) return json({ error: "runs stop only from the board on this computer, or a phone paired with it" }, 403);
 				try {
-					return json(await stopRun(db, Number(req.params.id)));
+					return json(await stopRun(db, Number(req.params.id), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1458,12 +1575,12 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/items/:id/images": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const id = itemId(req.params.id);
 					const { data, caption } = await req.json();
 					if (typeof data !== "string" || !data) throw new Error("no image");
-					addImage(db, id, await prepareImage(Buffer.from(data.replace(/^data:[^,]*,/, ""), "base64"), "that file"), String(caption ?? ""), "kostas");
+					addImage(db, id, await prepareImage(Buffer.from(data.replace(/^data:[^,]*,/, ""), "base64"), "that file"), String(caption ?? ""), by(req, srv));
 					return json(getItem(db, id), 201);
 				} catch (e) {
 					return fail(e);
@@ -1489,7 +1606,7 @@ export function boardRoutes(h: BoardHost) {
 					const { data } = await req.json();
 					if (typeof data !== "string" || !data) throw new Error("no image");
 					const image = await prepareImage(Buffer.from(data.replace(/^data:[^,]*,/, ""), "base64"), "that file");
-					return json(addStepPhoto(db, itemId(req.params.id), Number(req.params.n) - 1, image, deviceOf(req, srv)), 201);
+					return json(addStepPhoto(db, itemId(req.params.id), Number(req.params.n) - 1, image, deviceOf(req, srv), by(req, srv)), 201);
 				} catch (e) {
 					return fail(e);
 				}
@@ -1507,7 +1624,7 @@ export function boardRoutes(h: BoardHost) {
 		"/api/items/:id/check/finish": {
 			POST: jsonOnly((req, srv) => {
 				try {
-					return json(finishRun(db, itemId(req.params.id), deviceOf(req, srv)));
+					return json(finishRun(db, itemId(req.params.id), deviceOf(req, srv), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1536,17 +1653,17 @@ export function boardRoutes(h: BoardHost) {
 					},
 				});
 			},
-			DELETE: jsonOnly((req) => {
+			DELETE: jsonOnly((req, srv) => {
 				try {
-					return json(getItem(db, removeImage(db, Number(req.params.id), "kostas")));
+					return json(getItem(db, removeImage(db, Number(req.params.id), by(req, srv))));
 				} catch (e) {
 					return fail(e);
 				}
 			}),
-			PATCH: jsonOnly(async (req) => {
+			PATCH: jsonOnly(async (req, srv) => {
 				try {
 					const { caption } = await req.json();
-					return json(getItem(db, setImageCaption(db, Number(req.params.id), String(caption ?? ""), "kostas")));
+					return json(getItem(db, setImageCaption(db, Number(req.params.id), String(caption ?? ""), by(req, srv))));
 				} catch (e) {
 					return fail(e);
 				}
@@ -1558,11 +1675,11 @@ export function boardRoutes(h: BoardHost) {
 			return json(Object.assign({}, ...all));
 		},
 		"/api/items/:id/notes": {
-			POST: jsonOnly(async (req) => {
+			POST: jsonOnly(async (req, srv) => {
 				try {
 					const { text } = await req.json();
 					if (!text?.trim()) throw new Error("empty note");
-					addNote(db, itemId(req.params.id), text.trim(), "kostas");
+					addNote(db, itemId(req.params.id), text.trim(), by(req, srv));
 					return json(getItem(db, itemId(req.params.id)));
 				} catch (e) {
 					return fail(e);

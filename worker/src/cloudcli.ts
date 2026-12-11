@@ -7,11 +7,15 @@
 import type { Db } from "../../src/db";
 import { CLI_BODY_MAX, needsComputer, type CliReply, type CliRequest } from "../../src/cliargs";
 import { runCli, type CliCtx } from "../../src/cli";
+import { authorOf, OWNER_ID, type Asker } from "../../src/people";
 
 const decode = (b64: string) => new Uint8Array(Buffer.from(b64, "base64"));
 
-/** `device`: the id of the device whose token the command came with (`wb unpair` never removes it). */
-export async function runCloudCli(db: Db, req: Request, origin: string, device = ""): Promise<Response> {
+/**
+ * `device`: the id of the device whose token the command came with (`wb unpair` never removes it). `who`: its person
+ * (src/people.ts, as the gate resolved it): what you write with `wb` on a member's computer is recorded under their name.
+ */
+export async function runCloudCli(db: Db, req: Request, origin: string, device = "", who?: Asker): Promise<Response> {
 	const text = await req.text();
 	if (text.length > CLI_BODY_MAX)
 		return Response.json({ error: `the request is over ${CLI_BODY_MAX / 1024 / 1024} MB` }, { status: 413 });
@@ -36,16 +40,19 @@ export async function runCloudCli(db: Db, req: Request, origin: string, device =
 		lines.push(["err", `wb: wb ${cmd} needs a computer, which the cloud board doesn't have`]);
 		return Response.json({ lines, code: 1, writes } satisfies CliReply, { headers: { "cache-control": "no-store" } });
 	}
+	const said = typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 40) : OWNER_ID;
 	const ctx: CliCtx = {
 		db,
 		args: body.args,
 		o: body.options as CliCtx["o"],
 		cwd: typeof body.cwd === "string" ? body.cwd : "/",
-		author: typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 40) : "kostas",
+		// "kostas" is what `wb` on a computer says for a person at it (an agent says "agent"): that computer's person.
+		author: said === OWNER_ID && who ? authorOf(who) : said,
 		session: typeof body.session === "string" && body.session ? body.session : undefined,
 		tty: !!body.tty,
 		base: origin,
 		device,
+		who,
 		port: Number(body.port) || 4400,
 		out: (line) => lines.push(["out", line]),
 		err: (line) => lines.push(["err", line]),

@@ -73,6 +73,8 @@ export const OPTION_SPEC = {
 	code: { type: "string" },
 	replace: { type: "boolean" },
 	"keep-local": { type: "boolean" },
+	// wb sync pair --for "Maria": whose device the code adds (people.ts)
+	for: { type: "string" },
 	// wb run: what this one run starts with (dispatch.ts Choices)
 	model: { type: "string" },
 	effort: { type: "string" },

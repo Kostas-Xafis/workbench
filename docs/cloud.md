@@ -29,6 +29,7 @@ wb sync on https://workbench.<you>.workers.dev --key <the owner key>
 ## Using it
 
 - **Phones and browsers** pair once, from anywhere, with the same link: Settings → Data → Add a device shows it with a QR code (`wb sync pair` prints it). A phone scans the code; a browser on any computer opens the link. The phone keeps a cookie for 400 days, renewed whenever it opens the board.
+- **People:** every device belongs to a person. Add a device asks whose it is: you, someone already on the board, or someone new by name (`wb sync pair --for "Maria"`). What a device writes is recorded under its person ("Maria: …"); `wb` on a computer is that computer's person. The owner key's device is the owner's (the name in Settings → About). Only the owner's devices add, rename and remove people or give a device to someone else; removing a person removes their devices. People move with `wb sync on` and `wb sync off` like everything else; devices stay with their board. `wb people` lists them.
 - **Installing on an Android phone:** open the cloud board in Chrome once paired, then ⋮ → **Install app**. It gets its own icon and window. The cloud board is on https, which Chrome needs for this and for notifications.
 - **Push notifications on a phone:** Settings → Notifications → turn Notifications on and allow them in Chrome. The cloud board then sends them itself, with the board closed, as chosen there, with that phone's quiet hours in its own time zone. None comes for a change made on that phone, or while the board is on its screen. Tapping one opens what it's about. Each device turns them on for itself; removing a device in Settings → Data stops its notifications. The keys are the board's own (Web Push with VAPID, made on first use): no Firebase or other account. The desktop app keeps its own notifications.
 - **Organizations** (Settings → Organizations, `wb org`) are on the cloud board like everything else, and move with `wb sync on` and `wb sync off`. A device being added is told the organization's name ("Add this device to Acme Press") only on a board that is one organization's alone: one organization, and no project outside it. The sync format didn't change for them: a computer on an older version still syncs, shows no groups, and leaves them as they are on the cloud board.
@@ -63,7 +64,7 @@ The cloud board has no computer. What needs one is done by a **helper on a compu
 | Sharing a report through a tunnel | Not available |
 | Backup files, Compact | Cloudflare keeps 30 days of every change ([point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)). `wb export` (and Settings → Data → Export) streams the whole board to a file, the way to keep a copy ([board.md](board.md#your-data)) |
 
-A paired device may do what the board's page on the computer may (Settings, projects and organizations, the vault), since there is no "this computer" in the cloud. Old report versions, readings and closed items are tidied once a day, as Settings → Data says. Day pages' older history only goes with `wb tidy --day-pages`, run after `wb export`. Asks past their deadline go ahead on the next request.
+A paired device may do what the board's page on the computer may (Settings, projects and organizations, the vault), since there is no "this computer" in the cloud. Only who is on the board is the owner's alone (People above). Old report versions, readings and closed items are tidied once a day, as Settings → Data says. Day pages' older history only goes with `wb tidy --day-pages`, run after `wb export`. Asks past their deadline go ahead on the next request.
 
 ## Turning it off
 
@@ -75,7 +76,7 @@ The cloud board's rows come back down into a new database, which takes the place
 
 ## Security
 
-- **Getting in takes a device token.** The first comes from the owner key (the `WB_OWNER_KEY` secret; 10 wrong keys in 10 minutes and it waits). Later ones come from a one-time pairing code (10 minutes, one device) or a one-time login ticket (one minute) that a device makes with its own token. The board keeps only a hash of each token. Settings → Data lists the devices and removes any of them at once.
+- **Getting in takes a device token.** The first comes from the owner key (the `WB_OWNER_KEY` secret; 10 wrong keys in 10 minutes and it waits). Later ones come from a one-time pairing code (10 minutes, one device) or a one-time login ticket (one minute) that a device makes with its own token. The board keeps only a hash of each token. Settings → Data → People lists the devices under their people and removes any of them at once.
 - **Browsers** carry the token in an `HttpOnly; Secure; SameSite=Strict` cookie; `wb`, the MCP relay and the app send `Authorization: Bearer`. Writes are JSON only, and `/mcp` and the sync calls refuse any `Origin`. Everything goes over https. This computer's token is in `workbench.db.sync.json` next to the database (mode 0600, outside git).
 - **The vault's secrets** go up encrypted, as they're kept: only your password opens them.
 

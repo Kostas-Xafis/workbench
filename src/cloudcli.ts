@@ -28,7 +28,8 @@ wb sync on <pairing link>             the same with the link a device already on
                                       device, or wb sync pair): the address and a one-time code in one
 wb sync on <url> --code <XXXX-XXXX>   the same with the code typed apart
 wb sync status                        where the board is, and the cloud board's counts
-wb sync pair                          a code and its link, to add a phone, a browser or another computer
+wb sync pair [--for "Maria"]          a code and its link, to add a phone, a browser or another computer;
+                                      --for: someone else's (a new name adds them), else yours
 wb sync sources                       seal this computer's data sources again with the cloud board's key, so
                                       reports' wb.fetch works there (wb sync on does it by itself)
 wb sync off [--keep-local]            back to this computer: the cloud board's data comes down first
@@ -196,9 +197,9 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			out("Restart the desktop app (or the board's service) so it uses this computer's board.");
 		} else if (sub === "pair") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
-			const p = await cloudPairing(cfg);
+			const p = await cloudPairing(cfg, o.for ?? "");
 			const org = ((await (await cloudFetch(cfg, "/api/pair")).json().catch(() => ({}))) as { org?: string }).org;
-			out(`${org ? `${org}: pairing` : "Pairing"} code ${p.code}, for ${p.minutes} minutes and one device. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
+			out(`${org ? `${org}: pairing` : "Pairing"} code ${p.code}, for ${p.minutes} minutes and one device${p.for ? ` of ${p.for}'s` : ""}. On a phone or in a browser, open:\n  ${p.url}\nOn another computer with Workbench: Settings → Data → Join a shared board, and paste that link (or: wb sync on "${p.url}").`);
 		} else if (sub === "sources") {
 			if (!cfg) throw new Error("this computer doesn't sync (wb sync on first)");
 			const r = await resealUp(cfg);

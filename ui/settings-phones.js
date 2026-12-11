@@ -1,9 +1,12 @@
-/* ---------- Settings → Data → Phones (Devices, on the cloud board) ---------- */
-// Phones paired with the board for `--lan` (devices.ts): "Pair a phone" opens a one-time code with its QR code, and
-// the list of paired phones has Remove and Remove all. /api/devices answers this computer only. On the cloud board
-// every device is one of these, computers too: the same code, as a link to copy, adds any of them ("Add a device").
+/* ---------- Settings → Data → People (phones, and on the cloud board every device) ---------- */
+// The people on the board, each with their devices (people.ts, devices.ts). "Pair a phone" opens a one-time code with
+// its QR code, for the person picked beside it (the owner picks; someone new is named in place); each device has
+// Remove, and the owner also Move to… (another person), Rename and Remove for a person, and Remove all. /api/devices
+// answers this computer only. On the cloud board every device is one of these, computers too: the same code, as a link
+// to copy, adds any of them ("Add a device").
 // On a board that's on this computer, "Join a shared board" takes such a link (POST /api/sync/join, server.ts).
-const phones = { info: null, error: "", busy: false, timer: 0, count: -1 };
+// for: the person picked beside "Add a device" (an id), kept across redraws.
+const phones = { info: null, error: "", busy: false, timer: 0, count: -1, for: null };
 const join = { joined: "", busy: false, error: "", said: "" };
 
 async function phonesLoad() {
@@ -52,13 +55,37 @@ function pvJoin() {
 	return optFold("Shared board", rows, { key: "set-data-join", open: !!join.joined || !!join.error, meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
 }
 
+// Whose a new device is: the people on the board and "Someone new…". Only the owner picks; anyone else adds their own.
+function phFor(info) {
+	if (!info.you?.owner) return "";
+	const opts = (info.people ?? []).map((p) => `<option value="${esc(p.id)}"${p.id === (phones.for ?? info.you.person) ? " selected" : ""}>${esc(p.name)}${p.id === info.you.person ? " (you)" : ""}</option>`);
+	return `<select class="ph-for" aria-label="Whose device">${opts.join("")}<option value="+">Someone new…</option></select>`;
+}
+// A person with their devices: Rename and Remove for the owner (never on the owner), and per device Move to… and Remove.
+function phPerson(info, p) {
+	const owner = !!info.you?.owner, others = (info.people ?? []).filter((x) => x.id !== p.id);
+	const dev = (d) => {
+		const move = owner && others.length ? `<select class="ph-move" data-ph-move="${esc(d.id)}" aria-label="Give ${esc(d.name)} to"><option value="" selected>Move to…</option>${others.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select>` : "";
+		const mine = d.person === info.you?.person;
+		const rm = d.id === info.me ? `<span class="rd-muted" title="The device you're on can't remove itself: it would lock you out">This device</span>`
+			: owner || mine ? `<button type="button" class="ghost sm danger" data-phones="remove" data-id="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button>` : "";
+		return `<div class="ph-dev"><div class="ph-dev-main"><b>${esc(d.name)}</b>
+			<small>Paired ${esc(ago(d.paired_at))} · last seen ${d.last_seen_at ? esc(ago(d.last_seen_at)) : "never"}${d.last_ip ? ` from ${esc(d.last_ip)}` : ""}</small></div>
+			<div class="ph-dev-act">${move}${rm}</div></div>`;
+	};
+	const n = p.devices.length;
+	const tools = owner ? `<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
+	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
+		${p.devices.map(dev).join("")}</div>`;
+}
+
 function pvPhones() {
 	const info = phones.info;
-	// On the cloud board a computer is a device like a phone: the section is named for all of them.
-	const what = CLOUD ? "Devices" : "Phones";
-	if (!info) return optFold(what, [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`], { key: "set-data-phones" });
+	// People, each with their devices (people.ts). On a computer the devices are phones under --lan; on the cloud board every one.
+	if (!info) return optFold("People", [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`], { key: "set-data-phones" });
 	const rows = [];
 	const p = info.pairing;
+	const add = CLOUD ? "Add a device" : "Pair a phone";
 	if (!info.lan)
 		rows.push(optRow({
 			label: `<span class="sdot off" aria-hidden="true"></span>Phone access is off`,
@@ -71,7 +98,7 @@ function pvPhones() {
 		rows.push(`<div class="so-wide ph-pair">
 			${p.qr ? `<div class="set-qr ph-qr" title="Scan with the phone's camera">${p.qr}</div>` : ""}
 			<div class="ph-pair-main">
-				<b>${CLOUD ? "One link adds any device" : "Scan this with the phone's camera"}</b>
+				<b>${CLOUD ? "One link adds any device" : "Scan this with the phone's camera"}${p.for ? ` <span class="ph-for-who">for ${esc(p.for)}</span>` : ""}</b>
 				${CLOUD ? `<small><b>A phone:</b> scan the code with its camera. <b>A browser on any computer:</b> open the link. <b>Another computer with Workbench:</b> there, Settings → Data → <b>Join a shared board</b>, and paste the link (in a terminal: <code>wb sync on "the link"</code>).</small>
 				<div class="row"><button type="button" class="primary sm" data-phones="copy" data-link="${esc(p.urls[0] ?? "")}">Copy the link</button></div>` : ""}
 				<small>Or open <code>${esc((p.urls[0] ?? "").replace(/\/pair\?.*$/, ""))}</code> on the ${CLOUD ? "device" : "phone"} and type the code:</small>
@@ -83,27 +110,25 @@ function pvPhones() {
 			</div></div>`);
 	else
 		rows.push(optRow({
-			label: CLOUD ? "Add a device" : "Pair a phone",
+			label: add,
 			hint: CLOUD
-				? "A phone, a browser or another computer: one link (and a QR code) that works once, for 10 minutes. The device then stays on the board until you remove it."
-				: "Shows a QR code and a code that work once, for 10 minutes. The phone then stays paired until you remove it.",
-			control: `<button type="button" class="primary sm" data-phones="pair"${phones.busy ? " disabled" : ""}>${CLOUD ? "Add a device" : "Pair a phone"}</button>`,
+				? "A phone, a browser or another computer, yours or someone else's: one link that works once, for 10 minutes."
+				: "A QR code and a code that work once, for 10 minutes. The phone stays paired until you remove it.",
+			control: `<span class="row">${phFor(info)}<button type="button" class="primary sm" data-phones="pair"${phones.busy ? " disabled" : ""}>${add}</button></span>`,
 		}));
+	const people = info.people ?? [];
+	for (const x of people) rows.push(phPerson(info, x));
 	const list = info.devices;
 	// The device this page is on (the cloud board: every browser and computer is one) stays: it's never removed here.
 	const others = list.filter((d) => d.id !== info.me);
-	rows.push(optRow({
-		label: `${CLOUD ? "Devices on the board" : "Paired phones"}${list.length ? ` <span class="pv-count">${list.length}</span>` : ""}`,
-		hint: "Each one can open and change the board until you remove it. Removing one stops it at once.",
-		control: others.length > 1 ? `<button type="button" class="ghost sm danger" data-phones="remove-all">${info.me ? "Remove all others" : "Remove all"}</button>` : "",
-	}));
-	if (!list.length) rows.push(`<div class="so-wide set-empty">${CLOUD ? "No devices yet." : "No phones paired yet."}</div>`);
-	for (const d of list)
-		rows.push(`<div class="so-wide ph-dev"><div class="ph-dev-main"><b>${esc(d.name)}</b>
-			<small>Paired ${esc(ago(d.paired_at))} · last seen ${d.last_seen_at ? esc(ago(d.last_seen_at)) : "never"}${d.last_ip ? ` from ${esc(d.last_ip)}` : ""}</small></div>
-			${d.id === info.me ? `<span class="rd-muted" title="The device you're on can't remove itself: it would lock you out">This device</span>`
-				: `<button type="button" class="ghost sm danger" data-phones="remove" data-id="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button>`}</div>`);
-	return optFold(what, rows, { key: "set-data-phones", open: !!p, meta: !info.lan ? "Off" : list.length ? `${list.length} paired` : "None paired", note: CLOUD ? "Only devices added here get in: phones, browsers and computers alike. Anything else gets the pairing page and nothing more." : "Under <code>--lan</code>, only phones paired here get in. Anything else on the network gets the pairing page and nothing more." });
+	if (info.you?.owner && others.length > 1)
+		rows.push(optRow({
+			label: info.me ? "Remove all other devices" : "Remove all phones",
+			hint: "Everyone's: each has to pair again.",
+			control: `<button type="button" class="ghost sm danger" data-phones="remove-all">${info.me ? "Remove all others" : "Remove all"}</button>`,
+		}));
+	const meta = !info.lan ? "Phone access off" : `${people.length} ${people.length === 1 ? "person" : "people"} · ${list.length} device${list.length === 1 ? "" : "s"}`;
+	return optFold("People", rows, { key: "set-data-phones", open: !!p, meta, note: CLOUD ? "Everyone on the board, with their devices. Only devices added here get in." : "Everyone on the board, with their phones. Under <code>--lan</code>, only phones paired here get in." });
 }
 
 $("#settings-view").addEventListener("click", async (e) => {
@@ -112,12 +137,21 @@ $("#settings-view").addEventListener("click", async (e) => {
 	const act = b.dataset.phones;
 	try {
 		if (act === "pair" || act === "new") {
+			// Whose: the pick beside the button (the owner's only), someone new by name, or (New code) whose the last was.
+			let body = {};
+			const pick = $("#settings-view .ph-for")?.value;
+			if (act === "new") body = phones.info?.pairing?.person ? { person: phones.info.pairing.person } : { name: phones.info?.pairing?.for ?? "" };
+			else if (pick === "+") {
+				const name = await askName(b, { text: "The new person's name", yes: "Next" });
+				if (!name) return;
+				body = { name };
+			} else if (pick) body = { person: pick };
 			// From About → Health's Phone card too: over to Data with the code showing.
 			folds["set-data-phones"] = true;
 			localSet("folds", JSON.stringify(folds));
 			if (settings.tab !== "data") location.hash = "#settings/data";
 			phones.busy = true;
-			phones.info = await api("/api/devices/pairing", { method: "POST" });
+			phones.info = await api("/api/devices/pairing", { method: "POST", body: JSON.stringify(body) });
 		} else if (act === "copy") {
 			toast((await copyText(b.dataset.link)) ? "Copied: paste it on the new device" : `Couldn't copy it: ${b.dataset.link}`);
 			return;
@@ -141,6 +175,21 @@ $("#settings-view").addEventListener("click", async (e) => {
 			if (!(await confirmIn(b, { text: `Remove “${d?.name ?? "this phone"}”? It stops reaching the board at once, and has to pair again to come back.`, yes: "Remove", danger: true }))) return;
 			phones.info = await api(`/api/devices/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
 			toast("Removed");
+		} else if (act === "rename") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			const name = p && (await askName(b, { text: `Rename ${p.name}`, value: p.name }));
+			if (!name || name === p.name) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+			// The owner's name is the board's name setting.
+			if (p.role === "owner") await loadSettings();
+			toast("Renamed");
+		} else if (act === "unperson") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			if (!p) return;
+			const n = p.devices.length;
+			if (!(await confirmIn(b, { text: `Remove ${p.name}?${n ? ` ${n === 1 ? "Their device stops" : `Their ${n} devices stop`} reaching the board at once.` : ""} What they wrote stays.`, yes: "Remove", danger: true }))) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}`, { method: "DELETE", body: "{}" });
+			toast(`${p.name} removed`);
 		} else if (act === "remove-all") {
 			const me = phones.info?.me;
 			const n = (phones.info?.devices ?? []).filter((d) => d.id !== me).length;
@@ -152,5 +201,20 @@ $("#settings-view").addEventListener("click", async (e) => {
 	phones.busy = false;
 	phonesWatch();
 	renderSettings();
+});
+// Move to…: the device is someone else's now.
+$("#settings-view").addEventListener("change", async (e) => {
+	const sel = e.target.closest("select[data-ph-move]");
+	if (sel?.value) {
+		try {
+			phones.info = await api(`/api/devices/${encodeURIComponent(sel.dataset.phMove)}`, { method: "PATCH", body: JSON.stringify({ person: sel.value }) });
+			toast(`Moved to ${phones.info.people?.find((x) => x.id === sel.value)?.name ?? "them"}`);
+		} catch (err) { toast(err.message); setRedraw(); }
+		renderSettings();
+		return;
+	}
+	// The pick beside Add a device is kept across redraws (every 2 s while a code shows, and on each poll).
+	const pick = e.target.closest("select.ph-for");
+	if (pick && pick.value !== "+") phones.for = pick.value;
 });
 /* ---------- end: Phones ---------- */

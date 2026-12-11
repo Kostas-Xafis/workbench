@@ -11,6 +11,7 @@ import { createSettingsTable, getSetting, ownerFor } from "./settings";
 import { createTables as createTrackerTables } from "./trackers";
 import { backfillRulings, createTables as createRulingTables, draftRuling, listRulings } from "./rulings";
 import { createDeviceTables } from "./devices";
+import { createPeopleTables } from "./people";
 import { createRunTables, desktopLink } from "./dispatch";
 import { createJobTables, KEEP_DAYS as JOB_KEEP_DAYS } from "./jobs";
 import { createLiveTables } from "./live";
@@ -298,8 +299,10 @@ export function createSchema(db: Db) {
 	backfillRulings(db);
 	// Goals above items, and items.goal_id (see goals.ts).
 	createGoalTables(db);
-	// Phones paired for `--lan` (see devices.ts).
+	// Devices paired with the board: phones under `--lan`, and every device of the cloud board (see devices.ts).
 	createDeviceTables(db);
+	// Who each device belongs to, the owner first (see people.ts).
+	createPeopleTables(db);
 	// Checks run on a device, step by step (see checkruns.ts).
 	createCheckRunTables(db);
 	// Agents the board started on items (see dispatch.ts).

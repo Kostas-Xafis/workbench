@@ -1,0 +1,198 @@
+/**
+ * The people on a board. Every device (devices.ts: a phone, a browser, a computer that syncs) belongs to one person,
+ * and what a device writes is recorded under that person.
+ *
+ * - **The owner** is the person the board has always had. Their id is "kostas", the same value an item's `owner` and
+ *   history's `author` already use for them, so a board with one person reads and writes exactly as before. Their
+ *   name is the `name` setting and nothing else: the owner's row keeps no name of its own, so the two can't drift.
+ *   This computer itself (its own page, `wb`) is the owner, and so is every device paired before people existed.
+ * - **Members** are everyone else: a random id and a name. What they write is recorded under their name as it was
+ *   then ("Maria: …"), so history reads the same everywhere (the page, `wb show`, an agent's get_item) and keeps
+ *   saying who wrote it after they are renamed or removed.
+ *
+ * The table moves with the board (`wb sync`, `wb export`), so a computer's copy and the cloud board list the same
+ * people. Devices don't move (each board keeps its own), so a device may point at a person the board was moved over
+ * from: it shows as an unnamed member (listPeople), never as the owner, until it's renamed, moved or removed.
+ *
+ * Who asks, per request, is resolved in one place: askerOf(), called by `who` in routes.ts (board on a computer and
+ * cloud board alike) and by the cloud board's `wb` (worker/src/cloudcli.ts).
+ */
+import type { Db } from "./db";
+import type { Device } from "./devices";
+import { updateSettings, yourName } from "./settings";
+
+/** The owner's id: the same value as an item's owner "kostas" and history's author "kostas". */
+export const OWNER_ID = "kostas";
+export type Role = "owner" | "member";
+export type Person = { id: string; name: string; role: Role; created_at: string };
+export type PersonWithDevices = Person & { devices: Device[] };
+export const PERSON_NAME_MAX = 40;
+/** What a device whose person isn't on this board is shown as. */
+export const UNKNOWN_PERSON = "Unnamed person";
+/** History's authors that mean something already: no member may be called one of them. */
+const RESERVED = new Set(["kostas", "web", "agent", "import", "workbench", "board", "someone", "you", "owner", UNKNOWN_PERSON.toLowerCase()]);
+
+export function createPeopleTables(db: Db) {
+	db.run(`CREATE TABLE IF NOT EXISTS people (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL DEFAULT '',
+		role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		CHECK ((role = 'owner') = (id = 'kostas'))
+	)`);
+	ensureOwner(db);
+}
+
+/** The owner's row, on a new board, a board from before people, or one moved in without them. */
+function ensureOwner(db: Db) {
+	db.query("INSERT OR IGNORE INTO people (id, name, role) VALUES (?, '', 'owner')").run(OWNER_ID);
+}
+
+type Row = Person;
+const owner = (db: Db, created_at = ""): Person => ({ id: OWNER_ID, name: yourName(db), role: "owner", created_at });
+const unknown = (id: string): Person => ({ id, name: UNKNOWN_PERSON, role: "member", created_at: "" });
+
+/**
+ * Everyone on the board, the owner first, then members in the order they were added; with anyone a device here
+ * points at whom the board doesn't have (an unnamed member). Reads only: a board being moved in is never written to.
+ */
+export function listPeople(db: Db): Person[] {
+	const rows = db.query("SELECT id, name, role, created_at FROM people ORDER BY role = 'owner' DESC, created_at, rowid").all() as Row[];
+	const own = rows.find((r) => r.role === "owner");
+	const out = [owner(db, own?.created_at), ...rows.filter((r) => r.role !== "owner")];
+	const lost = db.query("SELECT DISTINCT person FROM devices WHERE person != ? AND person NOT IN (SELECT id FROM people) ORDER BY person").all(OWNER_ID) as { person: string }[];
+	return [...out, ...lost.map((l) => unknown(l.person))];
+}
+
+/** Each person with their devices, newest paired first. */
+export function peopleWithDevices(db: Db, devices: Device[]): PersonWithDevices[] {
+	return listPeople(db).map((p) => ({ ...p, devices: devices.filter((d) => d.person === p.id) }));
+}
+
+export function getPerson(db: Db, id: string): Person | undefined {
+	if (id === OWNER_ID) return owner(db);
+	const row = db.query("SELECT id, name, role, created_at FROM people WHERE id = ?").get(id) as Row | null;
+	if (row) return row;
+	return db.query("SELECT 1 FROM devices WHERE person = ? LIMIT 1").get(id) ? unknown(id) : undefined;
+}
+
+/** Someone named on the command line or in a request: their id, or their name in any case. */
+export function findPerson(db: Db, ref: unknown): Person | undefined {
+	const s = clean(ref);
+	if (!s) return undefined;
+	const all = listPeople(db);
+	return all.find((p) => p.id === s) ?? all.find((p) => p.name.toLowerCase() === s.toLowerCase());
+}
+
+const clean = (name: unknown) => String(name ?? "").replace(/\s+/g, " ").trim();
+
+/** A member's name: given, not too long, not a word history already uses, nobody else's. */
+export function checkPersonName(db: Db, name: unknown, self = ""): string {
+	const n = clean(name);
+	if (!n) throw new Error("a person needs a name");
+	if (n.length > PERSON_NAME_MAX) throw new Error(`a name is at most ${PERSON_NAME_MAX} characters`);
+	if (RESERVED.has(n.toLowerCase())) throw new Error(`"${n}" means something else on the board: pick another name`);
+	const clash = listPeople(db).find((p) => p.id !== self && p.name.toLowerCase() === n.toLowerCase());
+	if (clash) throw new Error(`${clash.role === "owner" ? "the owner" : "someone on the board"} is already called ${clash.name}`);
+	return n;
+}
+
+function newId(db: Db) {
+	const alphabet = "23456789abcdefghjkmnpqrstuvwxyz";
+	for (;;) {
+		let id = "";
+		for (const b of crypto.getRandomValues(new Uint8Array(5))) id += alphabet[b % alphabet.length];
+		if (!db.query("SELECT 1 FROM people WHERE id = ?").get(id) && !db.query("SELECT 1 FROM devices WHERE person = ?").get(id)) return id;
+	}
+}
+
+/** A new member. */
+export function addPerson(db: Db, name: unknown): Person {
+	ensureOwner(db);
+	const n = checkPersonName(db, name);
+	const id = newId(db);
+	db.query("INSERT INTO people (id, name, role) VALUES (?, ?, 'member')").run(id, n);
+	return getPerson(db, id)!;
+}
+
+/** Whoever has that name, or a new member called it: what "for Maria" means when a device is added. */
+export function personNamed(db: Db, name: unknown): Person {
+	return findPerson(db, name) ?? addPerson(db, name);
+}
+
+/** A new name. The owner's is the `name` setting; a member's is theirs (what they wrote keeps the name it had). */
+export function renamePerson(db: Db, id: string, name: unknown): Person {
+	const p = getPerson(db, id);
+	if (!p) throw new Error("no such person");
+	const n = checkPersonName(db, name, id);
+	if (p.role === "owner") updateSettings(db, { name: n });
+	else if (db.query("SELECT 1 FROM people WHERE id = ?").get(id)) db.query("UPDATE people SET name = ? WHERE id = ?").run(n, id);
+	// Someone a device here points at, whom the board didn't have: they're on it now.
+	else db.query("INSERT INTO people (id, name, role) VALUES (?, ?, 'member')").run(id, n);
+	return getPerson(db, id)!;
+}
+
+/** Removes a member and their devices, which stop reaching the board at once. Returns how many devices went. */
+export function removePerson(db: Db, id: string): number {
+	const p = getPerson(db, id);
+	if (!p) throw new Error("no such person");
+	if (p.role === "owner") throw new Error("the owner can't be removed");
+	let gone = 0;
+	db.transaction(() => {
+		gone = db.query("DELETE FROM devices WHERE person = ?").run(id).changes;
+		db.query("DELETE FROM people WHERE id = ?").run(id);
+	})();
+	return gone;
+}
+
+/** Gives a device to someone else on the board. */
+export function moveDevice(db: Db, device: string, person: string) {
+	const p = getPerson(db, person);
+	if (!p) throw new Error("no such person");
+	if (!db.query("UPDATE devices SET person = ? WHERE id = ?").run(p.id, device.trim().toLowerCase()).changes) throw new Error("no such device");
+}
+
+/* ---------- Who asks ---------- */
+
+/**
+ * The person behind a request, and their device. Resolved once per request (routes.ts `who`); everything that records
+ * an author or depends on the person reads it from here. `device` is null for this computer itself (its own page,
+ * `wb`, an agent's MCP server on it), which is the owner.
+ */
+export type Asker = {
+	person: Person;
+	device: Device | null;
+	/** The owner (or this computer): may add, rename and remove people and give devices to someone else. */
+	owner: boolean;
+};
+
+export function askerOf(db: Db, device: Device | null): Asker {
+	const person = device ? (getPerson(db, device.person) ?? unknown(device.person)) : owner(db);
+	return { person, device, owner: person.role === "owner" };
+}
+
+/**
+ * The author a person's write is recorded under: for the owner, what it always was (`mine`: "kostas", or "web" for
+ * what the page files and edits); for a member, their name.
+ */
+export const authorOf = (a: Asker, mine = OWNER_ID) => (a.owner ? mine : a.person.name);
+
+/** Why a member may not do something only the owner does, or null when they may. */
+export const ownerOnly = (db: Db, a: Asker, what = "change who is on the board") =>
+	a.owner ? null : `Only ${yourName(db)}, the board's owner, can ${what}.`;
+
+/* ---------- wb people ---------- */
+
+export function peopleText(db: Db, devices: Device[]): string {
+	const plural = (n: number) => `${n} device${n === 1 ? "" : "s"}`;
+	return peopleWithDevices(db, devices)
+		.map((p) =>
+			[
+				`${p.name}${p.role === "owner" ? " (owner)" : ""}  ${p.id} · ${plural(p.devices.length)}`,
+				...(p.devices.length
+					? p.devices.map((d) => `  ${d.id}  ${d.name.padEnd(24)} last seen ${d.last_seen_at ?? "never"}`)
+					: [p.role === "owner" ? "  (this computer only)" : "  (no devices: wb sync pair --for \"name\" adds one)"]),
+			].join("\n"),
+		)
+		.join("\n\n");
+}

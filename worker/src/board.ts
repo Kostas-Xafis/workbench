@@ -30,6 +30,7 @@ import { createSchema, tidy, type Db } from "../../src/db";
 import { applyDue } from "../../src/asks";
 import { createHash } from "node:crypto";
 import { addDevice, deviceName, Pairing, phoneGate, type OpenCode } from "../../src/devices";
+import { getPerson, OWNER_ID, type Asker } from "../../src/people";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "../../src/routes";
 import { readRows, SYNC_FORMAT, tableInfo, tableNames, wipe, writeRows, type Cell } from "../../src/sync";
 import { SqliteDb } from "./sqlite";
@@ -111,11 +112,19 @@ export class Board extends DurableObject<Env> {
 		db.run("CREATE TABLE IF NOT EXISTS pairing_code (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL, expires INTEGER NOT NULL, wrong INTEGER NOT NULL)");
 		// One-time login tickets (login()), by hash: a ticket is as good as a pairing code for its minute.
 		db.run("CREATE TABLE IF NOT EXISTS login_tickets (hash TEXT PRIMARY KEY, name TEXT NOT NULL, expires INTEGER NOT NULL)");
+		// Whose device a code or a ticket adds (src/people.ts): a person's id, or for a code a new person's name.
+		const cols = (t: string) => (db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name);
+		if (!cols("pairing_code").includes("person")) {
+			db.run("ALTER TABLE pairing_code ADD COLUMN person TEXT NOT NULL DEFAULT ''");
+			db.run("ALTER TABLE pairing_code ADD COLUMN person_name TEXT NOT NULL DEFAULT ''");
+		}
+		if (!cols("login_tickets").includes("person")) db.run(`ALTER TABLE login_tickets ADD COLUMN person TEXT NOT NULL DEFAULT '${OWNER_ID}'`);
 		const pairing = new Pairing({
-			load: () => (db.query("SELECT value, expires, wrong FROM pairing_code WHERE id = 1").get() as OpenCode | null) ?? null,
+			load: () => (db.query("SELECT value, expires, wrong, person, person_name FROM pairing_code WHERE id = 1").get() as OpenCode | null) ?? null,
 			save: (c) => {
 				db.run("DELETE FROM pairing_code");
-				if (c) db.query("INSERT INTO pairing_code (id, value, expires, wrong) VALUES (1, ?, ?, ?)").run(c.value, c.expires, c.wrong);
+				if (c)
+					db.query("INSERT INTO pairing_code (id, value, expires, wrong, person, person_name) VALUES (1, ?, ?, ?, ?, ?)").run(c.value, c.expires, c.wrong, c.person ?? "", c.person_name ?? "");
 			},
 		});
 		const gate = phoneGate(db, {
@@ -212,7 +221,7 @@ export class Board extends DurableObject<Env> {
 			return this.push.route(req, path, device.id, this.host.boardOnly(req, srv));
 		}
 		if (path.startsWith("/api/sync/")) {
-			const res = await this.sync(req, url, this.host.gate.device(req, srv)?.id ?? "");
+			const res = await this.sync(req, url, this.host.gate.device(req, srv)?.id ?? "", this.host.gate.who(req, srv));
 			// A `wb` command (cloudcli.ts) is a write like any other. A board moved in or out isn't news: compare the
 			// next write with it, not with the board before.
 			if (path === "/api/sync/cli") this.pushAfter(this.host.gate.device(req, srv)?.id ?? null);
@@ -225,7 +234,7 @@ export class Board extends DurableObject<Env> {
 		if (!m) return new Response("not found", { status: 404 });
 		try {
 			const device = this.host.gate.device(req, srv);
-			const done = await this.helpers.route(m.pattern, req, url, { device, boardOnly: this.host.boardOnly(req, srv), localRead: this.host.localRead(req, srv) });
+			const done = await this.helpers.route(m.pattern, req, url, { device, who: this.host.gate.who(req, srv), boardOnly: this.host.boardOnly(req, srv), localRead: this.host.localRead(req, srv) });
 			if (done) {
 				// Run, Stop, Refresh: what they changed goes to the other devices (push.ts), as any write's does.
 				if (req.method !== "GET" && req.method !== "HEAD") this.pushAfter(device?.id ?? null);
@@ -351,12 +360,14 @@ export class Board extends DurableObject<Env> {
 			});
 		const ticket = url.searchParams.get("ticket") ?? "";
 		const row = ticket
-			? (this.db.query("DELETE FROM login_tickets WHERE hash = ? AND expires >= ? RETURNING name").get(sha256(ticket), Date.now()) as { name: string } | null)
+			? (this.db.query("DELETE FROM login_tickets WHERE hash = ? AND expires >= ? RETURNING name, person").get(sha256(ticket), Date.now()) as { name: string; person: string } | null)
 			: null;
 		if (this.host.gate.device(req, srv)) return go();
-		if (!row) return new Response(null, { status: 302, headers: { location: `/pair?next=${encodeURIComponent(next)}`, "cache-control": "no-store" } });
+		// The browser is the same person's as the device that made the ticket, while that person is on the board.
+		const whose = row ? getPerson(this.db, row.person) : undefined;
+		if (!row || !whose) return new Response(null, { status: 302, headers: { location: `/pair?next=${encodeURIComponent(next)}`, "cache-control": "no-store" } });
 		const ua = req.headers.get("user-agent") ?? "";
-		const { device, token } = addDevice(this.db, { name: row.name || deviceName(ua), ip, ua });
+		const { device, token } = addDevice(this.db, { name: row.name || deviceName(ua), ip, ua, person: whose.id });
 		console.log(`logged in: ${device.name} (${device.id})`);
 		return go({ "set-cookie": cookie(token) });
 	}
@@ -375,13 +386,14 @@ export class Board extends DurableObject<Env> {
 			await new Promise((r) => setTimeout(r, 800));
 			return json({ error: "that isn't the owner key" }, 403);
 		}
-		const { device, token } = addDevice(this.db, { name: String(body.name ?? "Computer"), ip, ua: req.headers.get("user-agent") ?? "" });
+		// The owner key is the owner's: the device is theirs.
+		const { device, token } = addDevice(this.db, { name: String(body.name ?? "Computer"), ip, ua: req.headers.get("user-agent") ?? "", person: OWNER_ID });
 		console.log(`device claimed: ${device.name} (${device.id})`);
 		return json({ device: { id: device.id, name: device.name }, token }, 201);
 	}
 
 	/** Moving a board up and down (src/sync.ts). Only a tool with its token in a header, never a page. */
-	private async sync(req: Request, url: URL, device: string) {
+	private async sync(req: Request, url: URL, device: string, who: Asker) {
 		if (!/^Bearer\s/i.test(req.headers.get("authorization") ?? "") || req.headers.get("origin"))
 			return json({ error: "sync takes a device token in an Authorization header" }, 403);
 		const db = this.db;
@@ -392,7 +404,8 @@ export class Board extends DurableObject<Env> {
 				const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };
 				const ticket = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 				db.query("DELETE FROM login_tickets WHERE expires < ?").run(Date.now());
-				db.query("INSERT INTO login_tickets (hash, name, expires) VALUES (?, ?, ?)").run(sha256(ticket), String(name ?? "").slice(0, 60), Date.now() + TICKET_MS);
+				const whose = (db.query("SELECT person FROM devices WHERE id = ?").get(device) as { person: string } | null)?.person ?? OWNER_ID;
+				db.query("INSERT INTO login_tickets (hash, name, expires, person) VALUES (?, ?, ?, ?)").run(sha256(ticket), String(name ?? "").slice(0, 60), Date.now() + TICKET_MS, whose);
 				return json({ ticket, url: `${url.origin}/login?ticket=${ticket}`, seconds: TICKET_MS / 1000 }, 201);
 			}
 			if (what === "wipe" && req.method === "POST") {
@@ -423,7 +436,7 @@ export class Board extends DurableObject<Env> {
 				return json(resealSources(db, currentKeyring(), givenKeyring(key), false));
 			}
 			// `wb` over the network: the board's own command code runs here (cloudcli.ts).
-			if (what === "cli" && req.method === "POST") return await runCloudCli(db, req, url.origin, device);
+			if (what === "cli" && req.method === "POST") return await runCloudCli(db, req, url.origin, device, who);
 			return json({ error: "no such sync call" }, 404);
 		} catch (e) {
 			return json({ error: (e as Error).message }, 400);

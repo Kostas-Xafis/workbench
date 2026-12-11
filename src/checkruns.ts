@@ -332,14 +332,14 @@ export function saveStep(db: Db, id: number, step: number, input: { result: stri
 }
 
 /** A photo for a step: shrunk like any picture on an item, captioned with the step, kept in the run. */
-export function addStepPhoto(db: Db, id: number, step: number, image: Parameters<typeof addImage>[2], device = ""): RunState {
+export function addStepPhoto(db: Db, id: number, step: number, image: Parameters<typeof addImage>[2], device = "", author = "kostas"): RunState {
 	const item = checkItem(db, id);
 	if (item.status === "done" || item.status === "dropped") throw new Error(`wb-${item.ref} is ${item.status}`);
 	const { s } = stepOf(db, item, step);
 	const log = currentRun(db, item, true)!;
 	if (log.finished_at) throw new Error("this run is finished: start over to run it again");
 	const row = db.query("SELECT result, words, images FROM check_runs WHERE item_id = ? AND run = ? AND step = ?").get(id, log.run, step) as Pick<Row, "result" | "words" | "images"> | null;
-	const imgId = addImage(db, id, image, caption(s, row?.result ?? "", row?.words ?? ""), "kostas");
+	const imgId = addImage(db, id, image, caption(s, row?.result ?? "", row?.words ?? ""), author);
 	saveRow(db, item, log.run, s, { images: JSON.stringify([...idList(row?.images ?? "[]"), imgId]) }, device);
 	return runState(db, id);
 }
@@ -386,7 +386,7 @@ function bugBody(db: Db, item: Item, s: Step, total: number, words: string, righ
  * for an agent, with the words and the photos copied on) and the check waits on them, so it comes back to todo by
  * itself when they are finished.
  */
-export function finishRun(db: Db, id: number, device = ""): RunState {
+export function finishRun(db: Db, id: number, device = "", author = "kostas"): RunState {
 	const item = checkItem(db, id);
 	const log = currentRun(db, item);
 	if (!log || log.finished_at) throw new Error("there's no run in progress");
@@ -398,7 +398,7 @@ export function finishRun(db: Db, id: number, device = ""): RunState {
 	if (!failed.length) {
 		db.transaction(() => {
 			db.query("UPDATE check_run_log SET finished_at = datetime('now'), outcome = 'passed' WHERE item_id = ? AND run = ?").run(id, log.run);
-			updateItem(db, id, { status: "done" }, "kostas", passedSummary(parsed.steps.length, rows));
+			updateItem(db, id, { status: "done" }, author, passedSummary(parsed.steps.length, rows));
 		})();
 		return runState(db, id);
 	}
@@ -417,19 +417,19 @@ export function finishRun(db: Db, id: number, device = ""): RunState {
 					area: item.area,
 					body: bugBody(db, item, s, parsed.steps.length, r.words, parsed.right, r.device || device),
 				},
-				"kostas",
+				author,
 			);
 			for (const m of idList(r.images)) {
 				const img = imageInfo(db, m);
 				const data = img && imageData(db, m);
-				if (img && data) addImage(db, bugId, { data: new Uint8Array(data.data), type: data.type, width: img.width, height: img.height }, img.caption, "kostas");
+				if (img && data) addImage(db, bugId, { data: new Uint8Array(data.data), type: data.type, width: img.width, height: img.height }, img.caption, author);
 			}
 			const bug = db.query("SELECT ref, title FROM items WHERE id = ?").get(bugId) as { ref: string; title: string };
 			bugs.push({ id: bugId, ref: bug.ref, title: bug.title, step: s.n });
-			addNote(db, id, `Step ${s.n} failed: wb-${bug.ref} filed`, "kostas");
+			addNote(db, id, `Step ${s.n} failed: wb-${bug.ref} filed`, author);
 		}
 		db.query("UPDATE check_run_log SET finished_at = datetime('now'), outcome = 'failed', bugs = ? WHERE item_id = ? AND run = ?").run(JSON.stringify(bugs), id, log.run);
-		waitOn(db, id, bugs.map((b) => b.id), "kostas");
+		waitOn(db, id, bugs.map((b) => b.id), author);
 	})();
 	return runState(db, id);
 }

@@ -48,6 +48,13 @@ import type { CodeLinks, RepoState } from "../../src/git";
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
+import type { Asker } from "../../src/people";
+
+type RouteCtx = { device: { id: string; name: string } | null; who?: Asker };
+/** What a run started from a device says it came from: the device, and a member's name with it. */
+const deviceLabel = (c: RouteCtx) => (c.device ? (c.who && !c.who.owner ? `${c.who.person.name}'s ${c.device.name}` : c.device.name) : "the cloud board");
+/** A member's runs are theirs (dispatch.ts From.by); the owner's stay "kostas". */
+const memberBy = (c: RouteCtx): { by?: string } => (c.who && !c.who.owner ? { by: c.who.person.name } : {});
 
 export const NO_COMPUTER =
 	"No computer is online to do it. Open the Workbench app, or run wb serve, on a computer that syncs with this board.";
@@ -447,7 +454,7 @@ export class Helpers {
 	 * The routes a computer answers on the cloud board (board.ts sends them here before its own table). null: the
 	 * board's own route answers it (the hooks above do the computer's part).
 	 */
-	async route(pattern: string, req: Request, url: URL, c: { device: { id: string; name: string } | null; boardOnly: boolean; localRead: boolean }): Promise<Response | null> {
+	async route(pattern: string, req: Request, url: URL, c: { device: { id: string; name: string } | null; who?: Asker; boardOnly: boolean; localRead: boolean }): Promise<Response | null> {
 		const db = this.db;
 		const list = (only: string | null) =>
 			projects(db)
@@ -466,8 +473,8 @@ export class Helpers {
 					const id = resolveItem(db, String(item));
 					if (id === undefined) throw new Error(`no item ${item}`);
 					const how = answer !== undefined ? { answer: Array.isArray(answer) ? answer.map(String) : String(answer) } : object !== undefined ? { object: String(object) } : {};
-					const name = c.device?.name || "the cloud board";
-					const who: From = from === "cli" ? { where: "cli", label: `wb run on ${name}` } : { where: "local", label: name };
+					const name = deviceLabel(c);
+					const who: From = { ...(from === "cli" ? { where: "cli", label: `wb run on ${name}` } : { where: "local", label: name }), ...memberBy(c) };
 					// A model, effort or mode for this run only (wb run --model …); the computer still checks the command.
 					const run = await startRun(db, id, who, { ...how, choices: checkChoices(choices), take: take === true, explain: explain === true });
 					return json({ run, item: getItem(db, run.item_id) }, 201);
@@ -481,8 +488,8 @@ export class Helpers {
 				if (!this.online().length) return refuse(NO_COMPUTER_AGENTS, 503);
 				try {
 					const { message, from } = (await req.json()) as { message?: unknown; from?: unknown };
-					const name = c.device?.name || "the cloud board";
-					const who: From = from === "cli" ? { where: "cli", label: `wb continue on ${name}` } : { where: "local", label: name };
+					const name = deviceLabel(c);
+					const who: From = { ...(from === "cli" ? { where: "cli", label: `wb continue on ${name}` } : { where: "local", label: name }), ...memberBy(c) };
 					const run = await continueRun(db, Number(url.pathname.split("/")[3]), String(message ?? ""), who);
 					return json({ run, item: getItem(db, run.item_id) }, 201);
 				} catch (e) {
@@ -508,8 +515,8 @@ export class Helpers {
 					const id = resolveItem(db, ref);
 					if (id === undefined) throw new Error(`no item ${ref}`);
 					const { from } = (await req.json().catch(() => ({}))) as { from?: unknown };
-					const name = c.device?.name || "the cloud board";
-					const who: From = from === "cli" ? { where: "cli", label: `wb land on ${name}` } : { where: "local", label: name };
+					const name = deviceLabel(c);
+					const who: From = { ...(from === "cli" ? { where: "cli", label: `wb land on ${name}` } : { where: "local", label: name }), ...memberBy(c) };
 					const run = await landItem(db, id, who);
 					return json({ run, item: getItem(db, run.item_id) }, 201);
 				} catch (e) {

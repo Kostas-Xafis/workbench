@@ -435,9 +435,15 @@ export async function cloudLogin(cfg: SyncConfig, name = "") {
 	return t.url;
 }
 
-/** A one-time code for pairing a phone or a browser with the cloud board, and the address that takes it. */
-export async function cloudPairing(cfg: SyncConfig) {
-	const info = await cloudJson<{ pairing: { code: string; expires: number; minutes: number } | null }>(cfg, "/api/devices/pairing", { method: "POST", body: "{}" });
+/**
+ * A one-time code for pairing a phone or a browser with the cloud board, and the address that takes it. `forWho`:
+ * whose device it adds, someone on the board or a new person's name (people.ts); else this computer's person.
+ */
+export async function cloudPairing(cfg: SyncConfig, forWho = "") {
+	const info = await cloudJson<{ pairing: { code: string; expires: number; minutes: number; for?: string } | null }>(cfg, "/api/devices/pairing", {
+		method: "POST",
+		body: JSON.stringify(forWho ? { person: forWho } : {}),
+	});
 	if (!info.pairing) throw new Error("the cloud board made no code");
 	return { ...info.pairing, url: `${cfg.url}/pair?code=${encodeURIComponent(info.pairing.code)}` };
 }

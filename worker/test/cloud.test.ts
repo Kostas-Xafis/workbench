@@ -161,6 +161,46 @@ describe("the board", () => {
 		expect((await api("/api/items", { method: "POST", body: "x", headers: { "content-type": "text/plain" } })).status).toBe(415);
 	});
 
+	test("a device added for someone else is theirs: what it writes, and what its tickets and wb write, say their name", async () => {
+		type Info = { you: { person: string; owner: boolean }; pairing: { code: string; for: string } | null; people: { id: string; name: string; devices: { name: string }[] }[] };
+		// The owner key's device is the owner's.
+		expect(((await (await api("/api/devices")).json()) as Info).you).toEqual({ person: "kostas", owner: true });
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Maria" }) })).json()) as Info;
+		expect(made.pairing!.for).toBe("Maria");
+		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing!.code, name: "Maria's phone" }) }, "");
+		expect(paired.status).toBe(201);
+		const herToken = /wb_device=([^;]+)/.exec(paired.headers.get("set-cookie") ?? "")![1];
+		const hers = (path: string, init: RequestInit = {}) => api(path, init, herToken);
+		const seen = (await (await hers("/api/devices")).json()) as Info;
+		const maria = seen.people.find((p) => p.name === "Maria")!;
+		expect(seen.you).toEqual({ person: maria.id, owner: false });
+		expect(maria.devices.map((d) => d.name)).toEqual(["Maria's phone"]);
+
+		// What she writes on the page says her name.
+		const item = ((await (await api("/api/items?project=demo")).json()) as { ref: string }[])[0].ref;
+		expect((await hers(`/api/items/${item}/notes`, { method: "POST", body: JSON.stringify({ text: "Seen on my phone" }) })).status).toBe(200);
+		// So does `wb` on a computer of hers (an agent there stays "agent").
+		const cli = (author: string, text: string) =>
+			hers("/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["note", `wb-${item}`, text], options: {}, cwd: "/", author }) });
+		expect((await cli("kostas", "From her terminal")).status).toBe(200);
+		expect((await cli("agent", "From her agent")).status).toBe(200);
+		const notes = ((await (await api(`/api/items/${item}`)).json()) as { notes: { author: string; text: string }[] }).notes.map((n) => `${n.author}: ${n.text}`);
+		expect(notes).toEqual(expect.arrayContaining(["Maria: Seen on my phone", "Maria: From her terminal", "agent: From her agent"]));
+
+		// A login ticket from her device makes a browser of hers.
+		const { url } = (await (await hers("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "Maria's laptop" }) })).json()) as { url: string };
+		expect((await fetch(url, { redirect: "manual" })).headers.get("set-cookie")).toMatch(/^wb_device=/);
+		const after = (await (await api("/api/devices")).json()) as Info;
+		expect(after.people.find((p) => p.id === maria.id)!.devices.map((d) => d.name).sort()).toEqual(["Maria's laptop", "Maria's phone"]);
+
+		// Who is on the board is the owner's to change.
+		const refused = await hers("/api/people", { method: "POST", body: JSON.stringify({ name: "Nikos" }) });
+		expect(refused.status).toBe(403);
+		expect(((await refused.json()) as { error: string }).error).toContain("the board's owner");
+		expect((await hers("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Nikos" }) })).status).toBe(403);
+		expect((await api("/api/devices/pairing", { method: "DELETE", body: "{}" })).status).toBe(200);
+	});
+
 	test("what needs a computer says so; what the page polls for comes back empty", async () => {
 		const backups = await api("/api/data/backups");
 		expect(backups.status).toBe(501);

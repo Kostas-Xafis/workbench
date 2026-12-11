@@ -88,6 +88,7 @@ import {
 	type TrackerPatch,
 } from "./trackers";
 import type { Opts } from "./cliargs";
+import type { Asker } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns, githubText } from "./ghruns";
@@ -234,6 +235,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    ones that finished in the last day (--all: the last 100); then each project's GitHub
                                    Actions runs (going, and finished in the last day), read with gh by the board
   wb devices                       phones paired with the board, and when each was last seen
+  wb people                        who is on the board, each with their devices (Settings → Data → People)
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
   wb sync ...                      the board on Cloudflare instead of this computer (docs/cloud.md): wb sync help
@@ -280,6 +282,8 @@ export type CliCtx = {
 	base: string;
 	/** On the cloud board, the device whose token runs the command: `wb unpair` leaves it, so nobody locks the board. */
 	device?: string;
+	/** On the cloud board, whose device that is (people.ts): what only the owner may do is refused to anyone else. */
+	who?: Asker;
 	port: number;
 	out: (line: string) => void;
 	err: (line: string) => void;
@@ -1184,19 +1188,33 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 			}
 			case "devices": {
 				const { listDevices } = await import("./devices");
+				const { getPerson } = await import("./people");
 				const list = listDevices(db);
 				if (!list.length)
 					out("no phones paired: pair one in Settings → Data, with the board under --lan");
+				// Whose each one is, when the board has more than one person (wb people groups them).
+				const many = list.some((d) => d.person !== list[0].person) || list.some((d) => getPerson(db, d.person)?.role !== "owner");
 				for (const d of list)
 					out(
-						`${d.id}  ${d.name.padEnd(24)} paired ${d.paired_at}  last seen ${d.last_seen_at ?? "never"}${d.last_ip ? ` from ${d.last_ip}` : ""}`,
+						`${d.id}  ${d.name.padEnd(24)} ${many ? `${(getPerson(db, d.person)?.name ?? "").padEnd(14)} ` : ""}paired ${d.paired_at}  last seen ${d.last_seen_at ?? "never"}${d.last_ip ? ` from ${d.last_ip}` : ""}`,
 					);
 				break;
 			}
+			case "people": {
+				// Who is on the board, each with their devices (people.ts). Settings → Data → People changes them.
+				const { listDevices } = await import("./devices");
+				const { peopleText } = await import("./people");
+				out(peopleText(db, listDevices(db)));
+				break;
+			}
 			case "unpair": {
-				const { removeAllDevices, removeDevice } = await import("./devices");
+				const { removeAllDevices, removeDevice, listDevices } = await import("./devices");
+				const { ownerOnly } = await import("./people");
 				const id = args[1];
 				if (!id) die("usage: wb unpair <id|all> (wb devices lists them)");
+				// A member (on the cloud board, a computer of theirs) removes their own devices only.
+				const no = ctx.who ? ownerOnly(db, ctx.who, "remove someone else's device") : null;
+				if (no && (id === "all" || listDevices(db).find((d) => d.id === id.trim().toLowerCase())?.person !== ctx.who!.person.id)) die(no);
 				// On the cloud board this computer is a device too: it stays, or nothing could get back in but the owner key.
 				if (id === "all") out(`${removeAllDevices(db, ctx.device)} ${ctx.device ? "other devices" : "phones"} removed`);
 				else if (ctx.device && id.trim().toLowerCase() === ctx.device) die("that's this computer's own device: wb sync off takes it off the cloud board");
