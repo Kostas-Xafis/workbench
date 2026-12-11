@@ -2,10 +2,10 @@
 
 // From the top: the brand, the entries views ask for (defineView's `entry`, router.js), "Projects" with one row per
 // project (its logo, name and how many asks wait on Kostas there), a chip for each tracker at warn or worse, and at
-// the foot Settings, Usage, Vault and notifications (their markup is index.html's, their clicks the files that own
+// the foot Jobs, Settings, Usage, Vault and notifications (their markup is index.html's, their clicks the files that own
 // them). Between 760 and 1100 px it folds to icons, each with its tooltip. On a phone the bar at the bottom has the
-// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Settings, Usage, Vault,
-// notifications).
+// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Jobs, Settings, Usage,
+// Vault, notifications).
 // navCount(name, n, state): the count beside a view's entry ("inbox", "agents", …), in a state's colour ("yours",
 // "running", "stuck", "failed", "done", or nothing for neutral); 0, "" or null hides it.
 const NAV_IC = {
@@ -14,6 +14,7 @@ const NAV_IC = {
 	more: '<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>',
 	settings: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>',
 	usage: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
+	jobs: '<rect x="2" y="2.75" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 10.75v2.75"/>',
 	vault: '<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
 	bell: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0"/>',
 	warn: '<path d="M8 2.25 14.25 13.25H1.75z"/><path d="M8 6.5v3M8 11.4v.1"/>',
@@ -77,8 +78,12 @@ function renderNav() {
 	paint($("#nav-warn"), navWarnings());
 	for (const b of document.querySelectorAll("#nav .nav-foot [data-nav]")) {
 		if (b.dataset.nav === on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+		// A foot row's count (Jobs: how many run), after its label.
+		const n = navN(navCounts.get(b.dataset.nav));
+		const was = b.querySelector(".nav-n");
+		if (was?.outerHTML !== n) { was?.remove(); if (n) b.insertAdjacentHTML("beforeend", n); }
 	}
-	const foot = ["settings", "vault", "usage"].includes(on);
+	const foot = ["jobs", "settings", "vault", "usage"].includes(on);
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
 	const mine = state.projects.reduce((n, p) => n + navMine(p.slug), 0);
@@ -122,7 +127,7 @@ function navSheetFill(what) {
 	const body = what === "projects"
 		? `<div class="nav-label">Projects</div><div class="nav-list">${state.projects.map((p) => navProjectRow(p, on)).join("")}</div>${navWarnings()}`
 		: what === "pages" ? navPages()
-		: `<div class="nav-list">${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${row('data-more="usage"', navSvg(NAV_IC.usage), "Usage")}
+		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${row('data-more="usage"', navSvg(NAV_IC.usage), "Usage")}
 			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;
 	navSheet.dataset.what = what;
 	paint(navSheet, `<div class="nav-sheet-in">${body}</div>`);

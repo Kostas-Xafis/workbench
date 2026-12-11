@@ -964,11 +964,17 @@ describe("wb over the network", () => {
 		expect(help.out).toMatch(/need this computer/);
 		expect((await wb(["ls", "--help"])).out).toContain("wb ls [--mine");
 		// run, runs, stop and serve go to the computer helper (its tests above).
-		for (const cmd of ["backup", "backups", "day", "integrate"]) {
+		for (const cmd of ["backup", "backups", "day"]) {
 			const r = await wb([cmd, "x"]);
 			expect(r.code).toBe(1);
 			expect(r.err).toContain(`the board is in the cloud (${BASE})`);
 		}
+		// integrate reads the folder here, and the projects and your name from the cloud board.
+		const guide = await wb(["integrate", "/tmp/not-on-the-board"]);
+		expect(guide.code).toBe(0);
+		expect(guide.out).toContain("- Folder: /tmp/not-on-the-board");
+		expect(guide.out).toContain("- On the board: no");
+		expect(guide.out).toContain("<!-- workbench rules v");
 	});
 
 	test("jobs: wb job run runs here and reports to the cloud board, under this computer's device; the API takes the token's", async () => {
