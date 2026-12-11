@@ -9,7 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { projects, type Db, type Project } from "./db";
+import { addItem, projects, type Db, type Project } from "./db";
+import { setItemChoice } from "./dispatch";
 import { yourName } from "./settings";
 
 /** Bump when RULES changes in a way projects should pick up. */
@@ -115,6 +116,48 @@ const slugOf = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCa
 /** The short prompt the board offers to copy. With a folder, it names it, for a session started elsewhere. */
 export function integratePrompt(folder?: string) {
 	return `${folder ? `Set up ${folder}` : "Set this project up"} to work with my Workbench: run \`wb integrate${folder ? ` ${folder}` : ""}\` and follow what it says. Ask me before you add the project to the board, change my Claude Code settings or move any to-do lists.`;
+}
+
+/** The title of the task Settings → Projects files when you ask an agent to set a project up (agentTask). */
+export const AGENT_TASK_TITLE = "Bring the workbench rules for agents up to date";
+/** What a run of it starts with, unless the item says otherwise: a small, mechanical job. */
+export const AGENT_TASK_CHOICES = { model: "sonnet", effort: "low" } as const;
+
+/**
+ * The agent task behind Settings → Projects' "Update agents": an open one of the project's already filed, else a new
+ * one, for the board to start a run on (routes.ts). Its body is the brief: what the copied prompt said, with what
+ * you approved by clicking (the rules block, committed) and what still waits on you (everything else the guide asks
+ * first about), since nobody watches the run.
+ */
+export function agentTask(db: Db, slug: string, author = "kostas"): number {
+	const p = projects(db).find((x) => x.slug === slug);
+	if (!p) throw new Error(`no project "${slug}"`);
+	if (p.archived_at) throw new Error(`${p.name} is archived`);
+	if (!p.path) throw new Error(`${p.name} has no folder (Settings → Projects)`);
+	const open = db
+		.query("SELECT id FROM items WHERE project = ? AND title = ? AND status IN ('todo', 'doing', 'waiting') ORDER BY id DESC LIMIT 1")
+		.get(slug, AGENT_TASK_TITLE) as { id: number } | null;
+	if (open) return open.id;
+	const name = yourName(db);
+	const id = addItem(
+		db,
+		{
+			project: slug,
+			title: AGENT_TASK_TITLE,
+			kind: "task",
+			owner: "agent",
+			body: `${name} asked for this from Settings → Projects: put the workbench's current rules into this project's agent file (AGENTS.md or CLAUDE.md), so every agent session here uses the board.
+
+1. Run \`wb integrate --project ${slug}\` (or the MCP tool integration_guide with project ${slug}) and follow its steps.
+2. Make the change in the folder you work in: your own worktree when you have one, not the project folder the guide names.
+3. Adding or updating the rules block, markers included, is approved: commit it on your branch.
+4. Don't do anything else the guide says to ask about first (adding the project to the board, changing Claude Code's settings, moving to-do lists). If one of them is needed, file it as one decision for ${name}, with your recommendation.
+5. Finish with a note saying which file changed and to which rules version.`,
+		},
+		author,
+	);
+	setItemChoice(db, id, AGENT_TASK_CHOICES);
+	return id;
 }
 
 /** The guide `wb integrate` prints for a folder: what's there now, the steps that are left, and the block. */
