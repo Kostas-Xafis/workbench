@@ -233,3 +233,20 @@ code.cmd { white-space: normal; overflow-wrap: anywhere; }
 /* On a phone a row of choices goes under its label, instead of squeezing the label into a narrow column. */
 @media (max-width: 760px) { .so:has(> .so-ctl .radios) > .so-main { flex-basis: 100%; } }
 /* end: Look */
+
+/* Searching the settings (settings.js): the box in the head, then every tab's matches, each under its name. */
+.vault-head .set-find { margin-left: auto; position: relative; display: flex; align-items: center; }
+.set-find svg { position: absolute; left: 9px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+.set-find input { width: 240px; max-width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 8px; padding: 6px 10px 6px 30px; font-size: 13px; }
+.set-find input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.set-hit { margin: 0 0 28px; }
+.set-hit-h { margin: 0 0 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+.set-hit-h a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+.set-hit-h a:hover { color: var(--ink); }
+.set-hit-h svg { width: 14px; height: 14px; }
+.set-hit-none { color: var(--muted); font-size: 13px; }
+.set-panel .sf-out { display: none !important; }
+@media (max-width: 760px) {
+	.vault-head .set-find { margin-left: 0; flex-basis: 100%; }
+	.set-find input { width: 100%; }
+}

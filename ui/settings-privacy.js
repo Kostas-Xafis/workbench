@@ -193,7 +193,7 @@ onSettingsChange(async (key) => {
 	}
 	// A refused value (out of range) puts the field back: the page is otherwise unchanged, so it wouldn't repaint.
 	const el = key && settings.tab === "data" && $(`#settings-view input[data-setting="${CSS.escape(key)}"]`);
-	if (el && String(el.value) !== String(setting(key))) $("#settings-view")._html = "";
+	if (el && String(el.value) !== String(setting(key))) setRedraw();
 });
 
 $("#settings-view").addEventListener("click", async (e) => {

@@ -174,7 +174,7 @@ function dtRemovedText(r) {
 async function dtChangeKeep(key, value, anchor) {
 	const d = DATA_KEEP[key];
 	// Puts the typed value back to the saved one: paint() skips HTML it has already drawn.
-	const back = () => { $("#settings-view")._html = ""; renderSettings(); };
+	const back = () => { setRedraw(); renderSettings(); };
 	if (!canChangeBoard()) { back(); return toast("Board settings change only on this computer"); }
 	if (value !== null && (!Number.isInteger(value) || value < d.min || value > d.max || (key === "keep.closed-items-days" && value > 0 && value < 30))) {
 		back();
