@@ -261,3 +261,44 @@ describe("the order of a project's agent work", () => {
 		expect((await fetch(BASE + "/api/projects/ord/order", { method: "PUT", body: "{}" })).status).toBe(415);
 	});
 });
+
+describe("organizations over HTTP", () => {
+	const send = (method: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
+		fetch(BASE + path, { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+	const orgs = async () => (await (await fetch(`${BASE}/api/orgs`)).json()) as { slug: string; name: string; projects: string[] }[];
+	test("make, rename, order, move a project in and out, remove; refused from another site, and when wrong", async () => {
+		await post("/api/projects", JSON.stringify({ slug: "orgp", name: "Org project", path: dir }), "application/json");
+		const made = await send("POST", "/api/orgs", { name: "Acme Press" });
+		expect([made.status, await made.json()]).toEqual([201, { slug: "acme-press", name: "Acme Press", sort: 1 }]);
+		expect((await send("POST", "/api/orgs", { name: "Beta Works" })).status).toBe(201);
+		const dup = await send("POST", "/api/orgs", { name: "acme press" });
+		expect([dup.status, ((await dup.json()) as { error: string }).error]).toEqual([400, 'there is already an organization "Acme Press"']);
+		expect((await send("POST", "/api/orgs", { name: "" })).status).toBe(400);
+		expect((await send("PATCH", "/api/orgs/acme-press", { name: "Acme Ltd" })).status).toBe(200);
+		expect((await send("PATCH", "/api/orgs/nope", { name: "X" })).status).toBe(400);
+		expect((await send("PUT", "/api/org-order", { slugs: ["beta-works"] })).status).toBe(200);
+		expect((await orgs()).map((o) => o.name)).toEqual(["Beta Works", "Acme Ltd"]);
+		// A project goes in, and every project listing says where it is.
+		const moved = await send("PATCH", "/api/projects/orgp", { org: "acme-press" });
+		expect([moved.status, ((await moved.json()) as { org: string }).org]).toEqual([200, "acme-press"]);
+		const listed = (await (await fetch(`${BASE}/api/projects`)).json()) as { slug: string; org: string }[];
+		expect(listed.find((p) => p.slug === "orgp")!.org).toBe("acme-press");
+		const inSettings = (await (await fetch(`${BASE}/api/settings/projects`)).json()) as { slug: string; org: string }[];
+		expect(inSettings.find((p) => p.slug === "orgp")!.org).toBe("acme-press");
+		expect((await orgs()).find((o) => o.slug === "acme-press")!.projects).toEqual(["orgp"]);
+		const unknown = await send("PATCH", "/api/projects/orgp", { org: "nope" });
+		expect([unknown.status, ((await unknown.json()) as { error: string }).error]).toEqual([400, 'no organization "nope" (wb org lists them)']);
+		// Another site's page can't change them.
+		expect((await send("POST", "/api/orgs", { name: "Evil" }, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+		expect((await send("DELETE", "/api/orgs/acme-press", {}, { origin: "https://evil.example" })).status).toBe(403);
+		expect((await send("PATCH", "/api/projects/orgp", { org: "" }, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+		expect((await fetch(`${BASE}/api/orgs`, { method: "POST", body: JSON.stringify({ name: "Plain" }) })).status).toBe(415);
+		// Removed: its project is back in Personal.
+		const gone = await send("DELETE", "/api/orgs/acme-press", {});
+		expect([gone.status, await gone.json()]).toEqual([200, { moved: 1 }]);
+		expect((await orgs()).map((o) => o.slug)).toEqual(["beta-works"]);
+		const back = (await (await fetch(`${BASE}/api/projects`)).json()) as { slug: string; org: string }[];
+		expect(back.find((p) => p.slug === "orgp")!.org).toBe("");
+		expect((await send("DELETE", "/api/orgs/beta-works", {})).status).toBe(200);
+	});
+});

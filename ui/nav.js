@@ -1,7 +1,8 @@
 /* ---------- The nav: one column on the left (a bar at the bottom on a phone) ---------- */
 
 // From the top: the brand, the entries views ask for (defineView's `entry`, router.js), "Projects" with one row per
-// project (its logo, name and how many asks wait on Kostas there), a chip for each tracker at warn or worse, and at
+// project (its logo, name and how many asks wait on Kostas there; in groups by organization, with the switch that
+// narrows the board to one, when the board has organizations: orgs.js), a chip for each tracker at warn or worse, and at
 // the foot Jobs, Settings, Usage, Vault and notifications (their markup is index.html's, their clicks the files that own
 // them). Between 760 and 1100 px it folds to icons, each with its tooltip. On a phone the bar at the bottom has the
 // entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Jobs, Settings, Usage,
@@ -52,7 +53,7 @@ function navProjectRow(p, on) {
 // gives way). A project's links to its page, where its meters are; one for every project opens the tracker.
 function navWarnings() {
 	const lv = { bad: 2, warn: 1 };
-	return state.trackers.filter((t) => lv[t.level] && !isArchived(t.project)).sort((a, b) => lv[b.level] - lv[a.level]).map((t) => {
+	return state.trackers.filter((t) => lv[t.level] && !isArchived(t.project) && (!t.project || inGroup(t.project))).sort((a, b) => lv[b.level] - lv[a.level]).map((t) => {
 		const ms = t.reading?.meters ?? [];
 		const m = ms.find((x) => x.level === t.level) ?? ms[0];
 		const what = [t.project ? projectName(t.project) : t.title, ms.length > 1 && m?.label ? m.label : t.project ? t.title : ""].filter(Boolean).join(" · ");
@@ -74,7 +75,9 @@ document.addEventListener("click", (e) => {
 function renderNav() {
 	const on = currentNav();
 	paint($("#nav-entries"), navEntries().map((v) => navEntryRow(v, on)).join(""));
-	paint($("#nav-projects"), state.projects.map((p) => navProjectRow(p, on)).join("") || `<div class="nav-none">No projects yet</div>`);
+	// In groups when the board has organizations, narrowed to the switch's pick (orgs.js).
+	paint($("#nav-scope"), scopeSwitch());
+	paint($("#nav-projects"), navGroups(state.projects, on) || `<div class="nav-none">${state.projects.length ? "No projects here" : "No projects yet"}</div>`);
 	paint($("#nav-warn"), navWarnings());
 	for (const b of document.querySelectorAll("#nav .nav-foot [data-nav]")) {
 		if (b.dataset.nav === on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -86,7 +89,7 @@ function renderNav() {
 	const foot = ["jobs", "settings", "vault", "usage"].includes(on);
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
-	const mine = state.projects.reduce((n, p) => n + navMine(p.slug), 0);
+	const mine = state.projects.filter((p) => inGroup(p.slug)).reduce((n, p) => n + navMine(p.slug), 0);
 	// A report highlights its project (the nav's row); in the bar it's a page, so one tab is current, not two.
 	const page = router.view?.name === "report";
 	paint($("#tabbar"), navEntries().map((v) => tab(`href="${esc(entryHref(v))}"`, navSvg(v.entry.icon ?? ""), v.entry.label, on === v.name, navN(navCounts.get(v.name)))).join("")
@@ -112,7 +115,7 @@ const navPageRow = (r) => `<a class="nav-row" href="${reportHref(r)}"${isCurrent
 // Of a project's day pages, the newest two: the rest are on its Pages tab, and a week of them per project is a long sheet.
 const NAV_DAYS = 2;
 function navPages() {
-	const all = reportGroups(""), days = (g) => g.reports.every(isDay);
+	const all = reportGroups("").filter((g) => inGroup(g.project)), days = (g) => g.reports.every(isDay);
 	if (!all.length) return emptyState("No pages yet", "Agents publish them, such as a status, a plan or release notes, and each day with activity gets a page of what moved.");
 	return [...new Set(all.map((g) => g.project))].map((slug) => {
 		const p = state.projects.find((x) => x.slug === slug), gs = all.filter((g) => g.project === slug);
@@ -125,7 +128,7 @@ function navSheetFill(what) {
 	const on = currentNav();
 	const row = (attrs, icon, label) => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="nav-row" ${attrs}><span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span></${attrs.startsWith("href") ? "a" : "button"}>`;
 	const body = what === "projects"
-		? `<div class="nav-label">Projects</div><div class="nav-list">${state.projects.map((p) => navProjectRow(p, on)).join("")}</div>${navWarnings()}`
+		? `<div class="nav-label">Projects</div>${scopeSwitch()}<div class="nav-list">${navGroups(state.projects, on) || `<div class="nav-none">No projects here</div>`}</div>${navWarnings()}`
 		: what === "pages" ? navPages()
 		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${row('data-more="usage"', navSvg(NAV_IC.usage), "Usage")}
 			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;

@@ -55,12 +55,9 @@ async function agLoad() {
 	ag.loading = (async () => {
 		try {
 			const data = await api(`/api/agents?project=*&since=${encodeURIComponent(new Date(since).toISOString())}`);
-			// Running in the nav; stuck, quietly, when nothing runs.
-			const stuck = data.counts.stuck;
-			if (data.counts.running) navCount("agents", data.counts.running, "running");
-			else navCount("agents", stuck ? stuck : "", stuck ? "stuck" : undefined);
-			if (data === ag.data) return;
+			if (data === ag.data) return agNavCount();
 			ag.data = data;
+			agNavCount();
 			if (agOn()) agRender();
 		} catch (e) {
 			if (agOn() && !ag.data) agLane("running").innerHTML = emptyState("Couldn't load the agents", e.message);
@@ -84,8 +81,20 @@ const AG_BACKGROUND = 60e3;
 hooks.refresh.push(() => { if (!agOn() && Date.now() - (ag.at ?? 0) >= AG_BACKGROUND) agLoad(); });
 hooks.readerClosed.push(() => { if (agOn()) agLoad(); });
 
+// Running in the nav; stuck, quietly, when nothing runs. Narrowed to the nav's switch (orgs.js) when it's on a group.
+function agNavCount() {
+	const d = ag.data;
+	if (!d) return;
+	const n = (list) => (list ?? []).filter((x) => inGroup(x.item.project)).length;
+	const running = scopeNow() ? n(d.running) : d.counts.running, stuck = scopeNow() ? n(d.stuck) : d.counts.stuck;
+	if (running) navCount("agents", running, "running");
+	else navCount("agents", stuck ? stuck : "", stuck ? "stuck" : undefined);
+}
+onScope(() => { agNavCount(); if (agOn()) agRender(); });
+
 /* ---------- Drawing ---------- */
-const agIn = (x) => !ag.project || x.item.project === ag.project;
+// The project picked here, else every project the nav's switch shows (orgs.js).
+const agIn = (x) => (ag.project ? x.item.project === ag.project : inGroup(x.item.project));
 function agView() {
 	const d = ag.data;
 	const pick = (list) => (list ?? []).filter(agIn);
@@ -205,7 +214,7 @@ function agLogRow(x) {
 function agFilters() {
 	const d = ag.data;
 	const slugs = new Set(["running", "ready", "stuck"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
-	const list = state.projects.filter((p) => slugs.has(p.slug) || p.slug === ag.project);
+	const list = state.projects.filter((p) => (slugs.has(p.slug) && inGroup(p.slug)) || p.slug === ag.project);
 	const one = (href, label, on) => `<a class="ag-filter" href="${href}"${on ? ' aria-current="true"' : ""}>${esc(label)}</a>`;
 	return [one("#agents", "All projects", !ag.project), ...list.map((p) => one(`#agents/${encodeURIComponent(p.slug)}`, p.name, ag.project === p.slug))].join("");
 }

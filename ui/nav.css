@@ -23,6 +23,19 @@
 .nav-n { font-style: normal; flex: none; font-size: var(--fs-11); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
 .nav-n.st-yours { color: var(--st-yours); } .nav-n.st-running { color: var(--st-running); } .nav-n.st-stuck { color: var(--st-stuck); }
 .nav-n.st-failed { color: var(--st-failed); } .nav-n.st-done { color: var(--st-done); }
+/* Organizations (orgs.js): the switch over the projects, and each group's header, which folds its projects away. */
+#nav-scope:empty { display: none; }
+select.nav-scope { width: 100%; margin: 0 0 var(--sp-1); font-size: var(--fs-12); padding: 3px var(--sp-1); }
+.nav-grp { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 4px var(--sp-2); margin-top: var(--sp-1); border: 0; border-radius: var(--r-md);
+	background: transparent; color: var(--muted); font-size: var(--fs-12); font-weight: 600; text-align: left; }
+.nav-grp:hover { background: var(--hover); color: var(--ink); }
+.nav-grp:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -2px; }
+.nav-grp .nav-ic svg { width: 12px; height: 12px; transition: transform .12s; }
+.nav-grp[aria-expanded="true"] .nav-ic svg { transform: rotate(90deg); }
+.nav-gc { flex: none; font-size: var(--fs-11); font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+.nav-grp-list.folded { display: none; }
+.nav-sheet select.nav-scope { font-size: var(--fs-14); min-height: 40px; }
+.nav-sheet .nav-grp { font-size: var(--fs-13); min-height: 36px; }
 .nav-none { font-size: var(--fs-12); color: var(--faint); padding: var(--sp-1) var(--sp-2); }
 #nav-warn { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-2); }
 #nav-warn:empty { display: none; }
@@ -60,6 +73,10 @@ dialog.nav-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius
 	body { --nav-w: 56px; }
 	#nav { padding: var(--sp-3) var(--sp-1); align-items: stretch; }
 	#nav .nav-t, #nav .nav-label, #nav .nav-v { display: none; }
+	/* Icons only: no switch, and each group's projects show, a line between groups in place of the header. */
+	#nav-scope, #nav .nav-grp { display: none; }
+	#nav .nav-grp-list.folded { display: flex; }
+	#nav .nav-grp + .nav-grp-list:not(:first-of-type) { border-top: 1px solid var(--line); padding-top: var(--sp-1); margin-top: var(--sp-1); }
 	#nav .nav-label + .nav-list { border-top: 1px solid var(--line); padding-top: var(--sp-2); margin-top: var(--sp-2); }
 	.nav-brand { justify-content: center; padding: var(--sp-1) 0 var(--sp-3); }
 	.nav-row, .nav-warn { justify-content: center; padding: var(--sp-2) 0; }

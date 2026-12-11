@@ -1,7 +1,8 @@
 /* ---------- Projects, and what the board loads with them: items, repositories, code ---------- */
 
 async function loadProjects() {
-	const all = await api("/api/projects");
+	const [all, orgsChanged] = await Promise.all([api("/api/projects"), loadOrgs()]);
+	if (orgsChanged) scopeChanged();
 	if (all === state.allProjects) return;
 	state.allProjects = all;
 	state.projects = state.allProjects.filter((p) => !p.archived_at);

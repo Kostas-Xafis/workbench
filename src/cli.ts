@@ -91,6 +91,7 @@ import type { Opts } from "./cliargs";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns, githubText } from "./ghruns";
+import { addOrg, findOrg, orgsText, PERSONAL, removeOrg, renameOrg } from "./orgs";
 
 const ATTACH_CLI = 'wb image add <ref> <file> "what to look at"';
 
@@ -197,6 +198,11 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb project <slug> <path> "Name"  add or update a project
   wb project <slug> --icon <file>  use this logo (path in the repo); --icon "" = find one again
   wb project <slug> --archive      take a finished project off the board (--unarchive brings it back)
+  wb org                           organizations, each with its projects, then Personal (projects in none)
+  wb org add "Name"                a new organization (Acme Press: its slug is acme-press)
+  wb org rename <org> "Name"       rename one (its slug stays)
+  wb org remove <org>              remove one: its projects go back to Personal, nothing else changes
+  wb org move <project> <org|personal>   put a project in an organization, or back in Personal
   wb serve [--lan]                 run the board on http://localhost:${port}; --lan also on your network, for
                                    phones paired in Settings → Data (plain http: a trusted network only)
   wb run <ref>                     start a Claude Code agent on an agent's to-do, in its project's folder, as the
@@ -1107,6 +1113,37 @@ export async function runCli(ctx: CliCtx): Promise<number> {
 				upsertProject(db, { slug, path: path.replace(/\/$/, ""), name: name ?? slug });
 				if (o.icon !== undefined) setProjectIcon(db, slug, o.icon);
 				out(`project ${slug} → ${path}`);
+				break;
+			}
+			// Organizations (orgs.ts).
+			case "org":
+			case "orgs": {
+				const sub = args[1];
+				const orgArg = (ref: string | undefined, usage: string) => {
+					if (!ref) die(usage);
+					return findOrg(db, ref) ?? die(`no organization "${ref}" (wb org lists them)`);
+				};
+				if (!sub || sub === "ls" || sub === "list") out(orgsText(db));
+				else if (sub === "add") {
+					if (!args[2]) die('usage: wb org add "Name"');
+					const org = addOrg(db, args.slice(2).join(" "));
+					out(`organization ${org.name} (${org.slug}); wb org move <project> ${org.slug} puts a project in it`);
+				} else if (sub === "rename") {
+					const org = orgArg(args[2], 'usage: wb org rename <org> "Name"');
+					if (!args[3]) die('usage: wb org rename <org> "Name"');
+					out(`organization ${org.slug} → ${renameOrg(db, org.slug, args.slice(3).join(" ")).name}`);
+				} else if (sub === "remove" || sub === "rm") {
+					const org = orgArg(args[2], "usage: wb org remove <org>");
+					const moved = removeOrg(db, org.slug);
+					out(`organization ${org.name} removed${moved ? `; ${moved} project${moved === 1 ? "" : "s"} back in Personal` : ""}`);
+				} else if (sub === "move") {
+					const [, , slug, to] = args;
+					if (!slug || !to) die("usage: wb org move <project> <org|personal>");
+					if (!projects(db).some((p) => p.slug === slug)) die(`unknown project "${slug}" (wb projects)`);
+					const org = to.trim().toLowerCase() === PERSONAL ? null : orgArg(to, "usage: wb org move <project> <org|personal>");
+					updateProject(db, slug, { org: org?.slug ?? "" });
+					out(`project ${slug} → ${org ? org.name : "Personal"}`);
+				} else die('usage: wb org [add "Name" | rename <org> "Name" | remove <org> | move <project> <org|personal>]');
 				break;
 			}
 			// Jobs (jobs.ts): `wb job run` runs on the computer (jobrun.ts, from wb.ts or cloudcli.ts); these report and read.

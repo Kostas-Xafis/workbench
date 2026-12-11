@@ -79,6 +79,7 @@ import { candidateFolders, checkFolder, folderState, health } from "./health";
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
 import { getSetting, getSettings, settingDefs, updateSettings } from "./settings";
 import { addRuling, getRuling, listRulings, updateRuling } from "./rulings";
+import { addOrg, orgsWithProjects, pairOrgName, removeOrg, renameOrg, setOrgOrder } from "./orgs";
 import { checkNow, updateInfo } from "./updates";
 import {
 	BACKUP_DIR,
@@ -307,7 +308,7 @@ export function boardRoutes(h: BoardHost) {
 			GET: (req, srv) => {
 				const d = gate.device(req, srv);
 				// The organization's name too: a new device sees what it's joining.
-				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? ""), org: getSetting<string>(db, "org") });
+				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? ""), org: pairOrgName(db) });
 			},
 			// A code from Settings, typed or scanned: the phone gets its token as a cookie the page can't read.
 			POST: jsonOnly(async (req, srv) => {
@@ -432,6 +433,53 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					removeProject(db, req.params.slug);
 					return json({ ok: true });
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// Organizations (orgs.ts): anyone who can open the board reads them, as the nav groups projects by them; they
+		// change where projects do (Settings → Organizations, `wb org`).
+		"/api/orgs": {
+			GET: () => json(orgsWithProjects(db)),
+			POST: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					const { name } = await req.json();
+					return json(addOrg(db, name), 201);
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		"/api/orgs/:slug": {
+			PATCH: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					const { name } = await req.json();
+					return json(renameOrg(db, req.params.slug, name));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+			// Its projects go back to Personal.
+			DELETE: jsonOnly((req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					return json({ moved: removeOrg(db, req.params.slug) });
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		"/api/org-order": {
+			PUT: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				try {
+					const { slugs } = await req.json();
+					if (!Array.isArray(slugs)) throw new Error("slugs: a list of organization slugs");
+					setOrgOrder(db, slugs.map(String));
+					return json(orgsWithProjects(db));
 				} catch (e) {
 					return fail(e);
 				}

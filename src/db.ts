@@ -17,6 +17,7 @@ import { createLiveTables } from "./live";
 import { askChanges, cleanAsk, resolveAsk } from "./asks";
 import { createCheckRunTables } from "./checkruns";
 import { appendToOrder, placeInOrder } from "./order";
+import { checkOrg, createOrgTables } from "./orgs";
 
 export const KINDS = ["task", "check", "review", "decision", "setup", "bug", "idea", "notice"] as const;
 export const STATUSES = ["todo", "doing", "waiting", "done", "dropped"] as const;
@@ -99,6 +100,8 @@ export type Project = {
 	report_order: string;
 	/** 1: autopilot is on, starting its Next up when a slot is free (autopilot.ts). */
 	autopilot?: number;
+	/** The organization it's in (orgs.ts), its slug; '' = none, which the board calls Personal. */
+	org?: string;
 };
 
 // import.meta.dir is Bun's; the cloud board (worker/) has no folder and no database file.
@@ -202,6 +205,8 @@ export function createSchema(db: Db) {
 	if (!projectCols.includes("report_order")) db.run("ALTER TABLE projects ADD COLUMN report_order TEXT NOT NULL DEFAULT '[]'");
 	// Autopilot (autopilot.ts): 1 = the board starts its Next up by itself when a slot is free.
 	if (!projectCols.includes("autopilot")) db.run("ALTER TABLE projects ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 0");
+	// The organization it's in (orgs.ts): an organization's slug, '' = Personal.
+	if (!projectCols.includes("org")) db.run("ALTER TABLE projects ADD COLUMN org TEXT NOT NULL DEFAULT ''");
 	// A report is one HTML page; publishing it again under the same name adds a version.
 	db.run(`CREATE TABLE IF NOT EXISTS reports (
 		id INTEGER PRIMARY KEY,
@@ -286,6 +291,8 @@ export function createSchema(db: Db) {
 	createTrackerTables(db);
 	// Board-wide settings (see settings.ts).
 	createSettingsTable(db);
+	// Organizations, and the old one-name setting made one (see orgs.ts).
+	createOrgTables(db);
 	// A project's standing answers (see rulings.ts); answers given without them get their drafts now.
 	createRulingTables(db);
 	backfillRulings(db);
@@ -448,7 +455,8 @@ export function getProject(db: Db, slug: string): Project | undefined {
 	return (db.query("SELECT * FROM projects WHERE slug = ?").get(slug) as Project | null) ?? undefined;
 }
 
-export type ProjectPatch = { name?: string; path?: string; icon?: string; archived?: boolean };
+/** `org`: an organization's slug, or '' (or "personal") for none. */
+export type ProjectPatch = { name?: string; path?: string; icon?: string; archived?: boolean; org?: string };
 
 export function updateProject(db: Db, slug: string, patch: ProjectPatch): Project {
 	const p = getProject(db, slug);
@@ -459,8 +467,9 @@ export function updateProject(db: Db, slug: string, patch: ProjectPatch): Projec
 		name: patch.name === undefined ? p.name : String(patch.name).trim(),
 		path: patch.path === undefined ? p.path : String(patch.path).trim().replace(/(.)\/+$/, "$1"),
 		icon: patch.icon === undefined ? p.icon : String(patch.icon).trim(),
+		org: patch.org === undefined ? (p.org ?? "") : checkOrg(db, patch.org),
 	};
-	db.query("UPDATE projects SET name = $name, path = $path, icon = $icon WHERE slug = $slug").run(next);
+	db.query("UPDATE projects SET name = $name, path = $path, icon = $icon, org = $org WHERE slug = $slug").run(next);
 	if (patch.archived !== undefined)
 		db.query(
 			patch.archived

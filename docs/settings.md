@@ -1,6 +1,6 @@
 # Settings
 
-Settings is at the foot of the nav (`#settings`, and `#settings/<tab>` for one tab). It has five tabs: **Projects, Agents, Notifications, Data** and **About**. Old addresses (`#settings/start`, `health`, `you`, `look`, `updates`) open About, and `#settings/privacy` opens Data.
+Settings is at the foot of the nav (`#settings`, and `#settings/<tab>` for one tab). It has six tabs: **Projects, Organizations, Agents, Notifications, Data** and **About**. Old addresses (`#settings/start`, `health`, `you`, `look`, `updates`) open About, and `#settings/privacy` opens Data.
 
 Each setting is kept in one of two places:
 
@@ -11,16 +11,28 @@ A changed setting shows **Default**, which puts it back. Under `wb serve --lan` 
 
 ## Projects
 
-Every project, in the order they sit down the nav.
+Every project, in the order they sit down the nav: under each organization's name when the board has organizations, then Personal.
 
 - **Add project:** a folder, a name and a slug. Git repositories next to your projects (and in `~/Projects`) that aren't on the board yet are offered with one click. The folder must exist.
 - **Edit** (the pencil): name, folder (when a repo moves) and logo (a file in the repo; empty looks for one). The slug can't change, because items, reports and links point at it.
-- **Order:** the arrows on each row.
+- **Order:** the arrows on each row, within its group.
 - **Archive:** a finished project leaves the nav and "All" (its items, reports, links and repository), and its trackers stop reading by themselves. Search still finds its items and reports, and its secrets stay in the vault. It waits under "Archived", where Unarchive brings it back. So does any new open item for it, so new work never goes somewhere nobody looks. From a terminal: `wb project <slug> --archive` / `--unarchive`.
 - **Remove:** only for a project nothing points at (no items, reports, links, secrets, trackers or data sources). Its folder isn't touched.
 - **Agent rules:** each project's rules as up to date, out of date, by hand or missing, with a button that copies the prompt ([agents.md](agents.md#setting-a-project-up-for-agents)).
 
 Project changes are accepted only from the board's own page on this computer: a project's folder decides where git and tracker commands run.
+
+## Organizations
+
+On this computer only, like Projects. Your own projects and the organizations you work for, on one board, as on GitHub. A project is in one organization or in none (**Personal**).
+
+- **New organization:** a name (up to 60 characters). Its slug comes from the name (Acme Press: `acme-press`) and never changes.
+- **A card per organization:** its name with **Rename**, its projects each with **Move to…** (another organization, or Personal), **Add projects…** (from Personal), the arrows that order the organizations, and **Remove**, which asks first: its projects go back to Personal, nothing else changes.
+- **Devices,** in each card: the devices on the board. Every device on the board sees all of its organizations; there's no access per organization.
+- **Personal:** the projects in no organization, each with **Move to…**.
+- From a terminal: `wb org`, `wb org add "Name"`, `wb org rename <org> "Name"`, `wb org remove <org>`, `wb org move <project> <org|personal>`.
+
+Boards made before organizations had one name for the whole board (Settings → About → You → Organization). The update makes that name an organization, with no projects in it yet, and the field is gone.
 
 ## Agents
 
@@ -57,7 +69,7 @@ On this computer only: the database and its copies, then who can get at the boar
 
 ## About
 
-- **You** (this computer only): **Your name** (default Kostas) is what the board, `wb`, the MCP server's texts and day pages call you. Items for you are still `kostas` in commands and the API. **Organization** (empty by default) names the team the board belongs to: one board is one organization, its projects are the organization's and everyone on the board is in it. The name replaces "Workbench" in the nav and the tab's title, and a device being added is told it ("Add this device to Acme Press"). **A work day starts at** (default 05:00) is when "today" turns over for day pages and `wb day`; work before that counts as the day before. It applies from the next day page on.
+- **You** (this computer only): **Your name** (default Kostas) is what the board, `wb`, the MCP server's texts and day pages call you. Items for you are still `kostas` in commands and the API. **A work day starts at** (default 05:00) is when "today" turns over for day pages and `wb day`; work before that counts as the day before. It applies from the next day page on.
 - **Look** (this browser): the **theme** (Light, Dark or System; reports and day pages opened on the board follow it, share links follow the system), **Show key hints** (off by default: the keys beside buttons and in hint lines, like Done M in an item; the shortcuts work either way, and a phone never shows them), **Zoom** in the app, and **Keyboard shortcuts** (folded), for reference.
 - **Setup guide** (folded; this computer only): the guide's steps, each with what its check finds right now, a button into the guide at that step, and whether "Finish setting up" shows on the Inbox.
   - Each step is checked, not assumed: agents count once an MCP client has called the board, not merely when Claude Code has the server. It opens by itself once, on a board with no projects or fewer than 10 items.
