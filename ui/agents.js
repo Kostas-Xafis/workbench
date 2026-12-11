@@ -52,8 +52,6 @@ async function agLoad() {
 	if (ag.loading) return ag.loading;
 	const since = agStamp();
 	ag.at = Date.now();
-	// Jobs (jobs.js) ride on the same poll, each with its own answer.
-	if (typeof jobsLoad === "function") jobsLoad();
 	ag.loading = (async () => {
 		try {
 			const data = await api(`/api/agents?project=*&since=${encodeURIComponent(new Date(since).toISOString())}`);

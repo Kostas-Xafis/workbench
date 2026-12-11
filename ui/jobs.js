@@ -1,33 +1,33 @@
-/* ---------- Jobs: long local work on each computer, a section of the Agents place ---------- */
+/* ---------- Jobs: long local work on each computer, a place of its own (#jobs) ---------- */
 
 // From GET /api/jobs (a job is run with `wb job run`): one block per computer with what runs on it and, folded, what
-// finished today. It sits between the lanes and the Finished log, loads with the Agents place (agLoad asks, agRender
-// draws) and follows its project filter. An older board has no such route: then the section stays hidden. Runs on GitHub
-// (the answer's `github`: CI and builds per project) are one more block after the computers, drawn the same way.
+// finished today. It opens from the foot of the nav, beside Settings and Usage, whose row counts what runs; the page's
+// poll asks every time, so the count stays right on any page. An older board has no such route: then the page says so.
+// Runs on GitHub (the answer's `github`: CI and builds per project) are one more block after the computers, drawn the
+// same way.
 const jobs = { data: null, open: new Set(), running: -1 };
 const jbSec = document.createElement("section");
 jbSec.className = "jb";
 jbSec.setAttribute("aria-label", "Jobs");
 jbSec.hidden = true;
 jbSec.innerHTML = `<h2>Jobs <i></i></h2><div class="jb-devs"></div><div class="jb-gh" hidden></div><div class="jb-limits"></div><p class="jb-none" hidden></p>`;
-agEl.querySelector(".ag-log").before(jbSec);
+const jobsEl = $("#jobs-view");
+jobsEl.append(jbSec);
+const jobsOn = () => !jobsEl.hidden;
 
 const JB_FROM = { given: "the agent's estimate", progress: "from its progress", history: "from how long it took before" };
 const JB_COMPUTER = '<rect x="2" y="2.75" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 10.75v2.75"/>';
-const jbIn = (j) => !ag.project || j.project === ag.project;
-// What the page shows: devices with their jobs kept to the picked project, the empty ones left out.
+// What the page shows: devices with jobs, the empty ones left out.
 function jbView() {
-	const devs = (jobs.data?.devices ?? []).map((d) => ({ device: d.device, running: d.running.filter(jbIn), recent: d.recent.filter(jbIn) }));
-	return devs.filter((d) => d.running.length || d.recent.length);
+	return (jobs.data?.devices ?? []).filter((d) => d.running.length || d.recent.length);
 }
-// GitHub's projects kept to the picked project, the ones with nothing to show left out.
+// GitHub's projects, the ones with nothing to show left out.
 function jbGhView() {
-	return (jobs.data?.github?.projects ?? []).filter((g) => jbIn(g) && (g.running.length || g.recent.length));
+	return (jobs.data?.github?.projects ?? []).filter((g) => g.running.length || g.recent.length);
 }
 const jobsRunning = () => jbView().reduce((n, d) => n + d.running.length, 0) + jbGhView().reduce((n, g) => n + g.running.length, 0);
 
 async function jobsLoad() {
-	if (!agOn()) return;
 	try {
 		jobs.data = await api("/api/jobs");
 	} catch {
@@ -37,8 +37,11 @@ async function jobsLoad() {
 	// Drawn on every poll even when the answer is the same: "12 min left" ticks with the clock.
 	const before = jobs.running;
 	jobsRender();
-	if (jobs.running !== before) agRender();
+	navCount("jobs", jobs.running || "", "running");
+	if (jobs.running !== before && agOn()) agRender();
 }
+hooks.refresh.push(jobsLoad);
+hooks.start.push(jobsLoad);
 
 // When it should end, from the clock at drawing time.
 function jbEta(j) {
@@ -135,17 +138,21 @@ function jbGhRender() {
 }
 
 function jobsRender() {
-	if (!jobs.data) { jbSec.hidden = true; jobs.running = 0; return; }
 	jbSec.hidden = false;
+	const none = jbSec.querySelector(".jb-none");
+	if (!jobs.data) {
+		jobs.running = 0;
+		none.hidden = false;
+		paint(none, "This board doesn't list jobs yet: update it, and they show here.");
+		return;
+	}
 	const devs = jbView(), gh = jbGhView();
 	const running = jobsRunning();
 	jobs.running = running;
 	jbSec.querySelector("h2 i").textContent = running || "";
-	const none = jbSec.querySelector(".jb-none");
 	none.hidden = !!(devs.length || gh.length);
-	const other = (jobs.data.devices.length || jobs.data.github?.projects.length) && ag.project;
 	const empty = `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " Runs on GitHub show by themselves." : ""}`;
-	paint(none, devs.length || gh.length ? "" : other ? "No jobs for this project." : empty);
+	paint(none, devs.length || gh.length ? "" : empty);
 	// A block's own HTML is fixed (only its name), so the poll leaves an open "Finished today" and the focus alone;
 	// what changes is painted into its parts.
 	const list = jbSec.querySelector(".jb-devs");
@@ -172,4 +179,13 @@ jbSec.addEventListener("click", (e) => {
 	if (!a) return;
 	e.preventDefault();
 	openItemById(Number(a.dataset.item)).catch((err) => toast(err.message));
+});
+
+defineView({
+	name: "jobs",
+	el: jobsEl,
+	match: (h) => (h === "#jobs" ? {} : null),
+	show: () => { jobsRender(); jobsLoad(); },
+	title: "Jobs",
+	nav: "jobs",
 });
