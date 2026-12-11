@@ -70,12 +70,12 @@ function jbRunning(j) {
 	const quiet = j.lost ? chip(`no word for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
 	return `<div class="jb-row${j.lost ? " is-lost" : ""}" title="${esc(j.command)}">
 		<div class="jb-main"><div class="jb-title">${esc(j.title)}</div>${quiet}</div>
-		${jbBits(j.project ? esc(projectName(j.project)) : "", jbRef(j.item), `<span class="jb-live"><span class="ag-dot" aria-hidden="true"></span>running ${esc(took(j.started_at))}</span>`, jbEta(j))}
+		${jbBits(j.project ? esc(projectName(j.project)) : "", jbRef(j.item), `<span class="jb-live">running ${esc(took(j.started_at))}</span>`, jbEta(j))}
 		${jbProgress(j.progress, j.note)}</div>`;
 }
 function jbRecent(j) {
 	const mark = j.status === "failed" ? chip(j.exit_code != null ? `failed · exit ${j.exit_code}` : "failed", "failed") : j.status === "stopped" ? chip("stopped") : "";
-	return `<div class="jb-fin" title="${esc(j.command)}"><span class="jb-ft">${esc(j.title)}</span>
+	return `<div class="jb-fin is-${esc(j.status)}" title="${esc(j.command)}"><span class="jb-ft">${esc(j.title)}</span>
 		<span class="jb-fm">${j.project ? `${esc(projectName(j.project))} · ` : ""}${esc(took(j.started_at, j.ended_at))}${j.ended_at ? ` · ${esc(ago(j.ended_at))}` : ""}</span>${mark}</div>`;
 }
 
@@ -87,9 +87,9 @@ const jbBranch = (b) => (b ? `<span class="ag-branch" title="${esc(b)}">${esc(b)
 
 function jbGhRunning(r) {
 	const live = r.status === "running"
-		? `<span class="jb-live"><span class="ag-dot" aria-hidden="true"></span>running ${esc(took(r.started_at))}</span>`
+		? `<span class="jb-live">running ${esc(took(r.started_at))}</span>`
 		: `<span class="jb-queued">queued ${esc(took(r.started_at))}</span>`;
-	return `<div class="jb-row" title="${esc(r.url)}">
+	return `<div class="jb-row${r.status === "running" ? "" : " is-queued"}" title="${esc(r.url)}">
 		<div class="jb-main">${jbLink(r, "jb-title", esc(jbRunName(r)))}</div>
 		${jbBits(jbBranch(r.branch), jbRef(r.item), live, r.status === "running" ? jbEta(r) : "")}
 		${r.status === "running" ? jbProgress(r.progress, r.step) : ""}</div>`;
@@ -97,7 +97,7 @@ function jbGhRunning(r) {
 function jbGhFin(r) {
 	const mark = r.status === "failed" ? chip("failed", "failed") : r.status === "cancelled" || r.status === "skipped" ? chip(r.status) : "";
 	const facts = [jbBranch(r.branch), esc(took(r.started_at, r.ended_at)), r.ended_at ? esc(ago(r.ended_at)) : ""].filter(Boolean).join(" · ");
-	return `<div class="jb-fin">${jbLink(r, "jb-ft", esc(jbRunName(r)))}<span class="jb-fm">${facts}</span>${mark}</div>`;
+	return `<div class="jb-fin is-${esc(r.status)}">${jbLink(r, "jb-ft", esc(jbRunName(r)))}<span class="jb-fm">${facts}</span>${mark}</div>`;
 }
 // A failed run must not hide in the fold: each workflow's newest finished run, when it failed.
 const jbGhFailed = (recent) => {
@@ -109,6 +109,12 @@ const jbGhFailed = (recent) => {
 	}
 	return out;
 };
+
+// A card's count: "3 running", in the running colour, or a quiet "idle".
+function jbCount(el, n) {
+	el.textContent = n ? `${n} running` : "idle";
+	el.classList.toggle("is-on", !!n);
+}
 
 // A "Finished today" fold, its open state kept in jobs.open under `key` (the poll must not close it).
 function jbFold(el, key, list, fn) {
@@ -127,7 +133,7 @@ function jbGhRender() {
 	if (!gh.length) { keyedList(el, [], () => "", () => ""); return; }
 	const run = gh.reduce((n, g) => n + g.running.length, 0);
 	if (!el.firstChild) el.innerHTML = `<div class="jb-dev"><h3><svg class="gl" viewBox="0 0 16 16" aria-hidden="true">${JB_BRANCH}</svg><span class="jb-name">GitHub</span><small></small></h3><div class="jb-gps"></div></div>`;
-	el.querySelector("small").textContent = run ? `${run} running` : "idle";
+	jbCount(el.querySelector("small"), run);
 	const list = el.querySelector(".jb-gps");
 	keyedList(list, gh, (g) => g.project, (g) => `<div class="jb-gp"><div class="jb-ph"></div><div class="jb-run"></div><div class="jb-pin"></div><details class="jb-done"><summary></summary><div class="jb-fins"></div></details></div>`);
 	for (const g of gh) {
@@ -165,7 +171,7 @@ function jobsRender() {
 		const el = [...list.children].find((c) => c.dataset.key === d.device);
 		if (!el) continue;
 		el.querySelector(".jb-name").textContent = d.device;
-		el.querySelector("small").textContent = d.running.length ? `${d.running.length} running` : "idle";
+		jbCount(el.querySelector("small"), d.running.length);
 		keyedList(el.querySelector(".jb-run"), d.running, (j) => j.id, jbRunning);
 		jbFold(el, `dev:${d.device}`, d.recent, jbRecent);
 	}

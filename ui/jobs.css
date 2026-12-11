@@ -1,67 +1,90 @@
-/* Jobs (jobs.js): a block per computer in the Agents place, its running jobs as rows. Tokens only (base.css). */
+/* Jobs (jobs.js): a card per computer, then one for GitHub. A card is a header over its running jobs, then its
+   "Finished today" fold; each row leads with a dot in its state's colour. Tokens only (base.css). */
 
 .jb h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-13); font-weight: 600; display: flex; align-items: center; gap: var(--sp-2); }
 .jb h2 i { font-style: normal; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.jb-devs { display: flex; flex-direction: column; gap: var(--sp-3); }
-.jb-none { margin: 0; font-size: var(--fs-12); color: var(--faint); }
-.jb-none code, .jb-note { font-family: var(--mono); font-size: var(--fs-11); }
+.jb-devs { display: flex; flex-direction: column; gap: var(--sp-4); }
+.jb-none { margin: 0; padding: var(--sp-6) var(--sp-5); border: 1px dashed var(--line); border-radius: var(--r-lg); font-size: var(--fs-13); line-height: 1.6; color: var(--muted); text-align: center; }
+.jb-none code { font-family: var(--mono); font-size: var(--fs-12); padding: 1px var(--sp-1); border-radius: var(--r-sm); background: var(--sunk); color: var(--ink); }
 
-.jb-dev { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-3) var(--sp-4); min-width: 0; }
-.jb-dev h3 { margin: 0; display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 600; min-width: 0; }
-.jb-dev h3 .gl { width: 14px; height: 14px; flex: none; color: var(--muted); }
+/* The card: its parts stacked, a line between each. */
+.jb-dev { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; overflow: hidden; }
+.jb-dev > * + *, .jb-gp > * + * { border-top: 1px solid var(--line); }
+.jb-run:empty, .jb-pin:empty { display: none; }
+.jb-dev h3 { margin: 0; padding: var(--sp-3) var(--sp-4); display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-14); font-weight: 600; min-width: 0; }
+.jb-dev h3 .gl { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .jb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.jb-dev h3 small { font-size: var(--fs-12); font-weight: 400; color: var(--muted); white-space: nowrap; }
+.jb-dev h3 small { margin-left: auto; font-size: var(--fs-12); font-weight: 500; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jb-dev h3 small.is-on { color: var(--st-running); }
 
-.jb-row { padding: var(--sp-3) 0 var(--sp-2); border-top: 1px solid var(--line); margin-top: var(--sp-3); min-width: 0; }
+/* A running job: the dot, then its title, its facts, its bar and its last line. */
+.jb-row { position: relative; padding: var(--sp-3) var(--sp-4) var(--sp-3) calc(var(--sp-4) + var(--sp-5)); min-width: 0; }
+.jb-row + .jb-row { border-top: 1px solid var(--line); }
+.jb-row::before { content: ""; position: absolute; left: calc(var(--sp-4) + 1px); top: calc(var(--sp-3) + 6px); width: 8px; height: 8px; border-radius: 50%;
+	background: var(--st-running); animation: ag-pulse 2s ease-in-out infinite; }
+.jb-row.is-lost::before { background: var(--st-stuck); animation: none; }
+.jb-row.is-queued::before { background: var(--faint); animation: none; }
+@media (prefers-reduced-motion: reduce) { .jb-row::before { animation: none; } }
 .jb-main { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
-.jb-title { font-size: var(--fs-13); line-height: 1.4; overflow-wrap: anywhere; min-width: 0; flex: 0 1 auto; }
+.jb-title { font-size: var(--fs-14); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; flex: 0 1 auto; }
 .jb-main .chip { flex: none; }
-.jb-live { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--st-running); font-variant-numeric: tabular-nums; }
+.jb-row .ag-meta { margin-top: 2px; }
+.jb-live { color: var(--st-running); font-variant-numeric: tabular-nums; }
 .jb-eta { font-variant-numeric: tabular-nums; }
 .jb-eta.is-late { color: var(--st-stuck); }
 .jb-ref { text-decoration: none; }
 .jb-ref:hover { text-decoration: underline; }
-.jb-prog { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); max-width: 520px; }
-.jb-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--sunk); overflow: hidden; min-width: 0; }
-.jb-bar span { display: block; height: 100%; background: var(--st-running); border-radius: 2px; }
-.jb-pct { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
-.jb-note { margin-top: var(--sp-2); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-prog { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+.jb-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; min-width: 0; }
+.jb-bar span { display: block; height: 100%; background: var(--st-running); border-radius: 3px; transition: width .4s ease; }
+.jb-row.is-lost .jb-bar span { background: var(--st-stuck); }
+.jb-pct { font-size: var(--fs-12); font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+.jb-note { margin-top: var(--sp-2); font-family: var(--mono); font-size: var(--fs-11); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* GitHub: one card, a project per part, each under its own small heading. */
 .jb-gh[hidden] { display: none; }
-.jb-devs:not(:empty) + .jb-gh { margin-top: var(--sp-3); }
+.jb-devs:not(:empty) + .jb-gh { margin-top: var(--sp-4); }
 .jb-gps { display: flex; flex-direction: column; }
-.jb-gp { margin-top: var(--sp-3); min-width: 0; }
-.jb-ph { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-13); }
-.jb-ph small { font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+.jb-gp { min-width: 0; }
+.jb-gp + .jb-gp { border-top: 1px solid var(--line); }
+.jb-ph { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-2) var(--sp-4); background: var(--sunk); font-size: var(--fs-13); }
+.jb-ph small { margin-left: auto; font-size: var(--fs-12); color: var(--faint); white-space: nowrap; }
 .jb-logo { display: inline-flex; flex: none; width: 16px; height: 16px; }
 .jb-logo .plogo { width: 16px; height: 16px; }
-.jb-pn { font-weight: 500; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.jb-pn { font-weight: 600; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .jb-pn:hover, a.jb-title:hover, a.jb-ft:hover { text-decoration: underline; }
 a.jb-title, a.jb-ft { color: inherit; text-decoration: none; }
 .jb-queued { color: var(--muted); font-variant-numeric: tabular-nums; }
-.jb-pin:empty { display: none; }
-.jb-pin { margin-top: var(--sp-1); }
-.jb-limits p { margin: var(--sp-2) 0 0; font-size: var(--fs-12); color: var(--faint); }
+.jb-pin { padding: var(--sp-1) 0; }
+.jb-limits p { margin: var(--sp-3) 0 0; font-size: var(--fs-12); color: var(--faint); }
 .jb-limits:empty { display: none; }
 
-.jb-done { margin-top: var(--sp-2); }
+/* "Finished today": a fold at the card's foot; each job one line, its dot in how it ended. */
 .jb-done[hidden] { display: none; }
-.jb-done summary { cursor: pointer; font-size: var(--fs-12); color: var(--muted); padding: var(--sp-1) 0; list-style: none; }
-.jb-done summary:hover { color: var(--ink); }
-.jb-done summary::before { content: "▸"; display: inline-block; width: var(--sp-4); }
-.jb-done[open] summary::before { content: "▾"; }
-.jb-fin { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); font-size: var(--fs-13); min-width: 0; }
+.jb-done summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-12); font-weight: 500; color: var(--muted); list-style: none; user-select: none; }
+.jb-done summary::-webkit-details-marker { display: none; }
+.jb-done summary:hover { color: var(--ink); background: var(--hover); }
+.jb-done summary::before { content: ""; width: 6px; height: 6px; margin: 0 3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
+.jb-done[open] summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+.jb-fins { padding-bottom: var(--sp-1); }
+.jb-fin { display: flex; align-items: center; gap: var(--sp-3); padding: 6px var(--sp-4) 6px calc(var(--sp-4) + var(--sp-5)); font-size: var(--fs-13); min-width: 0; position: relative; }
+.jb-fin:hover { background: var(--hover); }
+.jb-fin::before { content: ""; position: absolute; left: calc(var(--sp-4) + 2px); top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--faint); }
+.jb-fin.is-done::before { background: var(--st-done); }
+.jb-fin.is-failed::before { background: var(--st-failed); }
 .jb-ft { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jb-fm { flex: none; font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
+.jb-fm { flex: none; font-size: var(--fs-12); color: var(--faint); font-variant-numeric: tabular-nums; }
 .jb-fin .chip { flex: none; }
 
 @media (max-width: 760px) {
 	.jb-ph { flex-wrap: wrap; row-gap: 0; }
-	.jb-dev { padding: var(--sp-3); }
+	.jb-dev h3, .jb-ph, .jb-done summary { padding-left: var(--sp-3); padding-right: var(--sp-3); }
+	.jb-row { padding-right: var(--sp-3); padding-left: calc(var(--sp-3) + var(--sp-5)); }
+	.jb-row::before { left: calc(var(--sp-3) + 1px); }
 	.jb-main { flex-wrap: wrap; row-gap: var(--sp-1); }
-	.jb-prog { max-width: none; }
 	/* A finished job: its title over its facts. */
-	.jb-fin { flex-wrap: wrap; row-gap: 2px; padding-left: 0; }
+	.jb-fin { flex-wrap: wrap; row-gap: 2px; padding-right: var(--sp-3); padding-left: calc(var(--sp-3) + var(--sp-5)); }
+	.jb-fin::before { left: calc(var(--sp-3) + 2px); top: 13px; margin-top: 0; }
 	.jb-ft { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
 
