@@ -393,7 +393,10 @@ export function boardRoutes(h: BoardHost) {
 					start_url: "/",
 					scope: "/",
 					display: "standalone",
-					background_color: "#f6f5f2",
+					// The splash screen's colour while the installed app opens, one for light and dark alike (Chrome no
+					// longer reads a dark one, and without any it uses a light grey): the dark board's, so opening it in
+					// dark mode doesn't flash light first.
+					background_color: "#151514",
 					// No theme_color: Chrome on Android paints the installed app's navigation bar (the strip behind the
 					// home handle) with it, one colour fixed at install, so a light one showed under the dark board.
 					// Without it the phone colours that bar itself, light or dark with the system; the page's own
