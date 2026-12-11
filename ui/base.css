@@ -58,9 +58,13 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 /* The frame: the nav on the left, the place on the right (#content: the top bar over the view). On a phone the nav
-   is a bar at the bottom instead (nav.css). */
+   is a bar at the bottom instead (nav.css). Its height is the window's, taken from the root (100%), not 100dvh: in
+   the app installed on an Android phone, Chrome works out 100dvh while the app is still opening, before the status
+   and navigation bars take their room, and keeps that taller height, so the phone's bar sat below the screen until
+   something redrew the page. */
+html { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: var(--fs-14)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-	height: 100dvh; overflow: hidden; display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+	height: 100%; overflow: hidden; display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 #nav { grid-column: 1; grid-row: 1; }
 #content { grid-column: 2; grid-row: 1; }
 body.solo { grid-template-columns: minmax(0, 1fr); }
