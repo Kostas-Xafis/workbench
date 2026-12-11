@@ -1,6 +1,7 @@
 # The board's TypeScript: the server, the wb command, the MCP server and the page (src/, ui/), checked and tested,
 # and compiled into the one binary the desktop app bundles and the release ships. Runs only when those change: the
-# desktop app's Rust is app.yml, the cloud board is worker.yml, and docs alone run nothing.
+# desktop app's Rust is app.yml, the cloud board is worker.yml, and docs alone run nothing. release.yml runs it too
+# (workflow_call), whatever changed, and publishes only when it passes.
 name: Server
 
 on:
@@ -41,9 +42,12 @@ on:
       - "worker/test/fake-storage.ts"
       - ".github/workflows/server.yml"
   workflow_dispatch:
+  workflow_call:
 
+# Concurrency groups carry the workflow's name: called from release.yml it's "Release", so a release rehearsal on
+# master and a push's checks never cancel each other.
 concurrency:
-  group: server-${{ github.ref }}
+  group: server-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -55,10 +59,12 @@ env:
 jobs:
   server:
     name: Typecheck, tests and server build
-    # A release commit only changes the version numbers of what the commit before it was checked with, and its tag
-    # builds everything anyway (release.yml).
-    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
+    # The push of a release commit to master is skipped: `bun run release --push` sends it with its tag, and the
+    # tag's Release run calls this workflow and won't publish unless it passes. (Called from there, the ref is the
+    # tag, so this doesn't skip it.)
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

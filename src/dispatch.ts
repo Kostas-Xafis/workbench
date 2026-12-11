@@ -1237,8 +1237,9 @@ export async function launchRun(l: Launch, onError: (message: string) => void = 
    (its result is in the log), whoever follows the run writes the end line (closeInput): the feeder stops, Claude Code
    sees its stdin close and finishes, as a run without messages does. A message after that is a Continue. */
 const END_LINE = '{"type":"wb_end"}';
-/** How long after its turn's result, with no new output, a run's stdin stays open. Tests shorten it. */
-export const INPUT_IDLE = { ms: 15e3 };
+/** How long after its turn's result, with no new output, a run's stdin stays open. Tests shorten it (WB_INPUT_IDLE_MS in
+ * a helper they start as its own process). */
+export const INPUT_IDLE = { ms: Number(process.env.WB_INPUT_IDLE_MS) || 15e3 };
 const inPath = (r: Pick<Run, "tag">) => join(runDir(), `${r.tag}.in`);
 const closedPath = (r: Pick<Run, "tag">) => join(runDir(), `${r.tag}.in.closed`);
 /** A message as Claude Code's stream-json input takes it, on one line. Only this goes in: never a line from elsewhere

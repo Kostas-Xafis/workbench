@@ -1,0 +1,65 @@
+# Deploys the cloud board (worker/) to Cloudflare with `wrangler deploy`: from release.yml after a release is
+# published, and from worker.yml when it's run by hand (Actions → Cloud board → Run workflow). It needs two
+# repository secrets (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN (a token with
+# "Workers Scripts: Edit" for the account) and CLOUDFLARE_ACCOUNT_ID. Without them it fails and says so in the run's
+# summary, so a release never leaves the cloud board behind without anyone seeing it. The Worker's owner key
+# (WB_OWNER_KEY) is set once with `bunx wrangler secret put WB_OWNER_KEY` and stays across deploys.
+name: Deploy the cloud board
+description: wrangler deploy for worker/, with a clear failure when the Cloudflare secrets are missing.
+inputs:
+  api-token:
+    description: secrets.CLOUDFLARE_API_TOKEN
+    required: false
+    default: ""
+  account-id:
+    description: secrets.CLOUDFLARE_ACCOUNT_ID
+    required: false
+    default: ""
+  bun-version:
+    description: The Bun the workflows use.
+    required: true
+  version:
+    description: The version being deployed, for the summary.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: The Cloudflare secrets are there
+      shell: bash
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account-id }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        missing=""
+        [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+        [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+        if [ -n "$missing" ]; then
+          {
+            echo "### The cloud board was not deployed${VERSION:+ ($VERSION)}"
+            echo ""
+            echo "The repository has no secret named:$missing (Settings → Secrets and variables → Actions)."
+            echo "Phones keep the cloud board's old version until it's deployed: \`cd worker && bun run deploy\` on a computer"
+            echo "signed in to Cloudflare, or add the secrets and run Actions → Cloud board → Run workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=The cloud board was not deployed::Missing repository secrets:$missing. Deploy it with: cd worker && bun run deploy"
+          exit 1
+        fi
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+    - shell: bash
+      working-directory: worker
+      run: bun install --frozen-lockfile
+    - name: wrangler deploy
+      shell: bash
+      working-directory: worker
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account-id }}
+        WRANGLER_SEND_METRICS: "false"
+        VERSION: ${{ inputs.version }}
+      run: |
+        bunx wrangler deploy
+        echo "### The cloud board is deployed${VERSION:+ ($VERSION)}" >> "$GITHUB_STEP_SUMMARY"
