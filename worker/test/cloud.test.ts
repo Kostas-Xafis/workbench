@@ -1117,6 +1117,22 @@ describe("wb over the network", () => {
 		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "far", name: "Far", path: board }) })).status).toBe(201);
 		const here = join(dir, "laptop", "far-proj");
 		mkdirSync(join(here, "src"), { recursive: true });
+		// Before anything is set: the list, and one project, without a project called "folder" made on the way.
+		const list = await wb(["project", "folder"]);
+		expect(list).toMatchObject({ code: 0, err: "" });
+		expect(list.out).toContain("far ");
+		expect(list.out).toContain("wb project folder <slug> <path> sets one by hand");
+		const one = await wb(["project", "folder", "far"]);
+		expect(one).toMatchObject({ code: 0, err: "" });
+		expect(one.out).toContain("far on this computer: not found here yet");
+		expect(one.out).toContain(`the board's folder: ${board}`);
+		const unknown = await wb(["project", "folder", "akolouthies-nowhere"]);
+		expect(unknown.code).toBe(1);
+		expect(unknown.err).toContain('unknown project "akolouthies-nowhere"');
+		const slugs = async () => ((await (await api("/api/projects")).json()) as { slug: string }[]).map((p) => p.slug);
+		expect(await slugs()).not.toContain("folder");
+		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "folder", name: "Folder", path: "/x" }) })).status).toBe(400);
+		expect(await slugs()).not.toContain("folder");
 		const notYet = await wb(["add", "Before its folder is known"], { cwd: join(here, "src") });
 		expect(notYet.code).toBe(1);
 		expect(notYet.err).toContain("not inside a known project");
@@ -1151,6 +1167,36 @@ describe("wb over the network", () => {
 		expect((await api("/api/projects/far/folder", { method: "PUT", body: JSON.stringify({ device: "nope", path: "/x" }) })).status).toBe(400);
 		expect((await wb(["project", "folder", "far", "--clear"])).out).toBe("far: this computer finds its own folder again\n");
 		await api(`/api/devices/${other.device.id}`, { method: "DELETE", body: "{}" });
+	});
+
+	test("a cloud board whose code doesn't know wb project folder yet is never sent it", async () => {
+		// An older Worker (or one inside the minutes a busy board keeps its old code after a deploy): its ping says no
+		// "cli" commands. It would read `wb project folder x` as a project called "folder".
+		const sent: string[] = [];
+		const old = Bun.serve({
+			port: 0,
+			fetch: (req) => {
+				const path = new URL(req.url).pathname;
+				sent.push(path);
+				if (path === "/api/ping") return Response.json({ app: "workbench", version: "0.7.3", cloud: true, sync: 1, claimed: true });
+				return Response.json({ lines: [["out", "project folder → x"]], code: 0, writes: {} });
+			},
+		});
+		const db = join(dir, "old-cloud", "workbench.db");
+		mkdirSync(join(dir, "old-cloud"), { recursive: true });
+		writeFileSync(`${db}.sync.json`, JSON.stringify({ url: `http://127.0.0.1:${old.port}`, token: "t", device: "d", since: new Date().toISOString() }));
+		try {
+			for (const args of [["project", "folder"], ["project", "folder", "akolouthies"], ["project", "folder", "far", "/x"]]) {
+				const r = await wb(args, { env: { WB_DB: db } });
+				expect(r.code).toBe(1);
+				expect(r.err).toContain("the cloud board doesn't know wb project folder yet");
+			}
+			expect(sent.filter((p) => p !== "/api/ping")).toEqual([]);
+		} finally {
+			old.stop(true);
+		}
+		// The real one knows it.
+		expect(((await (await api("/api/ping")).json()) as { cli: string[] }).cli).toContain("project folder");
 	});
 
 	test("everything went to the cloud board, nothing to this computer's", async () => {

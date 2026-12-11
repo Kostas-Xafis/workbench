@@ -264,6 +264,16 @@ describe("wb project folder", () => {
 		expect(r.out).toContain("/tmp/demo  (the board's folder)");
 	});
 
+	test("no project can be called folder, so wb project folder never makes one", async () => {
+		const db = freshDb();
+		expect(() => addProject(db, { slug: "folder", name: "Folder", path: "/x" })).toThrow(/wb project uses for itself/);
+		const r = await cli(db, ["project", "folder", "akolouthies"]);
+		expect(r.code).toBe(1);
+		expect(r.err).toContain('unknown project "akolouthies"');
+		expect((await cli(db, ["project", "folder"])).code).toBe(0);
+		expect(getProject(db, "folder")).toBeUndefined();
+	});
+
 	test("wb finds the project by the folder as the board names it", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "app", name: "App", path: "/home/kostas/Projects/app" });

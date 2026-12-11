@@ -35,6 +35,7 @@ import { CLOUD_PATHS, guarded, ruleFor } from "../../src/access";
 import { setBoardHost } from "../../src/netguard";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "../../src/routes";
 import { readRows, SYNC_FORMAT, tableInfo, tableNames, wipe, writeRows, type Cell } from "../../src/sync";
+import { CLI_FEATURES } from "../../src/cliargs";
 import { SqliteDb } from "./sqlite";
 import { cloudKeyring, currentKeyring, givenKeyring, resealSources, useKeyring } from "../../src/sources";
 import { runCloudCli } from "./cloudcli";
@@ -184,7 +185,8 @@ export class Board extends DurableObject<Env> {
 				return out;
 			},
 			uiVersions: () => (versions ??= assetVersions(env.ASSETS, files.page as string)),
-			ping: () => ({ app: "workbench", version: pkg.version, cloud: true, sync: SYNC_FORMAT, claimed: this.claimed() }),
+			// `cli`: the commands its command code knows that an older one didn't (src/cliargs.ts CLI_FEATURES).
+			ping: () => ({ app: "workbench", version: pkg.version, cloud: true, sync: SYNC_FORMAT, claimed: this.claimed(), cli: CLI_FEATURES }),
 		};
 		this.match = compile(boardRoutes(this.host) as Record<string, unknown>);
 		this.helpers = new Helpers(ctx, db);

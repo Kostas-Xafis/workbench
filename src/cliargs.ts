@@ -140,6 +140,14 @@ export const COMPUTER_ONLY = new Set([
 	"open",
 	"sync",
 ]);
+/**
+ * Commands the cloud board's own command code knows only from some version on. Its ping says which it knows
+ * (worker/src/board.ts); `wb` refuses one the cloud board doesn't, rather than have older code read it as another
+ * command (an older board read `wb project folder x` as a project called "folder").
+ */
+export const CLI_FEATURES = ["project folder"];
+export const featureOf = (args: string[]) => (args[0] === "project" && args[1] === "folder" ? "project folder" : "");
+
 export const needsComputer = (cmd: string | undefined) => cmd !== undefined && COMPUTER_ONLY.has(cmd);
 
 /** A file a command reads on this computer. `image`: a picture (images.ts reads it, with its own limits and words). */

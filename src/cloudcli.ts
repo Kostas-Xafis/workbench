@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve as resolvePath } from "node:path";
-import { CLI_BODY_MAX, filesNamed, needsComputer, runChoicesOf, type CliReply, type CliRequest, type Opts } from "./cliargs";
+import { CLI_BODY_MAX, featureOf, filesNamed, needsComputer, runChoicesOf, type CliReply, type CliRequest, type Opts } from "./cliargs";
 import { imageBytes } from "./images";
 import { cloudFetch, cloudLogin, cloudPairing, readSync, resealUp, syncOff, syncOn, type SyncConfig, type TableInfo } from "./sync";
 import { exportFileLines, exportKind, importExport, importSummary, toStdout, type ImportTarget } from "./export";
@@ -91,6 +91,15 @@ const COMPUTER_ONLY_SAYS: Record<string, string> = {
 
 /** Runs one board command on the cloud board and prints what it printed, as it would here. Returns its exit code. */
 async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<number> {
+	// A command the cloud board's code may not know yet: asked first, so older code never reads it as another one.
+	const feature = featureOf(args);
+	if (feature) {
+		const ping = (await (await fetch(`${cfg.url}/api/ping`)).json().catch(() => ({}))) as { cli?: unknown };
+		if (!Array.isArray(ping.cli) || !ping.cli.includes(feature))
+			throw new Error(
+				`the cloud board doesn't know wb ${feature} yet: its Worker is older than this wb. Deploy it (cd worker && bun run deploy); a board in use can take up to 5 minutes to switch to the new code, so try again then`,
+			);
+	}
 	// This computer's folders (folders.ts): the board finds a project by its own folder, which may not be this one's.
 	await useSyncedFolders(cfg, { dir: process.cwd() });
 	// `wb project folder <slug> <path>`: the path is this computer's, so it's made whole here.

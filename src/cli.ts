@@ -38,7 +38,7 @@ import {
 } from "./db";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, type Db } from "./db";
+import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, RESERVED_SLUGS, type Db } from "./db";
 import { folderRows, forgetFolders, localPlaces, setProjectFolder, toBoard, type How } from "./folders";
 import { agentOrder, moveInOrder } from "./order";
 import {
@@ -1185,6 +1185,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 					break;
 				}
 				if (!slug || !path) die('usage: wb project <slug> <path> "Name" [--icon <file>]');
+				if (RESERVED_SLUGS.has(slug)) die(`"${slug}" is a word wb project uses for itself: a project can't be called that`);
 				upsertProject(db, { slug, path: path.replace(/\/$/, ""), name: name ?? slug });
 				if (o.icon !== undefined) setProjectIcon(db, slug, o.icon);
 				out(`project ${slug} → ${path}`);

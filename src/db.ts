@@ -452,6 +452,9 @@ export function projectsWithCounts(db: Db): (Project & { mine: number; notices: 
 }
 
 export const PROJECT_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Words `wb project` reads as its own subcommands (`wb project folder …`): never a project's slug, so a command
+ * meant for one can't make a project of that name. */
+export const RESERVED_SLUGS = new Set(["folder"]);
 
 /** Adds a project at the end of the list, or renames / moves an existing one. */
 export function upsertProject(db: Db, p: Pick<Project, "slug" | "name" | "path">) {
@@ -465,6 +468,7 @@ export function upsertProject(db: Db, p: Pick<Project, "slug" | "name" | "path">
 export function addProject(db: Db, p: { slug: string; name: string; path: string; icon?: string }) {
 	const slug = String(p.slug ?? "").trim();
 	if (!PROJECT_SLUG.test(slug)) throw new Error("the slug is lowercase letters, digits and dashes (up to 40), e.g. my-app");
+	if (RESERVED_SLUGS.has(slug)) throw new Error(`"${slug}" is a word wb project uses for itself (wb project ${slug} …): choose another slug`);
 	if (db.query("SELECT 1 FROM projects WHERE slug = ?").get(slug)) throw new Error(`there is already a project "${slug}"`);
 	const name = String(p.name ?? "").trim();
 	if (!name) throw new Error("the project needs a name");
