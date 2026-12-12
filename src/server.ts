@@ -241,10 +241,33 @@ export function serveMoved(cfg: SyncConfig, { helper = true } = {}) {
 	return server;
 }
 
+/** The exit code of a server whose board moved (sysexits' EX_TEMPFAIL): whatever started it starts it again. */
+export const BOARD_MOVED = 75;
+
+/**
+ * The server decides once, when it starts, whether the board is here or in the cloud (readSync). When `wb sync on`
+ * or `wb sync off` changes that, it exits with BOARD_MOVED, so the systemd unit (Restart=on-failure) or the desktop
+ * app (it restarts a server of its own that exits) starts it again in the new mode.
+ */
+export function exitWhenBoardMoves(started = readSync(), every = 2000) {
+	const key = (c: SyncConfig | null) => (c ? `${c.url} ${c.token}` : "");
+	const was = key(started);
+	setInterval(() => {
+		const now = readSync();
+		if (key(now) === was) return;
+		console.log(
+			now
+				? `workbench: the board moved to the cloud (${now.url}): exiting, to be started again for it`
+				: "workbench: the board is back on this computer: exiting, to be started again for it",
+		);
+		process.exit(BOARD_MOVED);
+	}, every).unref();
+}
+
 /**
  * Settings → Data → Join a shared board, on a board that's on this computer: what `wb sync on <pairing link>` does,
- * from the page. GET says whether this computer has joined one since this server started (it serves its own board
- * until it's restarted); POST { link, name } joins. From this computer's own page only.
+ * from the page. GET says whether this computer has joined one since this server started (it exits a moment later,
+ * to be started again for the cloud board: exitWhenBoardMoves); POST { link, name } joins. From this computer's own page only.
  */
 function joinRoute(localRead: (req: Request, srv: Server<unknown>) => boolean, boardOnly: (req: Request, srv: Server<unknown>) => boolean) {
 	const no = () => Response.json({ error: "a board is joined only from the board's own page on this computer" }, { status: 403 });
@@ -273,6 +296,7 @@ if (import.meta.main) {
 		process.exit(1);
 	}
 	const synced = readSync();
+	exitWhenBoardMoves(synced);
 	if (synced) {
 		const s = serveMoved(synced);
 		console.log(`workbench: the board is in the cloud (${synced.url}); http://${s.hostname}:${s.port} says so, and the computer helper runs here`);

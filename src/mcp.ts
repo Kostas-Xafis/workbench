@@ -1922,21 +1922,45 @@ function defaultProject(db: Db) {
 	return undefined;
 }
 
-export async function serveStdio() {
-	const db = open();
-	useLocalFolders(db);
-	for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
-		process.on(sig, () => {
-			stopRuns(db);
-			process.exit(0);
-		});
-	const conn: Conn = { transport: "stdio", db, project: defaultProject(db), session: process.env.CLAUDE_CODE_HOST_SESSION_ID, run: runOf(process.env.WB_RUN), device: thisComputer() };
+/** What `wb mcp` keeps for the whole process, whichever board answers: the revision `initialize` agreed (relay.ts). */
+export type StdioState = { agreed?: string };
+
+/**
+ * `wb mcp` answered from this computer's board: one parsed message (or a batch) at a time, from relay.ts's
+ * serveMcp, which also relays to the cloud board while this computer syncs. The database opens with the first
+ * message. `state` is shared with the relay, so the board can move in the middle of a session without a new
+ * initialize.
+ */
+export function stdioSession(state: StdioState) {
+	let db: Db | undefined;
+	let conn: Conn | undefined;
 	const write = (msg: Json) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 	// Requests still running, so a notifications/cancelled can stop their answer, and open subscriptions/listen.
 	const running = new Map<Id, { cancelled: boolean }>();
 	const pending = new Set<Promise<unknown>>();
+	const connOf = (): Conn => {
+		if (conn) return conn;
+		db = open();
+		useLocalFolders(db);
+		const d = db;
+		conn = {
+			transport: "stdio",
+			db: d,
+			project: defaultProject(d),
+			session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
+			run: runOf(process.env.WB_RUN),
+			device: thisComputer(),
+			get legacy() {
+				return state.agreed;
+			},
+			set legacy(v) {
+				state.agreed = v;
+			},
+		};
+		return conn;
+	};
 
-	const onMessage = async (m: unknown) => {
+	const onMessage = async (m: unknown, c: Conn) => {
 		if (validRpc(m) && m.method === "notifications/cancelled") {
 			const r = running.get((m.params?.requestId ?? "") as Id);
 			if (r) r.cancelled = true;
@@ -1947,7 +1971,7 @@ export async function serveStdio() {
 			// Nothing here changes on its own between requests that a client could watch, so the stream is
 			// acknowledged with no notification types and stays quiet until the client cancels it.
 			try {
-				eraOf(m, conn);
+				eraOf(m, c);
 			} catch (e) {
 				return write(errorReply(m.id, e as RpcError));
 			}
@@ -1955,51 +1979,47 @@ export async function serveStdio() {
 			return write({ jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: { _meta: { [`${M}subscriptionId`]: m.id }, notifications: {} } });
 		}
 		const id = validRpc(m) ? m.id : undefined;
-		const state = { cancelled: false };
-		if (id != null) running.set(id, state);
-		const { reply } = await answer(m, conn);
+		const st = { cancelled: false };
+		if (id != null) running.set(id, st);
+		const { reply } = await answer(m, c);
 		if (id != null) running.delete(id);
-		if (reply && !state.cancelled) write(reply);
+		if (reply && !st.cancelled) write(reply);
 	};
 
-	const decoder = new TextDecoder();
-	let buf = "";
-	const take = (line: string) => {
-		if (!line.trim()) return;
-		let m: unknown;
-		try {
-			m = JSON.parse(line);
-		} catch {
-			return write(errorReply(null, new RpcError(-32700, "Parse error")));
-		}
-		if (!Array.isArray(m)) {
-			const p = onMessage(m).catch((e) => console.error("wb mcp:", e));
-			pending.add(p);
-			p.finally(() => pending.delete(p));
-			return;
-		}
+	const take = (m: unknown): Promise<unknown> => {
+		const c = connOf();
+		let p: Promise<unknown>;
+		if (!Array.isArray(m)) p = onMessage(m, c).catch((e) => console.error("wb mcp:", e));
 		// A batch (2025-03-26) gets one array of answers; an empty one is itself an invalid request.
-		if (!m.length) return write(errorReply(null, new RpcError(-32600, "Invalid Request: empty batch")));
-		const p = Promise.all(m.map((one) => answer(one, conn))).then((rs) => {
-			const replies = rs.map((r) => r.reply).filter(Boolean);
-			if (replies.length) process.stdout.write(`${JSON.stringify(replies)}\n`);
-		});
+		else if (!m.length) return Promise.resolve(write(errorReply(null, new RpcError(-32600, "Invalid Request: empty batch"))));
+		else
+			p = Promise.all(m.map((one) => answer(one, c))).then((rs) => {
+				const replies = rs.map((r) => r.reply).filter(Boolean);
+				if (replies.length) process.stdout.write(`${JSON.stringify(replies)}\n`);
+			});
 		pending.add(p);
 		p.finally(() => pending.delete(p));
+		return p;
 	};
-	for await (const chunk of Bun.stdin.stream()) {
-		buf += decoder.decode(chunk, { stream: true });
-		for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
-			take(buf.slice(0, nl));
-			buf = buf.slice(nl + 1);
-		}
-	}
-	take(buf);
-	// stdin closed: the client is gone, so a tracker read still running is stopped (its process group killed and
-	// its lease given back, so the board can read it); quick answers still go out.
-	stopRuns(db);
-	setTimeout(() => process.exit(0), 3000).unref();
-	await Promise.allSettled([...pending]);
+
+	return {
+		take,
+		/**
+		 * The process is ending (stdin closed, a signal): a tracker read still running is stopped (its process group
+		 * killed and its lease given back, so the board can read it).
+		 */
+		stop: () => {
+			if (db) stopRuns(db);
+		},
+		/**
+		 * The board moved to the cloud: the answers still running finish, then the database closes (`wb sync off` may
+		 * put a new file in its place, which the next session here opens).
+		 */
+		close: async () => {
+			await Promise.allSettled([...pending]);
+			db?.close();
+		},
+	};
 }
 
 /* ---------- Streamable HTTP ---------- */

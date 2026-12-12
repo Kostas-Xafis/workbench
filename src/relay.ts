@@ -3,6 +3,9 @@
  * agents' configuration (`claude mcp add -s user wb -- wb mcp`) stays as it is. Each JSON-RPC message from stdin
  * goes in its own POST with this computer's device token; each answer comes back out on stdout.
  *
+ * - The sync file is read before each message (serveMcp): a session open when `wb sync on` or `wb sync off` ran
+ *   follows the board at its next call, relayed here or answered by this computer's board (mcp.ts).
+ *
  * - The default project is the one whose folder the client started in, as with the local server: by the board's
  *   folders, which this computer may keep elsewhere (folders.ts).
  * - Over HTTP every request names its protocol revision in headers (mcp.ts). A 2026-07-28 request mirrors its
@@ -19,11 +22,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { cloudFetch, type SyncConfig } from "./sync";
+import { cloudFetch, readSync, type SyncConfig } from "./sync";
 import { toBoard } from "./folders";
 import { useSyncedFolders } from "./syncfolders";
 import { VAULT_TOOLS, vaultHere } from "./cloudvault";
-import { relayedToolReply } from "./mcp";
+import { relayedToolReply, stdioSession, type StdioState } from "./mcp";
 import { guideFor, type BoardView } from "./integrate";
 import { PERMISSION_WAIT, permissionResult, type Permission } from "./live";
 
@@ -120,10 +123,13 @@ export async function permissionHere(cfg: SyncConfig, run: number, args: Record<
 	return { text: JSON.stringify(permissionResult(p, args.input) ?? { behavior: "deny", message: "Nobody answered on the board." }) };
 }
 
-export async function relay(cfg: SyncConfig) {
-	const project = await projectFor(cfg, process.cwd());
-	const endpoint = `/mcp${project ? `?project=${encodeURIComponent(project)}` : ""}`;
-	let agreed: string | undefined;
+/**
+ * `wb mcp` relayed to the cloud board at `cfg`: one parsed message (or a batch, sent one by one) at a time, from
+ * serveMcp. The default project is found with the first message. `state` is shared with the local session.
+ */
+export function relaySession(cfg: SyncConfig, state: StdioState) {
+	let projectOnce: Promise<string | undefined> | undefined;
+	const projectNow = () => (projectOnce ??= projectFor(cfg, process.cwd()));
 	const session = /^[\w.:-]{1,120}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : undefined;
 	const run = /^\d{1,9}$/.test(process.env.WB_RUN ?? "") ? Number(process.env.WB_RUN) : undefined;
 	const write = (m: unknown) => process.stdout.write(`${JSON.stringify(m)}\n`);
@@ -132,16 +138,18 @@ export async function relay(cfg: SyncConfig) {
 	};
 
 	const send = async (raw: Msg) => {
+		const project = await projectNow();
+		const endpoint = `/mcp${project ? `?project=${encodeURIComponent(project)}` : ""}`;
 		// ---- A run's permission prompt (live.ts): asked on the cloud board, waited for here in short polls ----
 		if (raw.method === "tools/call" && raw.params?.name === "permission" && run) {
 			const out = await permissionHere(cfg, run, (raw.params.arguments ?? {}) as Record<string, unknown>).catch((e) => ({ error: (e as Error).message }));
-			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], agreed, out));
+			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], state.agreed, out));
 			return;
 		}
 		// ---- The vault's password window, on this computer (cloudvault.ts) ----
 		if (raw.method === "tools/call" && VAULT_TOOLS.has(String(raw.params?.name))) {
 			const out = await vaultHere(cfg, String(raw.params!.name), (raw.params!.arguments ?? {}) as Record<string, unknown>, project);
-			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], agreed, out));
+			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], state.agreed, out));
 			return;
 		}
 		// ---- end of the vault ----
@@ -151,7 +159,7 @@ export async function relay(cfg: SyncConfig) {
 			const out = await cloudGuide(cfg, { dir: a.folder, project: a.project || (a.folder ? undefined : project) })
 				.then((text) => ({ text }))
 				.catch((e) => ({ error: (e as Error).message }));
-			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], agreed, out));
+			if (raw.id !== undefined && raw.id !== null) write(relayedToolReply(raw as Parameters<typeof relayedToolReply>[0], state.agreed, out));
 			return;
 		}
 		let m = raw;
@@ -172,7 +180,7 @@ export async function relay(cfg: SyncConfig) {
 			if (m.method) headers["mcp-method"] = m.method;
 			const target = m.method === "resources/read" ? m.params?.uri : m.params?.name;
 			if (["tools/call", "prompts/get", "resources/read"].includes(String(m.method)) && typeof target === "string") headers["mcp-name"] = headerValue(target);
-		} else if (agreed && m.method !== "initialize") headers["mcp-protocol-version"] = agreed;
+		} else if (state.agreed && m.method !== "initialize") headers["mcp-protocol-version"] = state.agreed;
 		let res: Response;
 		try {
 			res = await fetch(new URL(endpoint, cfg.url), {
@@ -210,25 +218,60 @@ export async function relay(cfg: SyncConfig) {
 		const body = (await res.json()) as Msg | Msg[] | { error?: string };
 		if (!res.ok && !Array.isArray(body) && !("jsonrpc" in body)) return failed(m, `the cloud board said ${res.status}: ${(body as { error?: string }).error ?? ""}`);
 		for (const r of (Array.isArray(body) ? body : [body]) as Msg[]) {
-			if (m.method === "initialize" && typeof r.result?.protocolVersion === "string") agreed = r.result.protocolVersion;
+			if (m.method === "initialize" && typeof r.result?.protocolVersion === "string") state.agreed = r.result.protocolVersion;
 			write(r);
 		}
 	};
 
-	const pending = new Set<Promise<void>>();
+	const take = (m: unknown): Promise<unknown> =>
+		Promise.allSettled((Array.isArray(m) ? m : [m]).map((one: Msg) => send(one).catch((e) => failed(one, (e as Error).message))));
+	return { take, stop: () => {}, close: async () => {} };
+}
+
+/** Which board answers `wb mcp`: "" for this computer's, else the cloud board's url and this computer's token there. */
+const boardKey = (cfg: SyncConfig | null) => (cfg ? `${cfg.url} ${cfg.token}` : "");
+
+/**
+ * `wb mcp`, both ways: this computer's board (mcp.ts), or relayed to the cloud board while this computer syncs.
+ * The sync file is read again before each message, so a session that was open when `wb sync on` (or off) ran
+ * follows the board at its next call, with the revision `initialize` agreed. A switch says so on stderr.
+ */
+export async function serveMcp() {
+	const state: StdioState = {};
+	type Session = { take: (m: unknown) => Promise<unknown>; stop: () => void; close: () => Promise<void> };
+	let key: string | undefined;
+	let current: Session | undefined;
+	const pick = (): Session => {
+		const cfg = readSync();
+		const now = boardKey(cfg);
+		if (current && now === key) return current;
+		if (key !== undefined)
+			console.error(cfg ? `wb mcp: the board is in the cloud now (${cfg.url}): relaying to it` : "wb mcp: the board is back on this computer: answering from it");
+		void current?.close();
+		key = now;
+		return (current = cfg ? relaySession(cfg, state) : stdioSession(state));
+	};
+	const end = () => {
+		current?.stop();
+		process.exit(0);
+	};
+	for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, end);
+
+	const write = (m: unknown) => process.stdout.write(`${JSON.stringify(m)}\n`);
+	const pending = new Set<Promise<unknown>>();
 	const take = (line: string) => {
 		if (!line.trim()) return;
-		let m: Msg | Msg[];
+		let m: unknown;
 		try {
 			m = JSON.parse(line);
 		} catch {
 			return write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 		}
-		for (const one of Array.isArray(m) ? m : [m]) {
-			const p = send(one).catch((e) => failed(one, (e as Error).message));
-			pending.add(p);
-			p.finally(() => pending.delete(p));
-		}
+		const p = pick()
+			.take(m)
+			.catch((e) => console.error("wb mcp:", e));
+		pending.add(p);
+		p.finally(() => pending.delete(p));
 	};
 	const decoder = new TextDecoder();
 	let buf = "";
@@ -240,5 +283,8 @@ export async function relay(cfg: SyncConfig) {
 		}
 	}
 	take(buf);
+	// stdin closed: the client is gone. Quick answers still go out.
+	current?.stop();
+	setTimeout(() => process.exit(0), 3000).unref();
 	await Promise.allSettled([...pending]);
 }

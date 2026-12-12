@@ -235,8 +235,9 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 	if (!cfg) throw new Error("cloudCommand without sync");
 	switch (cmd) {
 		case "mcp": {
-			const { relay } = await import("./relay");
-			await relay(cfg);
+			// Relayed to the cloud board, or answered here again after wb sync off (relay.ts): it follows the board.
+			const { serveMcp } = await import("./relay");
+			await serveMcp();
 			return 0;
 		}
 		case "open":
@@ -244,8 +245,9 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			return 0;
 		// ---- The computer helper (helper.ts) and agents on the cloud board ----
 		case "serve": {
-			const { serveMoved } = await import("./server");
+			const { exitWhenBoardMoves, serveMoved } = await import("./server");
 			const s = serveMoved(cfg);
+			exitWhenBoardMoves(cfg);
 			out(`The board is in the cloud (${cfg.url}): http://${s.hostname}:${s.port} says so, and the computer helper runs here until you stop it.`);
 			await new Promise(() => {});
 			return 0;

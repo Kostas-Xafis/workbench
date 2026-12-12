@@ -24,7 +24,7 @@ wb sync on https://workbench.<you>.workers.dev --key <the owner key>
 - **An empty cloud board gets this computer's board:** every table but the paired phones, row by row with its ids, so refs, links, history, reports, pictures and the vault (still encrypted) stay what they were. Every table's count is checked at the end.
 - **A cloud board that already has items is used as it is.** A second computer that runs `wb sync on` gets a device and uses the cloud board; its own board stays untouched. `--replace` sends this computer's board up anyway, over the cloud board's.
 - **A second computer, without the owner key or a terminal:** on a device that's already on the cloud board, Settings → People → **Add a device** → **Copy the link**. On the new computer, in the Workbench app (which starts with a board of its own), Settings → Data → **Join a shared board**: paste the link, then quit the app from its tray and open it again. Its own board stays there, untouched. From a terminal the same link works as it is: `wb sync on "https://…/pair?code=XXXX-XXXX"` (or `wb sync on <url> --code XXXX-XXXX`); `wb sync pair` prints one.
-- **Afterwards:** restart the desktop app (and the board's service, if it runs). `wb sync status` says where the board is.
+- **Afterwards:** restart the desktop app, so its window opens the cloud board. The board's server (the service, or the app's own) notices within a few seconds and exits with code 75, so whatever started it starts it again as the computer helper. A `wb mcp` that was already running (an open agent session) relays its next call to the cloud board, and says so on its stderr. `wb sync status` says where the board is.
 
 ## Using it
 
@@ -90,7 +90,7 @@ A paired device of the owner may do what the board's page on the computer may (S
 wb sync off
 ```
 
-The cloud board's rows come back down into a new database, which takes the place of this computer's. Folders set by hand for this computer's device become this computer's own; what helpers found is found again here (and `wb sync on` does the opposite on the way up). The one from before sync was turned on is kept next to it as `workbench-before-sync-off-<time>.db`. This computer's device is removed from the cloud board, which otherwise stays as it is. `--keep-local` skips the download and goes back to this computer's board exactly as it was. Restart the desktop app and the service afterwards.
+The cloud board's rows come back down into a new database, which takes the place of this computer's. Folders set by hand for this computer's device become this computer's own; what helpers found is found again here (and `wb sync on` does the opposite on the way up). The one from before sync was turned on is kept next to it as `workbench-before-sync-off-<time>.db`. This computer's device is removed from the cloud board, which otherwise stays as it is. `--keep-local` skips the download and goes back to this computer's board exactly as it was. Restart the desktop app afterwards; the board's server and any open `wb mcp` follow by themselves, as on the way up.
 
 ## Security
 

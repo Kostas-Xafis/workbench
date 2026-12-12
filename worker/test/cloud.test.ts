@@ -1368,3 +1368,100 @@ describe("the export, streamed from the cloud board", () => {
 		expect(r.out).toMatch(/^day pages: removed \d+ older versions?, kept \d+/);
 	});
 });
+
+// A `wb mcp` session, and the local server, that were already running when `wb sync on` (or off) ran: the session
+// follows the board at its next call, without a new initialize; the server exits so its launcher starts it again.
+describe("processes started before the board moved", () => {
+	const ROOT = join(import.meta.dir, "..", "..");
+	const env = { ...process.env, WB_PORT: "0", WB_RUNS_SCOPE: "0", WB_HELPER_ASK: "0", CLAUDE_CONFIG_DIR: join(dir, "follows-claude"), CLAUDECODE: "" };
+	const lines = (stream: ReadableStream<Uint8Array>, into: string[]) =>
+		(async () => {
+			let buf = "";
+			for await (const chunk of stream) {
+				buf += new TextDecoder().decode(chunk);
+				for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+					into.push(buf.slice(0, nl));
+					buf = buf.slice(nl + 1);
+				}
+			}
+		})();
+	const until = async (what: string, f: () => boolean, ms = 10e3) => {
+		for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (f()) return;
+		throw new Error(`timed out waiting for ${what}`);
+	};
+	const server = async (says: string) => {
+		const out: string[] = [];
+		const p = Bun.spawn(["bun", join(ROOT, "src", "server.ts")], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+		helpers.push(p);
+		lines(p.stdout as ReadableStream<Uint8Array>, out);
+		await until(`the server to say "${says}"`, () => out.some((l) => l.includes(says)), 15e3);
+		return { p, out };
+	};
+	/** The process exits with the board-moved code, within about 5 s (it looks every 2 s). */
+	const exitsMoved = async (p: ReturnType<typeof Bun.spawn>) => {
+		const t = Date.now();
+		const code = await Promise.race([p.exited, Bun.sleep(6000).then(() => "still running")]);
+		expect(code).toBe(75);
+		expect(Date.now() - t).toBeLessThan(6000);
+	};
+
+	test("wb mcp answers from the board where it is now, call by call, and the server restarts for it", async () => {
+		expect(readSync()).toBeNull();
+		const db = open();
+		upsertProject(db, { slug: "follows", name: "Follows", path: join(dir, "follows") });
+		addItem(db, { project: "follows", title: "switchboard on this computer" }, "kostas");
+		db.close();
+		// The cloud board has an item of its own (so this computer's board doesn't go up when sync goes on).
+		const own = ((await (await api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Follows setup" }) }, "")).json()) as { token: string }).token;
+		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "follows", name: "Follows", path: join(dir, "follows") }) }, own)).status).toBeLessThan(500);
+		expect((await api("/api/items", { method: "POST", body: JSON.stringify({ project: "follows", title: "switchboard in the cloud" }) }, own)).status).toBe(201);
+
+		const mcp = Bun.spawn(["bun", join(ROOT, "src", "wb.ts"), "mcp"], { cwd: dir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+		helpers.push(mcp);
+		const out: string[] = [];
+		const err: string[] = [];
+		lines(mcp.stdout as ReadableStream<Uint8Array>, out);
+		lines(mcp.stderr as ReadableStream<Uint8Array>, err);
+		let next = 1;
+		const rpc = async (method: string, params: Record<string, unknown>) => {
+			const id = next++;
+			mcp.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+			mcp.stdin!.flush();
+			let reply: { result?: { protocolVersion?: string; content?: { text: string }[] }; error?: unknown } | undefined;
+			await until(`the answer to ${method} #${id}`, () => {
+				const line = out.find((l) => l.includes(`"id":${id},`) || l.endsWith(`"id":${id}}`));
+				if (line) reply = JSON.parse(line);
+				return !!reply;
+			}, 20e3);
+			return reply!;
+		};
+		const board = async () => {
+			const r = await rpc("tools/call", { name: "list_items", arguments: { project: "*", q: "switchboard", status: "all" } });
+			expect(r.error).toBeUndefined();
+			const text = JSON.stringify(r.result);
+			return text.includes("switchboard in the cloud") ? (text.includes("on this computer") ? "both" : "cloud") : text.includes("on this computer") ? "here" : "neither";
+		};
+
+		expect((await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result?.protocolVersion).toBe("2025-06-18");
+		mcp.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+		expect(await board()).toBe("here");
+		const local = await server("workbench on http");
+
+		// wb sync on: the next call reaches the cloud board, as the revision initialize agreed.
+		expect((await syncOn(BASE, { key: KEY, name: "Follows" })).uploaded).toBe(false);
+		expect(await board()).toBe("cloud");
+		expect(err.join("\n")).toContain(`the board is in the cloud now (${BASE})`);
+		await exitsMoved(local.p);
+		expect(local.out.join("\n")).toContain("the board moved to the cloud");
+
+		// wb sync off: this computer's board answers again, and the server that said the board moved restarts too.
+		const moved = await server("the board is in the cloud");
+		await syncOff({ keepLocal: true });
+		expect(await board()).toBe("here");
+		expect(err.join("\n")).toContain("the board is back on this computer");
+		await exitsMoved(moved.p);
+
+		mcp.stdin!.end();
+		expect(await mcp.exited).toBe(0);
+	}, 90e3);
+});
