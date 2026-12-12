@@ -139,7 +139,8 @@ export const ACCESS: Record<string, Rule> = {
 	"PATCH /api/jobs/:id": S({ id: "job" }),
 	"POST /api/jobs/:id/end": S({ id: "job" }),
 	"GET /api/git": S(),
-	"GET /api/code": S({ out: "keys-project" }),
+	// One item's or one project's code (guarded checks ?item= and ?project=), keyed by the refs it mentions.
+	"GET /api/code": S({ out: "keys-ref" }),
 
 	// ---- The owner's alone ----
 	"PATCH /api/settings": O,

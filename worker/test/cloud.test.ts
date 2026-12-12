@@ -234,6 +234,7 @@ describe("the board", () => {
 		expect((await leaks("/")).text).toContain('data-member="1"');
 		for (const ref of hidden) {
 			expect((await his(`/api/items/${ref}`)).status).toBe(404);
+			expect((await leaks(`/api/code?item=wb-${ref}`)).status).toBe(404);
 			expect((await his(`/api/items/${ref}/notes`, { method: "POST", body: JSON.stringify({ text: "x" }) })).status).toBe(404);
 		}
 		expect((await his("/api/items", { method: "POST", body: JSON.stringify({ project: "zz-home-proj", title: "Sneak" }) })).status).toBe(404);
@@ -506,6 +507,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 			return c[item.ref] ? c : null;
 		});
 		expect(code[item.ref].commits[0].subject).toContain(`wb-${item.ref}`);
+		// The reader asks for the open item's alone, from the same read.
+		const one = await get<Record<string, { commits: { subject: string }[]; prs: unknown[] }>>(`/api/code?item=wb-${item.ref}`);
+		expect(Object.keys(one)).toEqual([item.ref]);
+		expect(one[item.ref].commits).toEqual(code[item.ref].commits);
+		expect((await api("/api/code")).status).toBe(404);
 		const logo = await until("the logo", async () => {
 			const r = await api("/api/projects/repo/logo");
 			return r.status === 200 ? r : null;

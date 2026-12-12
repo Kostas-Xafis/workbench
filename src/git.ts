@@ -1,4 +1,4 @@
-import type { Project } from "./db";
+import { projects, resolveItem, type Db, type Project } from "./db";
 import { shellPath } from "./trackers";
 import { toBoard, toLocal } from "./folders";
 
@@ -168,6 +168,26 @@ export type PullRequest = {
 };
 /** Commits and pull requests that mention an item, by its ref (`k3f9` for wb-k3f9). */
 export type CodeLinks = Record<string, { commits: Commit[]; prs: PullRequest[] }>;
+
+/**
+ * What GET /api/code reads for a request, on a computer and on the cloud board alike: `?item=wb-k3f9` the item's own
+ * project (the reader's Code, asked when it opens an item; only that item's answer goes back: `pick`), `?project=` that
+ * project. Every item's code at once is several hundred kB a load, so there's no answer for all projects.
+ */
+export function codeAsked(db: Db, url: URL): { project: Project; pick?: string } | { error: string } {
+	const item = url.searchParams.get("item");
+	if (item !== null) {
+		const id = resolveItem(db, item);
+		const row = id === undefined ? null : (db.query("SELECT ref, project FROM items WHERE id = ?").get(id) as { ref: string; project: string } | null);
+		const project = row && projects(db).find((p) => p.slug === row.project);
+		return row && project ? { project, pick: row.ref } : { error: `no item ${item.replace(/^wb-/i, "")}` };
+	}
+	const slug = url.searchParams.get("project");
+	const project = slug ? projects(db).find((p) => p.slug === slug) : undefined;
+	return project ? { project } : { error: slug ? `unknown project "${slug}"` : "ask for one item's code (?item=wb-…) or one project's (?project=…)" };
+}
+/** One item's part of a project's code, by its ref, there even when nothing mentions it. */
+export const codePick = (code: CodeLinks, ref?: string): CodeLinks => (ref ? { [ref]: code[ref] ?? { commits: [], prs: [] } } : code);
 
 // The ref alphabet has no 0, 1, i, l or o.
 export const REF = /\bwb-([2-9a-hjkmnp-z]{4})\b/gi;

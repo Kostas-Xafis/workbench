@@ -13,7 +13,6 @@ async function start() {
 	route();
 	renderNotify();
 	loadRepos();
-	loadCode();
 	notifyCheck().catch(() => {});
 	updLoad().catch(() => {});
 	maybeWelcome();
@@ -29,7 +28,6 @@ setInterval(() => {
 	loadProjects();
 	loadItems();
 	loadRepos();
-	loadCode();
 	loadReports();
 	loadSources();
 	loadTrackers();
