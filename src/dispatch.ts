@@ -772,13 +772,17 @@ Without the MCP server, the wb command reads the same: wb show wb-${i.ref}.`;
 export const inWorktree = (command: string) => /(^|\s)(-w|--worktree)(?=\s|=|$)/.test(command);
 
 const WINDOWS = process.platform === "win32";
-// Runtime files (gone at reboot, like the runs themselves), named by the run's tag: its database and number. Read
+// Runtime files (gone at reboot, like the runs themselves), named by the run's tag: its database, number and a few random letters. Read
 // when used: db.ts imports this file while it loads.
 const runDir = () =>
 	process.env.WB_RUNS_DIR ??
 	join(process.env.XDG_RUNTIME_DIR || join(tmpdir(), `workbench-${WINDOWS ? userInfo().username : userInfo().uid}`), "workbench-runs");
-// node:crypto rather than Bun.hash: the cloud board (a Worker, no Bun) tags the runs its computer helper starts.
-const tagOf = (db: Db, id: number) => `wb-run-${createHash("sha1").update(db.filename).digest("hex").slice(0, 10)}-${id}`;
+// node:crypto rather than Bun.hash: the cloud board (a Worker, no Bun) tags the runs its computer helper starts. A
+// few random letters at the end: a run's number comes round again (a board restored from a backup, runs cleared),
+// and a tag must still name only this run, as its systemd scope and in the process list (alive), where run 1's tag
+// would otherwise also match run 13's.
+const tagOf = (db: Db, id: number) =>
+	`wb-run-${createHash("sha1").update(db.filename).digest("hex").slice(0, 10)}-${id}-${crypto.randomUUID().slice(0, 6)}`;
 const logPath = (r: Pick<Run, "tag">) => join(runDir(), `${r.tag}.log`);
 const exitPath = (r: Pick<Run, "tag">) => join(runDir(), `${r.tag}.exit`);
 
@@ -1210,7 +1214,8 @@ export async function launchRun(l: Launch, onError: (message: string) => void = 
 	const tell = !!l.live?.tell && !WINDOWS;
 	const argv = ["bash", "-c", tell ? feedScript(l.command) : `${l.command}\nprintf '%s' "$?" > "$WB_RUN_EXIT"`, l.tag];
 	const scoped = await canScope();
-	const full = scoped ? ["systemd-run", "--user", "--scope", "--quiet", `--unit=${l.tag}`, ...argv] : argv;
+	// --collect: a run that failed or was stopped leaves no scope behind (failed units otherwise stay loaded).
+	const full = scoped ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${l.tag}`, ...argv] : argv;
 	const env: Record<string, string> = {};
 	for (const [k, v] of Object.entries(process.env)) if (v !== undefined && inherits(k)) env[k] = v;
 	Object.assign(env, { PATH: await shellPath(), NO_COLOR: "1" });
@@ -1624,7 +1629,13 @@ export function alive(r: Pick<Run, "pid" | "tag">) {
 	}
 	if (process.platform === "linux") {
 		try {
-			return readFileSync(`/proc/${r.pid}/cmdline`, "utf8").includes(r.tag);
+			const cmdline = readFileSync(`/proc/${r.pid}/cmdline`, "utf8");
+			if (cmdline.includes(r.tag)) return true;
+			// Just started by this process and not yet the run's program: until it execs, a child still shows its
+			// parent's command line, and a busy computer can take a moment to get there.
+			const stat = readFileSync(`/proc/${r.pid}/stat`, "utf8"); // "pid (name) state ppid …"
+			const ppid = Number(stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[1]);
+			return ppid === process.pid && cmdline === readFileSync("/proc/self/cmdline", "utf8");
 		} catch {
 			return false;
 		}
