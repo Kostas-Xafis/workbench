@@ -1,5 +1,13 @@
-# The desktop app's Rust (src-tauri/): cargo check, clippy (warnings fail) and cargo test. Runs only when the app
-# changes; the TypeScript it bundles is server.yml, and its release builds are release.yml (on a version tag).
+# The desktop app's Rust (src-tauri/): cargo check, clippy (warnings fail) and cargo test. Runs when the app changes,
+# once a week (a new stable Rust can bring new clippy warnings), and from release.yml (workflow_call), which publishes
+# only when it passes. The TypeScript the app bundles is server.yml.
+#
+# The release-cache job keeps release.yml fast. A tag's run can only read caches made on that tag or on master, and
+# every release is a new tag, so the release build used to start with no Rust cache at all (about 2 of its 3½ minutes
+# of cargo went to the dependencies) and saved a 430 MB cache no other run could read. This job builds the app as the
+# release does (`tauri build --no-bundle` with the release config) on master and saves that cache there, under the
+# key release.yml reads (shared-key: release). It runs on master when the app changes and every week, so the cache
+# isn't dropped after 7 days unused. Run by hand on a branch, it saves one for that branch's release rehearsals.
 name: Desktop app
 
 on:
@@ -8,49 +16,78 @@ on:
     paths:
       - "src-tauri/**"
       - ".github/workflows/app.yml"
+      - ".github/actions/tauri-linux-libs/**"
   pull_request:
     branches: [master]
     paths:
       - "src-tauri/**"
       - ".github/workflows/app.yml"
+      - ".github/actions/tauri-linux-libs/**"
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC
   workflow_dispatch:
+  workflow_call:
 
+# Concurrency groups carry the workflow's name: called from release.yml it's "Release", so a release rehearsal on
+# master and a push's checks never cancel each other.
 concurrency:
-  group: app-${{ github.ref }}
+  group: app-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
+  BUN_VERSION: 1.4.4
   CARGO_TERM_COLOR: always
 
 jobs:
   app:
     name: Desktop app (cargo check, clippy, test)
-    # A release commit only changes the version numbers of what the commit before it was checked with, and its tag
-    # builds everything anyway (release.yml).
-    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
+    # The push of a release commit to master is skipped: its tag's Release run calls this workflow and won't publish
+    # unless it passes. (Called from there, the ref is the tag, so this doesn't skip it.)
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v4
-      - name: Linux libraries for Tauri (WebKitGTK 4.1)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - uses: ./.github/actions/tauri-linux-libs
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Saved on master only: a cache saved on a tag or a pull request's branch is read by no other run.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       # tauri-build copies the sidecar next to the app's binary and fails without it; cargo check doesn't run it.
       - name: Placeholder sidecar
         run: mkdir -p binaries && touch "binaries/workbench-server-$(rustc --print host-tuple)"
       - run: cargo check --locked --all-targets
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  release-cache:
+    name: Release build's Rust cache
+    # On master (a push or the weekly run), or run by hand anywhere (a branch's own release rehearsal reads it).
+    if: ${{ github.workflow == 'Desktop app' && ((github.ref == 'refs/heads/master' && github.event_name != 'pull_request') || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tauri-linux-libs
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: dtolnay/rust-toolchain@stable
+      # The same key as release.yml's: shared-key, and the same CARGO_* variables (rust-cache hashes them).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release
+      - run: bun install --frozen-lockfile
+      - name: Build the app as the release does, without the bundles
+        run: bunx tauri build --config src-tauri/tauri.release.conf.json --no-bundle

@@ -1,13 +1,12 @@
 # The cloud board (worker/, docs/cloud.md): a Cloudflare Worker with the board in a Durable Object, running the
-# board's own code from src/ and ui/. On a change to it or to that code: the typecheck, the board's tests on the
-# cloud board's SQLite (WB_TEST_SQL=durable-object), the cloud board's tests on a local Worker (wrangler dev), and
-# the bundle. A docs-only change, the desktop app's Rust or the release scripts don't run it.
+# board's own code from src/ and ui/. On a change to it or to that code, two jobs side by side: the board's tests on
+# the cloud board's SQLite (WB_TEST_SQL=durable-object), and the cloud board's typecheck, its tests on a local Worker
+# (wrangler dev) and the bundle. A docs-only change, the desktop app's Rust or the release scripts don't run it.
+# release.yml runs it too (workflow_call), whatever changed, and publishes only when it passes.
 #
-# Deploying is by hand, never on a push: Actions → Cloud board → Run workflow (workflow_dispatch, on master), which
-# runs the checks and then `wrangler deploy`. Or locally: `cd worker && bun run deploy`. It needs two repository
-# secrets (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN (a token with "Workers Scripts: Edit"
-# for the account) and CLOUDFLARE_ACCOUNT_ID. The Worker's owner key (WB_OWNER_KEY) is set once with
-# `bunx wrangler secret put WB_OWNER_KEY` and stays across deploys.
+# Deploying: every release deploys the cloud board once it's published (release.yml, not for a pre-release). By hand:
+# Actions → Cloud board → Run workflow (on master), which runs the checks and then deploys; or locally
+# `cd worker && bun run deploy`. The deploy and the secrets it needs are .github/actions/cloud-board-deploy.
 name: Cloud board
 
 on:
@@ -24,6 +23,7 @@ on:
       - "src-tauri/icons/256x256.png"
       - "src-tauri/icons/icon.png"
       - ".github/workflows/worker.yml"
+      - ".github/actions/cloud-board-deploy/**"
   pull_request:
     branches: [master]
     paths:
@@ -37,10 +37,14 @@ on:
       - "src-tauri/icons/256x256.png"
       - "src-tauri/icons/icon.png"
       - ".github/workflows/worker.yml"
+      - ".github/actions/cloud-board-deploy/**"
   workflow_dispatch:
+  workflow_call:
 
+# Concurrency groups carry the workflow's name: called from release.yml it's "Release", so a release rehearsal on
+# master and a push's checks never cancel each other.
 concurrency:
-  group: worker-${{ github.ref }}
+  group: worker-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
@@ -51,12 +55,28 @@ env:
   WRANGLER_SEND_METRICS: "false"
 
 jobs:
-  check:
-    name: Typecheck, tests on a local Worker, bundle
-    # A release commit only changes the version numbers of what the commit before it was checked with, and its tag
-    # builds everything anyway (release.yml).
-    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
+  board-sql:
+    name: The board's tests on the cloud board's SQLite
+    # The push of a release commit to master is skipped: its tag's Release run calls this workflow and won't publish
+    # unless it passes. (Called from there, the ref is the tag, so this doesn't skip it.)
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: bun test
+        env:
+          WB_TEST_SQL: durable-object
+
+  worker:
+    name: Typecheck, tests on a local Worker, bundle
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -66,10 +86,6 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: worker
       - run: bunx tsc --noEmit -p worker
-      - name: The board's tests on the cloud board's SQLite
-        run: bun test
-        env:
-          WB_TEST_SQL: durable-object
       - name: The cloud board on a local Worker
         run: bun test
         working-directory: worker
@@ -79,27 +95,16 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
-    needs: check
+    # Only when this workflow is run by hand on master: called from release.yml, github.workflow is "Release", and
+    # the release deploys on its own once it has published.
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Cloud board' && github.ref == 'refs/heads/master'
+    needs: [board-sql, worker]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/cloud-board-deploy
         with:
+          api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
-        working-directory: worker
-      - name: The Cloudflare secrets are there
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          missing=""
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
-          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing (see the top of worker.yml)"; exit 1; fi
-      - run: bunx wrangler deploy
-        working-directory: worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

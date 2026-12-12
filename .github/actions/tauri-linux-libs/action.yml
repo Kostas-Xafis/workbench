@@ -1,0 +1,46 @@
+# The Linux libraries the desktop app builds against (WebKitGTK 4.1 and the rest Tauri needs), for app.yml and
+# release.yml. The .deb files apt downloads are kept in the Actions cache, so a run installs them without the Ubuntu
+# mirror: on 0.7.0 the mirror sent them at about 50 KB/s and the release took 26 minutes instead of 6. The cache is
+# per runner image (it changes about once a week) and per package list; apt still downloads anything newer than
+# what the cache has.
+name: Tauri's Linux libraries
+description: Install WebKitGTK 4.1 and the other libraries the desktop app needs, with the downloaded packages cached.
+inputs:
+  extra:
+    description: More packages to install, separated by spaces (the release adds the AppImage tools).
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: The package list
+      id: list
+      shell: bash
+      env:
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        pkgs="libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev $EXTRA"
+        echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
+        echo "hash=$(echo "$pkgs" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-linux}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT" # the runner image, set on GitHub's runners
+    - uses: actions/cache@v4
+      with:
+        path: ~/.apt-debs
+        key: apt-debs-${{ steps.list.outputs.image }}-${{ steps.list.outputs.hash }}
+        restore-keys: apt-debs-
+    - name: Install them
+      shell: bash
+      env:
+        PKGS: ${{ steps.list.outputs.packages }}
+      run: |
+        mkdir -p ~/.apt-debs
+        # The cached packages go where apt looks first; what it still downloads is copied back for the next run.
+        if compgen -G "$HOME/.apt-debs/*.deb" > /dev/null; then sudo cp ~/.apt-debs/*.deb /var/cache/apt/archives/; fi
+        sudo apt-get update -o Acquire::Retries=3
+        # shellcheck disable=SC2086
+        sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 -o APT::Keep-Downloaded-Packages=true $PKGS
+        # Superseded versions are dropped, so the cache doesn't grow with every Ubuntu update.
+        sudo apt-get autoclean -y > /dev/null
+        rm -f ~/.apt-debs/*.deb
+        if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then cp /var/cache/apt/archives/*.deb ~/.apt-debs/; fi
+        echo "$(ls ~/.apt-debs | wc -l) packages kept for the next run ($(du -sh ~/.apt-debs | cut -f1))"

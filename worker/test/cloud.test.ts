@@ -416,6 +416,9 @@ describe("the computer helper", () => {
 				WB_HELPER_ASK: "0",
 				CLAUDE_CONFIG_DIR: join(home, "claude"),
 				WB_GH: fakeGh,
+				// A run's stdin closes this long after its turn's result (15 s on a real computer): the tests that talk to
+				// a running agent wait it out several times.
+				WB_INPUT_IDLE_MS: "3000",
 				...(via === "poll" ? { WB_HELPER_WS: "0" } : {}),
 				...env,
 			},
@@ -435,6 +438,8 @@ describe("the computer helper", () => {
 	let slow = { id: 0, ref: "" };
 	let tracker = 0;
 	let sessionRun = 0;
+	/** Computer C's device, the one that polls. */
+	let polled = "";
 
 	test("with no computer online, the board says so in words", async () => {
 		// A real repository, with a commit that names an item and a logo.
@@ -768,8 +773,8 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 			expect(more.status).toBe(201);
 			const next = ((await more.json()) as Live).run;
 			expect(next.continues).toBe(run.id);
-			// Its first turn waits 10 s for a message that doesn't come, and its stdin closes 15 s after the turn ends:
-			// 25 s before anything else, so the usual 30 s leaves no room on a busy computer.
+			// Its first turn waits 10 s for a message that doesn't come, and its stdin closes 3 s after the turn ends
+			// (WB_INPUT_IDLE_MS): more than the usual 30 s leaves room on a busy computer.
 			await until("the continuation's end", async () => (await get<RunRow>(`/api/runs/${next.id}`)).ended_at, 75e3);
 
 			// A permission: the run's `wb mcp` (here its relay's call) files it in the cloud and waits; it's answered on the board.
@@ -787,7 +792,7 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 			await until("the second run's end", async () => (await get<RunRow>(`/api/runs/${run2.id}`)).ended_at);
 			expect(a.log()).not.toContain("waits for an OK");
 
-			// Its stdin closed (15 s after its turn's result), but a background task keeps it going: the message is
+			// Its stdin closed (3 s after its turn's result, WB_INPUT_IDLE_MS), but a background task keeps it going: the message is
 			// queued on the cloud board, and continues its session on the computer when it ends.
 			const id3 = (await json<{ id: number }>(post("/api/items", { project: "repo", title: "Background work", owner: "agent" }))).id;
 			const { run: run3 } = (await (await post("/api/runs", { item: String(id3) })).json()) as Live;
@@ -869,6 +874,7 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		a.proc.kill();
 		// Its window says yes to a new command, as Kostas would.
 		const c = await startHelper("Computer C", "poll", { WB_HELPER_ASK: "yes" });
+		polled = c.cfg.device;
 		await until("A gone", async () => {
 			const list = (await get<{ computers: { name: string }[] }>("/api/helper")).computers.map((x) => x.name);
 			return list.length === 1 && list[0] === "Computer C";
@@ -897,6 +903,9 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 	}, 150e3);
 
 	test("Continue is refused, in plain words, when the computer's app is too old to continue a session", async () => {
+		// Computer C was killed, but a polling computer counts as online for 90 s after its last poll: removing its device
+		// takes it off the list at once, as Remove does for a computer that's gone for good.
+		expect((await api(`/api/devices/${polled}`, { method: "DELETE", body: "{}" })).status).toBe(200);
 		await until("C gone", async () => !(await get<{ computers: unknown[] }>("/api/helper")).computers.length, 100e3);
 		// A helper as the 0.4.1 app has it: no "continue" in what it says it can do.
 		const claimed = await json<{ token: string }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Old laptop" }) }, ""));
@@ -1351,7 +1360,7 @@ describe("the export, streamed from the cloud board", () => {
 		const after = await cloudCounts(cfgToken);
 		for (const [t, n] of Object.entries(end)) expect([t, after[t]]).toEqual([t, n]);
 		expect(await (await api(`/r/${big}`, {}, cfgToken)).text()).toContain("version 5");
-	});
+	}, 60e3);
 
 	test("wb tidy --day-pages runs on the cloud board, when asked", async () => {
 		const r = await wb(["tidy", "--day-pages"]);

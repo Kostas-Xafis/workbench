@@ -65,7 +65,22 @@ console.log(`committed "Release ${version}" on ${branch} and tagged ${tag}`);
 
 if (push) {
 	await $`git push --atomic origin ${branch} ${tag}`;
-	console.log(`pushed ${branch} and ${tag}: the release build runs at https://github.com/Kostas-Xafis/workbench/actions`);
+	console.log(`pushed ${branch} and ${tag}: the release runs at https://github.com/Kostas-Xafis/workbench/actions`);
+	console.log("it publishes once the checks pass" + (version.includes("-") ? " (a pre-release leaves the cloud board as it is)" : ", then deploys the cloud board"));
+	if (!version.includes("-")) await cloudSecrets();
 } else {
 	console.log(`nothing pushed. To publish: git push --atomic origin ${branch} ${tag}`);
+}
+
+/** The release deploys the cloud board with two repository secrets; say so now when they're missing, rather than leave
+ * phones on the old version. Quiet when `gh` can't tell (not installed, not signed in, no access to secrets). */
+async function cloudSecrets() {
+	const r = await $`gh secret list --json name`.cwd(root).nothrow().quiet();
+	if (r.exitCode !== 0) return;
+	const names = new Set((JSON.parse(r.stdout.toString() || "[]") as { name: string }[]).map((x) => x.name));
+	const missing = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"].filter((n) => !names.has(n));
+	if (missing.length)
+		console.log(
+			`warning: the repository has no ${missing.join(" or ")} secret, so the release can't deploy the cloud board. Deploy it from here: cd worker && bun run deploy`,
+		);
 }
