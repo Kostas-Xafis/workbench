@@ -23,7 +23,7 @@ runs:
         echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
         echo "hash=$(echo "$pkgs" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
         echo "image=${ImageOS:-linux}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT" # the runner image, set on GitHub's runners
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: ~/.apt-debs
         key: apt-debs-${{ steps.list.outputs.image }}-${{ steps.list.outputs.hash }}
