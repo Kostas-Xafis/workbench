@@ -409,8 +409,8 @@ describe("GET /api/jobs and wb jobs", () => {
 		expect(text).toContain("widgets (acme/widgets) — 1 running");
 		expect(text).toMatch(new RegExp(`● Release · Release 0\\.7\\.0 \\(wb-${item.ref}\\) · v0\\.7\\.0  running 4 min · 25% · ends ~\\S+ \\(from past runs\\)`));
 		expect(text).toContain("      Build · Make");
-		expect(text).toMatch(/✗ Server · A change · main {2}failed at \S+ after 2 min/);
-		expect(text).toMatch(/✓ Release · Release 0\.6\.9 · v0\.6\.9 {2}done at \S+ after 10 min/);
+		expect(text).toMatch(/✗ Server · A change · main {2}failed at (\w{3} \d+ )?\d\d:\d\d after 2 min/);
+		expect(text).toMatch(/✓ Release · Release 0\.6\.9 · v0\.6\.9 {2}done at (\w{3} \d+ )?\d\d:\d\d after 10 min/);
 	});
 
 	test("the words with nothing to show, and with limits", () => {
