@@ -51,9 +51,28 @@ function listArg(v: unknown): string[] {
 	}
 	return s ? [s] : [];
 }
-/** "1, 3" → ["1", "3"]; "A; B" → ["A", "B"]; anything else stays one pick. */
-const splitPicks = (s: string) =>
-	/^[\d\s,]+$/.test(s) ? s.split(/[\s,]+/).filter(Boolean) : s.includes(";") ? s.split(";").map((x) => x.trim()).filter(Boolean) : [s.trim()];
+/**
+ * "1, 3" → ["1", "3"]; "A; B" → ["A", "B"]; anything else stays one pick. An option may hold a ";" of its own
+ * ("Home and End jump; double-click selects a word"): text that is an option stays whole, and a joined text is cut
+ * only where the pieces on either side are options, the longest option first.
+ */
+const splitPicks = (s: string, options: string[] = []) => {
+	const t = s.trim();
+	if (/^[\d\s,]+$/.test(t)) return t.split(/[\s,]+/).filter(Boolean);
+	if (!t.includes(";") || options.includes(t)) return [t];
+	// Options by their pieces, however the ";" inside them is spaced.
+	const byPieces = new Map(options.map((o) => [o.split(";").map((x) => x.trim()).join(";"), o]));
+	const parts = t.split(";").map((x) => x.trim());
+	const out: string[] = [];
+	for (let i = 0; i < parts.length; ) {
+		let j = parts.length;
+		while (j > i + 1 && !byPieces.has(parts.slice(i, j).join(";"))) j--;
+		const pick = byPieces.get(parts.slice(i, j).join(";")) ?? parts[i];
+		if (pick) out.push(pick);
+		i = j;
+	}
+	return out;
+};
 
 /* ---------- Deadlines ---------- */
 
@@ -136,7 +155,7 @@ export function cleanAsk(db: Db, patch: ItemPatch, before?: Item): ItemPatch {
 	if (out.recommended !== undefined) {
 		const given = listArg(out.recommended);
 		if (given.length && !options.length) throw new Error("recommended names options: give the decision its options");
-		const clean = [...new Set(given.flatMap(splitPicks).map((r) => asOption(r, "recommended")))];
+		const clean = [...new Set(given.flatMap((g) => splitPicks(g, options)).map((r) => asOption(r, "recommended")))];
 		if (pick === "one" && clean.length > 1) throw new Error('recommend one option, or set pick "many" to let several be ticked');
 		out.recommended = clean.length ? JSON.stringify(clean) : "";
 	}
@@ -145,7 +164,7 @@ export function cleanAsk(db: Db, patch: ItemPatch, before?: Item): ItemPatch {
 		const none = typeof raw === "string" && /^none( of them)?$/i.test(raw.trim());
 		if (kind === "decision" && options.length && pick === "many") {
 			// [] (or "none of them") is a default: nothing gets picked. '' is no default at all.
-			const given = none ? [] : listArg(raw).flatMap(splitPicks);
+			const given = none ? [] : listArg(raw).flatMap((g) => splitPicks(g, options));
 			const empty = !none && !given.length && !(Array.isArray(raw) || String(raw).trim().startsWith("["));
 			out.default_answer = empty ? "" : JSON.stringify([...new Set(given.map((d) => asOption(d, "default")))]);
 		} else if (kind === "decision" && options.length) {
@@ -262,7 +281,7 @@ function readAnswer(i: Item, given: string | string[]): { answer: string; picks?
 	};
 	if (i.pick === "many" && options.length) {
 		const none = !Array.isArray(given) && /^none( of them)?$/i.test(given.trim());
-		const raw = none ? [] : Array.isArray(given) ? given.map(String) : splitPicks(given);
+		const raw = none ? [] : Array.isArray(given) ? given.map(String) : splitPicks(given, options);
 		const mapped = raw.filter((s) => s.trim()).map(option);
 		if (mapped.every(Boolean)) {
 			if (!mapped.length && !none && !Array.isArray(given)) throw new Error("empty answer");

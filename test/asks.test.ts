@@ -157,6 +157,20 @@ describe("pick several", () => {
 		expect(getItem(db, id)!.answer).toBe("None of them");
 		expect(() => addItem(db, { title: "One", project: "demo", kind: "decision", options: ["A", "B"], recommended: ["A", "B"] })).toThrow(/many/);
 	});
+	test('an option with its own ";" stays whole: recommended, default and answer', () => {
+		const db = freshDb();
+		const keys = "Editing: Home and End jump; double-click selects a word";
+		const options = [keys, "Undo", "Undo; redo"];
+		const id = addItem(db, { title: "Editor extras", project: "demo", kind: "decision", pick: "many", options, recommended: [keys, "Undo"], body: BRIEF }, "agent");
+		expect(JSON.parse(getItem(db, id)!.recommended)).toEqual([keys, "Undo"]);
+		// One joined text: cut only between options, the longest first.
+		const a = addItem(db, { title: "Editor extras", project: "demo", kind: "decision", pick: "many", options, default_answer: `${keys}; Undo;redo` }, "kostas");
+		expect(JSON.parse(getItem(db, a)!.default_answer)).toEqual([keys, "Undo; redo"]);
+		answerItem(db, a, `${keys};Undo`);
+		expect(JSON.parse(getItem(db, a)!.picks)).toEqual([keys, "Undo"]);
+		answerItem(db, id, "Undo; redo");
+		expect(JSON.parse(getItem(db, id)!.picks)).toEqual(["Undo; redo"]);
+	});
 });
 
 describe("the cap on open asks", () => {
