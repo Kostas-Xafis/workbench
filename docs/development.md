@@ -78,7 +78,7 @@ bun test -t "round trip"       # tests whose name matches
 
 `test/` has one file per area (`db`, `trackers`, `mcp`, `asks`, `server`, …). `bun run typecheck` covers them too.
 
-- **A fresh board per file:** `test/preload.ts` points `WB_DB`, `WB_BACKUPS`, `WB_PORT` (4401) and `XDG_RUNTIME_DIR` at a temp folder and stops with an error if the database would be anywhere else, so a test can't touch the real board.
+- **A fresh board per file:** `test/preload.ts` points `WB_DB`, `WB_BACKUPS`, `WB_PORT` (a free port, or `WB_TEST_PORT`) and `XDG_RUNTIME_DIR` at a temp folder of the run's own (several runs can share the computer) and stops with an error if the database would be anywhere else, so a test can't touch the real board.
 - **Adding a test:** make `test/<area>.test.ts`, `import { freshDb } from "./helpers"` and call it at the top: a new database with one project, `demo`. Call the functions in `db.ts` and friends directly, or an MCP tool through `mcpHttp` (see `test/mcp.test.ts`). A test that needs the server starts `server.ts` as a subprocess with its own `WB_DB` and `HOME` (see `test/server.test.ts`).
 - **On the cloud board's SQLite:** `WB_TEST_SQL=durable-object bun test` runs every `freshDb()` test through `worker/src/sqlite.ts`. Code that passes the normal run but not this one won't work on the cloud board. `cd worker && bun test` runs the cloud board on a local Worker (port 8797).
 - **Not covered:** the board's page, and anything that runs a shell command or `gh` (tracker refresh, git). Look at those in a browser.

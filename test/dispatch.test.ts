@@ -113,6 +113,15 @@ async function ended(id: number): Promise<Run> {
 	}
 	throw new Error(`run #${id} didn't end`);
 }
+/** What a run wrote to a file, once it has (or 10 s pass): a busy computer can take seconds to start one. */
+async function written(file: string): Promise<string> {
+	for (let n = 0; n < 200; n++) {
+		const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+		if (text) return text;
+		await Bun.sleep(50);
+	}
+	throw new Error(`nothing written to ${file}`);
+}
 /** Ends every run still going, so the next test starts with none. */
 async function clear() {
 	for (const r of pollRuns(db)) await stopRun(db, r.id);
@@ -289,7 +298,8 @@ describe("dispatch", () => {
 		await clear();
 		set({ "agents.command": cmd("FAKE_SLEEP=30") });
 		const r = await startRun(db, task(), here);
-		await Bun.sleep(300);
+		// Until it has said something (on a busy computer that can take a while), so Stop has output to keep.
+		for (let n = 0; n < 200 && !pollRuns(db).find((x) => x.id === r.id)?.tail.includes("→ Bash: git status"); n++) await Bun.sleep(50);
 		const pid = getRun(db, r.id)!.pid;
 		expect(pid).toBeGreaterThan(0);
 		const s = await stopRun(db, r.id);
@@ -633,14 +643,12 @@ describe("watching a run: what the agent said and did", () => {
 		try {
 			await launchRun({
 				id: 999001,
-				tag: "wb-run-env-test",
+				tag: `wb-run-env-test-${process.pid}`,
 				command: `printf '%s|%s|%s|%s|%s' "$WB_ITEM" "$BASH_ENV" "$LD_PRELOAD" "$WB_DB" "$PATH" > ${out}`,
 				cwd: folder,
 				vars: { WB_ITEM: "wb-abcd", BASH_ENV: "/tmp/evil", LD_PRELOAD: "/tmp/evil.so", WB_DB: "/tmp/other.db", PATH: "/nowhere" },
 			});
-			for (let n = 0; n < 50 && !existsSync(out); n++) await Bun.sleep(50);
-			await Bun.sleep(100);
-			const [item, bashEnv, preload, wbDb, path] = readFileSync(out, "utf8").split("|");
+			const [item, bashEnv, preload, wbDb, path] = (await written(out)).split("|");
 			expect(item).toBe("wb-abcd");
 			expect(bashEnv).toBe(process.env.BASH_ENV ?? "");
 			expect(preload).toBe(process.env.LD_PRELOAD ?? "");
@@ -660,14 +668,12 @@ describe("watching a run: what the agent said and did", () => {
 		try {
 			await launchRun({
 				id: 999002,
-				tag: "wb-run-env-host-test",
+				tag: `wb-run-env-host-test-${process.pid}`,
 				command: `printf '%s|%s|%s|%s' "$CLAUDE_CODE_HOST_SESSION_ID" "$CLAUDE_CODE_MESSAGING_TOKEN" "$CLAUDE_AGENT_SDK_VERSION" "$CLAUDE_CONFIG_DIR" > ${out}`,
 				cwd: folder,
 				vars: {},
 			});
-			for (let n = 0; n < 50 && !existsSync(out); n++) await Bun.sleep(50);
-			await Bun.sleep(100);
-			expect(readFileSync(out, "utf8")).toBe(`|||${set.CLAUDE_CONFIG_DIR}`);
+			expect(await written(out)).toBe(`|||${set.CLAUDE_CONFIG_DIR}`);
 		} finally {
 			for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k];
 			else process.env[k] = v;
