@@ -160,8 +160,9 @@ else
 				break;
 			}
 			case "mcp": {
-				const { serveStdio } = await import("./mcp");
-				await serveStdio();
+				// Answered here, or relayed to the cloud board once this computer syncs (relay.ts): it follows the board.
+				const { serveMcp } = await import("./relay");
+				await serveMcp();
 				break;
 			}
 			case "run": {
@@ -208,8 +209,9 @@ else
 				break;
 			}
 			case "serve": {
-				const { serve } = await import("./server");
+				const { exitWhenBoardMoves, serve } = await import("./server");
 				const s = serve({ lan: o.lan });
+				exitWhenBoardMoves(null);
 				console.log(`workbench on http://${s.hostname}:${s.port}`);
 				break;
 			}
