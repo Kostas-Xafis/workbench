@@ -45,7 +45,7 @@ import {
 import { reader, RUN_TIMEOUT_MS, runDue, type Reading } from "../../src/trackers";
 import { autopilotAny, runAutopilot } from "../../src/autopilot";
 import { agentGit, agentsView, landItem, type GitRead } from "../../src/agents";
-import type { CodeLinks, RepoState } from "../../src/git";
+import { codeAsked, codePick, type CodeLinks, type RepoState } from "../../src/git";
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
@@ -332,7 +332,8 @@ export class Helpers {
 
 	/**
 	 * The Agents place's git (agents.ts), for the projects it names (those with finished work on a branch): what the
-	 * page's own git and code polls keep, when that covers them (the board-wide answer, key "", or the one project's),
+	 * page's git poll and the reader's code keep, when that covers them (the board-wide answer, key "", or the one
+	 * project's: GET /api/code reads one item's project under its key),
 	 * else these projects alone, asked under a key of their own. With what isn't known said in words.
 	 */
 	private async gitForAgents(wanted: { slug: string; path: string }[]): Promise<GitRead> {
@@ -559,9 +560,12 @@ export class Helpers {
 				const only = url.searchParams.get("project");
 				return json(await this.cached(`git:${only ?? ""}`, 30e3, "git", { projects: list(only) }, [] as unknown[]));
 			}
+			// Under the project's own key, which the Agents place reads too (gitForAgents).
 			case "/api/code": {
-				const only = url.searchParams.get("project");
-				return json(await this.cached(`code:${only ?? ""}`, 90e3, "code", { projects: list(only) }, {}));
+				const asked = codeAsked(db, url);
+				if ("error" in asked) return json({ error: asked.error }, 404);
+				const { slug, path } = asked.project;
+				return json(codePick(await this.cached<CodeLinks>(`code:${slug}`, 90e3, "code", { projects: [{ slug, path }] }, {}), asked.pick));
 			}
 			case "/api/projects/:slug/logo": {
 				const p = projects(db).find((x) => x.slug === decodeURIComponent(url.pathname.split("/")[3] ?? ""));

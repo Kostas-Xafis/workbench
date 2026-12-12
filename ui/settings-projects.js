@@ -4,7 +4,6 @@ async function afterProjectChange() {
 	redraw();
 	loadItems();
 	loadRepos();
-	loadCode();
 }
 async function saveProject(slug, patch) {
 	try {

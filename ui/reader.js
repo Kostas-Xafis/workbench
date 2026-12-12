@@ -326,11 +326,27 @@ function createReader(host, opts = {}) {
 			scroller.scrollTop = 0;
 		} else r.render();
 		if (item.loading) r.reload();
+		else rdLoadCode(item.ref);
 	};
+	// The item's pull requests and commits (GET /api/code?item=): asked when it's shown and each time it's read again,
+	// kept by ref in state.code for its Code section. Drawn again only when the answer changed (api() gives back the
+	// same object when the board answered 304).
+	async function rdLoadCode(ref) {
+		if (!ref || r.compose) return;
+		try {
+			const got = (await api(`/api/code?item=wb-${encodeURIComponent(ref)}`))[ref];
+			if (!got) return;
+			state.code[ref] = got;
+			if (r.compose || r.item?.ref !== ref || r.codeShown === got) return;
+			r.codeShown = got;
+			r.render();
+		} catch {}
+	}
 	// The item as the server has it now; nothing happens when it hasn't changed (api() gives back the same object).
 	r.reload = async () => {
 		const id = r.item?.id;
 		if (!id || r.compose) return;
+		rdLoadCode(r.item.ref);
 		try {
 			const full = await api(`/api/items/${id}`);
 			if (r.compose || r.item?.id !== id || full === r.full) return;

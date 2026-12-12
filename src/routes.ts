@@ -77,7 +77,7 @@ import { resolveAsk } from "./asks";
 import { fileItem } from "./filing";
 import { setOrder } from "./order";
 import { autopilotStates, runAutopilot, setAutopilot } from "./autopilot";
-import { codeLinksOf, repoStateOf } from "./git";
+import { codeAsked, codeLinksOf, codePick, repoStateOf } from "./git";
 import { candidateFolders, checkFolder, folderState, health } from "./health";
 import { computerFolders, forgetFolders, setHere, setProjectFolder } from "./folders";
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
@@ -1791,9 +1791,9 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		"/api/code": async (req) => {
-			const only = new URL(req.url).searchParams.get("project");
-			const all = await Promise.all(projects(db).filter((p) => (only ? p.slug === only : !p.archived_at)).map(projectCode));
-			return json(Object.assign({}, ...all));
+			const asked = codeAsked(db, new URL(req.url));
+			if ("error" in asked) return json({ error: asked.error }, 404);
+			return json(codePick(await projectCode(asked.project), asked.pick));
 		},
 		"/api/items/:id/notes": {
 			POST: jsonOnly(async (req, srv) => {
