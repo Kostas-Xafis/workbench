@@ -442,17 +442,26 @@ export class Board extends DurableObject<Env> {
 	 * GET /login?ticket=…&next=/: a browser (the desktop app's window, `wb open`) gets a device cookie with a one-time
 	 * ticket that a device made with its token (POST /api/sync/ticket), instead of typing a pairing code. One that
 	 * already has its cookie goes straight on; the ticket is used up either way.
+	 *
+	 * The cookie is SameSite=Strict, so a browser that comes here from elsewhere (the app's own page, a terminal's link)
+	 * doesn't send it: the first visit only moves on to itself, within the board's own site (`here=1`), where the
+	 * cookie is sent. Deciding on the first visit would give the same window a new device at every launch of the app.
 	 */
 	private login(req: Request, url: URL, srv: Server<unknown>, ip: string) {
 		const nextRaw = url.searchParams.get("next") ?? "/";
 		const next = /^\/(?![/\\])/.test(nextRaw) ? nextRaw : "/";
-		// A page that moves on by itself rather than a redirect: the cookie is SameSite=Strict, and a redirect still
-		// counts as the cross-site navigation that brought the browser here (the app's own page, a terminal's link).
-		const go = (headers: Record<string, string> = {}) =>
-			new Response(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${next.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`)}"><title>Workbench</title>`, {
+		// A page that moves on by itself rather than a redirect: a redirect still counts as the cross-site navigation
+		// that brought the browser here.
+		const page = (to: string, headers: Record<string, string> = {}) =>
+			new Response(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${to.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`)}"><title>Workbench</title>`, {
 				headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", ...headers },
 			});
+		const go = (headers: Record<string, string> = {}) => page(next, headers);
 		const ticket = url.searchParams.get("ticket") ?? "";
+		if (ticket && url.searchParams.get("here") !== "1" && !this.host.gate.device(req, srv)) {
+			const again = new URLSearchParams({ ticket, next, here: "1" });
+			return page(`/login?${again}`);
+		}
 		const row = ticket
 			? (this.db.query("DELETE FROM login_tickets WHERE hash = ? AND expires >= ? RETURNING name, person").get(sha256(ticket), Date.now()) as { name: string; person: string } | null)
 			: null;

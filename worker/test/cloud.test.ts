@@ -88,12 +88,29 @@ describe("getting in", () => {
 	test("a login ticket signs a browser in once", async () => {
 		const res = await api("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "App" }) });
 		const { url } = (await res.json()) as { url: string };
-		const first = await fetch(`${url}&next=%2F`, { redirect: "manual" });
+		const ticket = new URL(url).searchParams.get("ticket")!;
+		const count = async () => ((await (await api("/api/devices")).json()) as { devices: unknown[] }).devices.length;
+		const before = await count();
+		// The first visit only moves on to itself, within the board's own site, where a SameSite=Strict cookie is sent.
+		const hop = await fetch(`${url}&next=%2F`, { redirect: "manual" });
+		expect(hop.status).toBe(200);
+		expect(hop.headers.get("set-cookie")).toBeNull();
+		const there = (await hop.text()).match(/url=([^"]+)"/)![1].replace(/&#38;/g, "&");
+		expect(there).toBe(`/login?ticket=${ticket}&next=%2F&here=1`);
+		const first = await fetch(`${BASE}${there}`, { redirect: "manual" });
 		expect(first.status).toBe(200);
-		expect(first.headers.get("set-cookie")).toMatch(/^wb_device=/);
+		const set = first.headers.get("set-cookie")!;
+		expect(set).toMatch(/^wb_device=/);
 		expect(await first.text()).toContain('http-equiv="refresh" content="0; url=/"');
-		const again = await fetch(url, { redirect: "manual" });
+		expect(await count()).toBe(before + 1);
+		const again = await fetch(`${BASE}${there}`, { redirect: "manual" });
 		expect(again.headers.get("location")).toBe("/pair?next=%2F");
+		// The window comes back (the app starts again) with its cookie: the same device, no new one.
+		const next = ((await (await api("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "App" }) })).json()) as { url: string }).url;
+		const back = await fetch(`${next}&here=1`, { redirect: "manual", headers: { cookie: set.split(";")[0] } });
+		expect(back.status).toBe(200);
+		expect(back.headers.get("set-cookie")).toBeNull();
+		expect(await count()).toBe(before + 1);
 		// A page can't make one: it takes the token in a header, and no Origin.
 		expect((await api("/api/sync/ticket", { method: "POST", body: "{}", headers: { origin: BASE } })).status).toBe(403);
 	});
@@ -192,7 +209,7 @@ describe("the board", () => {
 
 		// A login ticket from her device makes a browser of hers.
 		const { url } = (await (await hers("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "Maria's laptop" }) })).json()) as { url: string };
-		expect((await fetch(url, { redirect: "manual" })).headers.get("set-cookie")).toMatch(/^wb_device=/);
+		expect((await fetch(`${url}&here=1`, { redirect: "manual" })).headers.get("set-cookie")).toMatch(/^wb_device=/);
 		const after = (await (await api("/api/devices")).json()) as Info;
 		expect(after.people.find((p) => p.id === maria.id)!.devices.map((d) => d.name).sort()).toEqual(["Maria's laptop", "Maria's phone"]);
 
