@@ -74,6 +74,16 @@ function rdEntry(e) {
 const RD_PROPS = [
 	{ order: 10, html: (i, r) => r.compose ? "" : readerProp("Status", rdSelect("status", STATUSES.map((s) => [s, s]), i.status, "Status")) },
 	{ order: 20, html: (i) => readerProp("Who acts", rdSelect("owner", [["kostas", rdName()], ["agent", "Agent"]], i.owner, "Who acts")) },
+	// Who a person's item waits on, on a board with more than one person (people.ts): the Inbox's queue lists them.
+	{ order: 25, html: (i) => {
+		const people = typeof ib === "object" ? ib.q?.people ?? [] : [];
+		if (i.owner !== "kostas" || people.length < 2) return "";
+		const opts = [...people.map((p) => [p.id, p.name]), ["*", "Anyone"]];
+		const now = i.for_person || "kostas";
+		// Someone no longer on the list (removed since): shown by the name the board gives.
+		if (!opts.some(([v]) => v === now)) opts.push([now, i.for_name || "Someone"]);
+		return readerProp("For", rdSelect("for_person", opts, now, "Who it waits on"));
+	} },
 	{ order: 30, html: (i) => readerProp("Kind", rdSelect("kind", KINDS.map((k) => [k, k]), i.kind, "Kind")) },
 	{ order: 40, html: (i) => readerProp("Priority", rdSelect("priority", RD_PRIORITY, i.priority, "Priority")) },
 	{ order: 50, html: (i) => readerProp("Project", rdSelect("project", state.allProjects.filter((p) => !p.archived_at || p.slug === i.project).map((p) => [p.slug, p.name]), i.project, "Project")) },

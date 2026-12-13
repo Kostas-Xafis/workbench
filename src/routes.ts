@@ -298,8 +298,11 @@ export function boardRoutes(h: BoardHost) {
 		// A paired phone gets its cookie again, so it lasts as long as the phone keeps opening the board.
 		"/": async (req, srv) => {
 			let page = versionedPage(await new Response(h.file("page")).text(), await h.uiVersions());
-			// A member's device: the page knows, to offer only what it may do (ui/core.js MEMBER).
-			if (!who(req, srv).owner) page = page.replace(/<html\b/, '<html data-member="1"');
+			// A member's device: the page knows, to offer only what it may do (ui/core.js MEMBER); and whose it is, so
+			// "needs you" means what waits on them (ui/core.js ME, people.ts waitsOnPerson).
+			const asker = who(req, srv);
+			if (!asker.owner) page = page.replace(/<html\b/, '<html data-member="1"');
+			page = page.replace(/<html\b([^>]*)>/, (_, attrs) => `<html${attrs} data-person="${asker.person.id.replace(/[^a-z0-9]/g, "")}">`);
 			const res = new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
 			const token = gate.token(req);
 			if (token && !loopback(req, srv) && gate.device(req, srv)) res.headers.append("set-cookie", h.cookie(token));
@@ -574,7 +577,8 @@ export function boardRoutes(h: BoardHost) {
 			// `here`: the folder set by hand for the asking computer ('' for none: it finds its own; folders.ts).
 			GET: (req, srv) => {
 				const mine = setHere(db, folderDevice(req, srv));
-				return json(projectsWithCounts(db).map((p) => ({ ...p, here: mine.get(p.slug) ?? "" })));
+				// `mine`: what waits on whoever asks (a member's own asks, not the owner's).
+				return json(projectsWithCounts(db, who(req, srv).person.id).map((p) => ({ ...p, here: mine.get(p.slug) ?? "" })));
 			},
 			// Settings → Projects. A folder decides where git and tracker commands run, so projects change only
 			// from the board's own page on this computer, like data sources (`wb project` runs as you anyway).
@@ -959,9 +963,12 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// Queue mode (queue.ts): what waits on you in the order to go through it, notices after; deferred ones apart.
 		// The queue, and the morning plan's "Start next" (plan.ts) beside it.
-		"/api/queue": (req) => {
-			const project = new URL(req.url).searchParams.get("project") || "";
-			return json({ ...buildQueue(db, { project }), next: nextUp(db, { project }) });
+		// What waits on whoever asks; ?all=1 for everyone's on the board (the Inbox's switch, people.ts).
+		"/api/queue": (req, srv) => {
+			const u = new URL(req.url).searchParams;
+			const project = u.get("project") || "";
+			const person = u.get("all") === "1" ? undefined : who(req, srv).person.id;
+			return json({ ...buildQueue(db, { project, person }), next: nextUp(db, { project }) });
 		},
 		// Out of the queue until {until}: "tomorrow", a date, "in 3 days"; "none" brings it back.
 		"/api/items/:id/defer": {

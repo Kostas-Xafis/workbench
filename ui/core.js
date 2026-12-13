@@ -7,9 +7,14 @@ const MEMBER = document.documentElement.dataset.member === "1";
 const KINDS = ["task", "check", "review", "decision", "setup", "bug", "idea", "notice"];
 const STATUSES = ["todo", "doing", "waiting", "done", "dropped"];
 const OPEN = ["todo", "doing", "waiting"];
-// Waits on you: yours, open, and not a notice (notices are just so you know; asks.ts has the same rule). Every
+// Whose page this is (people.ts): the board says so, <html data-person="…">; "kostas" is the board's owner.
+const ME = document.documentElement.dataset.person || "kostas";
+// For you: a person has it (owner "kostas"), and it waits on you or on anyone (items.for_person: '' the owner, "*"
+// anyone, else a member's id; people.ts waitsOnPerson).
+const forYou = (i) => i.owner === "kostas" && (i.for_person === "*" || (i.for_person ? i.for_person === ME : ME === "kostas"));
+// Waits on you: for you, open, and not a notice (notices are just so you know; asks.ts has the same rule). Every
 // "needs you" count goes by this.
-const needsYou = (i) => i.owner === "kostas" && OPEN.includes(i.status) && i.kind !== "notice";
+const needsYou = (i) => forYou(i) && OPEN.includes(i.status) && i.kind !== "notice";
 // The kinds with their names, in the order lists of them go (Settings → Agents, the setup guide).
 const KIND_NAMES = [["decision", "Decisions"], ["setup", "Setup"], ["check", "Checks"], ["review", "Reviews"],
 	["notice", "Notices"], ["bug", "Bugs"], ["task", "Tasks"], ["idea", "Ideas"]];

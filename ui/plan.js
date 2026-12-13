@@ -42,7 +42,7 @@ const planAuto = (slug) => !!state.allProjects?.find((p) => p.slug === slug)?.au
 
 // The asks that hold up the most agent work: the queue's order, most unblocked first.
 function planUnblock() {
-	const list = (ib.q?.items ?? []).filter((i) => (i.unblocks ?? 0) > 0 && !i.notice);
+	const list = (ib.q?.items ?? []).filter((i) => forYou(i) && (i.unblocks ?? 0) > 0 && !i.notice);
 	return list.map((i, n) => [i, n]).sort((a, b) => b[0].unblocks - a[0].unblocks || a[1] - b[1]).map(([i]) => i).slice(0, PLAN_SHOWN);
 }
 // What Start next would start, and why not more: null where the board doesn't start agents from here.
