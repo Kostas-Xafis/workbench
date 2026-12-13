@@ -1,6 +1,6 @@
 // Jobs (jobs.ts): long work on a computer, reported by `wb job run`, `wb job …`, the MCP tool `job` or the API.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { addItem, getItem, tidy } from "../src/db";
 import {
@@ -223,6 +223,15 @@ describe("running a command", () => {
 		expect(code).toBe(0);
 		expect(s.calls.find(([k]) => k === "update")).toEqual(["update", { note: "step 3/4", progress: 0.75 }]);
 		expect(s.calls.at(-1)).toEqual(["end", { exit_code: 0, note: "finished" }]);
+	});
+	test("it runs in this computer's folder and tells the board the board's path for it", async () => {
+		const s = spy();
+		const here = realpathSync(mkdtempSync(join(process.env.WB_TEST_DIR!, "here-")));
+		const onBoard = "/home/someone-else/Projects/demo"; // another computer's path: it doesn't exist here
+		const code = await runJob(s.rep, { title: "Where", command: ["pwd"], cwd: here, folder: onBoard, by: "agent" }, { stdout: sink, stderr: sink });
+		expect(code).toBe(0);
+		expect(s.calls[0]).toEqual(["start", expect.objectContaining({ cwd: onBoard })]);
+		expect(s.calls.at(-1)).toEqual(["end", { exit_code: 0, note: here }]);
 	});
 	test("a SIGTERM to wb goes on to the command, and the job ends stopped", async () => {
 		const s = spy();

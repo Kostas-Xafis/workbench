@@ -98,7 +98,7 @@ else if (cmd === "job" && args[1] === "run") {
 	// The command runs here and reports to this computer's board (jobrun.ts); wb exits with its code.
 	const { jobRunCommand, localReporter } = await import("./jobrun");
 	try {
-		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: toBoard(process.cwd()), by: author }));
+		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: author }));
 	} catch (e) {
 		die((e as Error).message);
 	}
