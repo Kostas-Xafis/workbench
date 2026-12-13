@@ -67,7 +67,7 @@ import {
 	removeDevice,
 	type PairFor,
 } from "./devices";
-import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setAgentLimits, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setAgentLimits, setGuest, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
 import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
@@ -308,7 +308,7 @@ export function boardRoutes(h: BoardHost) {
 			// A member's device: the page knows, to offer only what it may do (ui/core.js MEMBER); and whose it is, so
 			// "needs you" means what waits on them (ui/core.js ME, people.ts waitsOnPerson).
 			const asker = who(req, srv);
-			if (!asker.owner) page = page.replace(/<html\b/, '<html data-member="1"');
+			if (!asker.owner) page = page.replace(/<html\b/, `<html data-member="1"${asker.guest ? ' data-guest="1"' : ""}`);
 			page = page.replace(/<html\b([^>]*)>/, (_, attrs) => `<html${attrs} data-person="${asker.person.id.replace(/[^a-z0-9]/g, "")}">`);
 			const res = new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
 			const token = gate.token(req);
@@ -575,8 +575,10 @@ export function boardRoutes(h: BoardHost) {
 				const no = refuseMember(req, srv);
 				if (no) return no;
 				try {
-					const { name } = await req.json();
-					renamePerson(db, req.params.id, name);
+					// { name }, or { guest: true | false }: reads and comments only, or a member again.
+					const { name, guest } = await req.json();
+					if (typeof guest === "boolean") setGuest(db, req.params.id, guest);
+					if (name !== undefined) renamePerson(db, req.params.id, name);
 					return json(devicesInfo(req, srv));
 				} catch (e) {
 					return fail(e);

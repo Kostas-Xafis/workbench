@@ -95,7 +95,7 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
-import { MemberView } from "./access";
+import { guestRefusal, MemberView } from "./access";
 import { forName, OWNER_ID, ownerOnly, visibleProjects } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
@@ -250,6 +250,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb devices                       phones paired with the board, and when each was last seen
   wb people                        who is on the board, each with their devices and what they see
   wb people give|take <person> <org>   a member sees an organization's projects, or no longer (the owner sees all)
+  wb people guest|member <person>   a guest reads and adds notes only; a member does the rest but what's yours
   wb people limits <person> [--at-once N] [--per-day N] [--cost DOLLARS]   a member's own agent limits (board
                                    for the board's, which is also the most); their runs count apart from yours
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
@@ -356,6 +357,8 @@ export function cliHelpers(ctx: CliCtx): {
 }
 
 /** What a member's computer may run (cli.ts on the cloud board, scoped to the projects they see). */
+/** What a guest's wb runs: it reads, and adds notes (access.ts). */
+export const GUEST_COMMANDS = new Set(["ls", "show", "note", "projects", "guide"]);
 export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "take", "projects", "guide"]);
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
@@ -609,6 +612,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 	try {
 		// A member's computer (people.ts, access.ts): the commands on items of the projects they see, and no others.
 		if (view) {
+			if (given.who!.guest && !GUEST_COMMANDS.has(cmd)) die(`${guestRefusal(db)} Here: ${[...GUEST_COMMANDS].join(", ")}`);
 			if (!MEMBER_COMMANDS.has(cmd)) die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
 			// Every option that names something: a project, a goal by number, an item (--on, --not-on and --blocks are
 			// looked up through refIds, which does the same).
@@ -1305,6 +1309,13 @@ export async function runCli(given: CliCtx): Promise<number> {
 					(sub === "give" ? giveOrg : takeOrg)(db, p.id, org.slug);
 					const now = orgsOf(db, p.id);
 					out(`${p.name} sees ${now.length ? now.join(", ") : "nothing (no organization)"}`);
+				} else if (sub === "guest" || sub === "member") {
+					// A guest reads and adds notes; a member does everything but what's the owner's.
+					const { setGuest } = await import("./people");
+					const p = findPerson(db, args[2]);
+					if (!p) die(`usage: wb people ${sub} <person>`);
+					setGuest(db, p.id, sub === "guest");
+					out(sub === "guest" ? `${p.name} is a guest: reads and adds notes` : `${p.name} is a member`);
 				} else if (sub === "limits") {
 					// A member's own agent limits ("board": the board's), never above Settings → Agents.
 					const { agentLimitsOf, setAgentLimits } = await import("./people");

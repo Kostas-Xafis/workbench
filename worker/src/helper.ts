@@ -52,6 +52,7 @@ import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, ty
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
 import { askerOf, OWNER_ID, type Asker } from "../../src/people";
+import { guestRefusal } from "../../src/access";
 import type { Device } from "../../src/devices";
 
 type RouteCtx = { device: { id: string; name: string } | null; who?: Asker };
@@ -553,7 +554,11 @@ export class Helpers {
 		const refuse = (error: string, status = 403) => json({ error }, status);
 		switch (pattern) {
 			case "/api/runs": {
-				if (req.method === "GET" && !url.searchParams.get("item")) return json(await this.runsPanel(c.device?.name ?? "", c.who && !c.who.owner ? c.who.person.id : ""));
+				if (req.method === "GET" && !url.searchParams.get("item")) {
+					// A guest starts none: the panel says why (access.ts).
+					if (c.who?.guest) return json({ ...(await runsInfo(db, { where: "local", label: c.device?.name ?? "" })), member_start: { allowed: false, why: guestRefusal(db) } });
+					return json(await this.runsPanel(c.device?.name ?? "", c.who && !c.who.owner ? c.who.person.id : ""));
+				}
 				if (!post) return null;
 				if (!c.boardOnly) return refuse("agents start only from the board's own page or a tool with this board's token");
 				// A member's run goes to one of their own computers (runner); the owner's to the owner's.
@@ -605,7 +610,8 @@ export class Helpers {
 					const member = c.who && !c.who.owner ? c.who.person.id : "";
 					const view = await agentsView(db, { project: url.searchParams.get("project") || "*", since: url.searchParams.get("since") || undefined }, c.boardOnly ? { where: "local", label: name, ...memberBy(c) } : null);
 					// A member's agents run on their own computers; the owner's on the owner's.
-					if (!(member ? this.helpers().some((h) => h.person === member) : this.online().length))
+					if (c.who?.guest) view.start = { allowed: false, why: guestRefusal(db) };
+					else if (!(member ? this.helpers().some((h) => h.person === member) : this.online().length))
 						view.start = { allowed: false, why: view.start.why || (member ? "None of your computers is online to run agents. Open the Workbench app on yours." : NO_COMPUTER_AGENTS) };
 					return json(view);
 				} catch (e) {
@@ -881,6 +887,9 @@ export class Helpers {
 		// A member's computer runs only their own agents: it connects, polls and reports, and lists only its own.
 		const member = this.personOf(device.id) !== OWNER_ID;
 		if (member && !["ws", "poll", "call", ""].includes(what)) return json({ error: "only the board's owner's computers do that" }, 403);
+		// A guest starts no agents, so their computer runs none.
+		if (member && this.db.query("SELECT 1 FROM people p JOIN devices d ON d.person = p.id WHERE d.id = ? AND p.guest = 1").get(device.id))
+			return json({ error: guestRefusal(this.db) }, 403);
 		if (what === "ws") {
 			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "this is a WebSocket" }, 426);
 			const pair = new WebSocketPair();

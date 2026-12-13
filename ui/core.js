@@ -4,6 +4,8 @@ const CLOUD = document.documentElement.dataset.cloud === "1";
 // A member's device (people.ts): the board says so on its page, <html data-member="1">. It sees only the projects of
 // the organizations its person is given; what only the owner may do isn't offered (the board refuses it anyway).
 const MEMBER = document.documentElement.dataset.member === "1";
+/** A guest (people.ts): reads and adds notes, nothing else; the board says why when anything else is tried. */
+const GUEST = document.documentElement.dataset.guest === "1";
 const KINDS = ["task", "check", "review", "decision", "setup", "bug", "idea", "notice"];
 const STATUSES = ["todo", "doing", "waiting", "done", "dropped"];
 const OPEN = ["todo", "doing", "waiting"];

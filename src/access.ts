@@ -23,6 +23,7 @@
  */
 import { resolveItem, type Db, type SearchScope } from "./db";
 import { ownerOnly, type Asker } from "./people";
+import { yourName } from "./settings";
 import { maskedPath } from "./folders";
 
 /** What an id in a route's path is: the thing it is looked up as, to find its project. */
@@ -40,6 +41,8 @@ export type Rule = {
 	out?: Out;
 	/** scoped: the body and the answer are a page's own data (a report's saved inputs), taken and given as they are. */
 	raw?: true;
+	/** A write a guest may make too (they read and comment, nothing else). */
+	guest?: true;
 };
 
 const S = (more: Omit<Rule, "cls"> = {}): Rule => ({ cls: "scoped", ...more });
@@ -92,7 +95,7 @@ export const ACCESS: Record<string, Rule> = {
 	"POST /api/items/:id/take": S({ id: "item", body: "optional" }),
 	"DELETE /api/items/:id/take": S({ id: "item" }),
 	"POST /api/items/:id/give-back": S({ id: "item" }),
-	"POST /api/items/:id/notes": S({ id: "item" }),
+	"POST /api/items/:id/notes": S({ id: "item", guest: true }),
 	"POST /api/items/:id/images": S({ id: "item" }),
 	"GET /api/items/:id/check": S({ id: "item" }),
 	"PUT /api/items/:id/check/steps/:n": S({ id: "item" }),
@@ -248,7 +251,8 @@ export const CLOUD_PATHS: Record<string, Rule> = {
 	// A ticket makes a browser of the same person's (board.ts login).
 	"POST /api/sync/ticket": M(),
 	// `wb` from a computer: cli.ts runs a member's commands in their scope (memberCli).
-	"POST /api/sync/cli": S(),
+	// A guest's wb runs only what reads, and notes (cli.ts GUEST_COMMANDS).
+	"POST /api/sync/cli": S({ guest: true }),
 	// Their own device's notifications (worker/src/push.ts); what's sent to it is sifted there.
 	"GET /api/push": M(),
 	"POST /api/push/subscribe": M(),
@@ -549,7 +553,7 @@ export class MemberView {
 			return {
 				on: !!own,
 				allowed: !!own?.allowed,
-				why: own ? String(own.why ?? "") : "Agents are started by the board's owner.",
+				why: own ? String(own.why ?? "") : a.guest ? guestRefusal(this.db) : "Agents are started by the board's owner.",
 				limited: false,
 				desktop: false,
 				running: (r.active ?? []).length,
@@ -619,6 +623,10 @@ const json = (data: unknown, status: number) => Response.json(data, { status, he
 export const NOT_FOUND = "not found";
 const refused = (db: Db, a: Asker) => json({ error: ownerOnly(db, a, "do this here") }, 403);
 
+/** Why a guest can't: they read and comment. The page shows it as it is. */
+export const guestRefusal = (db: Db) =>
+	`Guests read and add notes. To answer, start agents, merge or change things, ask ${yourName(db) || "the board's owner"} to make you a member.`;
+
 /**
  * Runs a request's handler as the asker may: the owner's at once; a member's by its rule (refused when it has none or
  * it's the owner's; ids, queries and bodies checked through their projects; answers sifted). `run` may answer null
@@ -634,6 +642,8 @@ export async function guarded(
 ): Promise<Response | null> {
 	if (a.owner) return run();
 	if (!rule || rule.cls === "owner") return refused(db, a);
+	// A guest writes notes and nothing else of the board's (their own devices and notifications are theirs).
+	if (a.guest && rule.cls === "scoped" && !rule.guest && req.method !== "GET" && req.method !== "HEAD") return json({ error: guestRefusal(db) }, 403);
 	// What the request said itself: an error may name it back (access.ts MemberView.error).
 	const given = `${decodeURIComponent(new URL(req.url).pathname + new URL(req.url).search)} ${req.method !== "GET" && req.method !== "HEAD" ? await req.clone().text().catch(() => "") : ""}`;
 	if (rule.cls === "scoped") {

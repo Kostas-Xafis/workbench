@@ -141,8 +141,8 @@ function phPerson(info, p) {
 			<div class="ph-dev-act">${move}${rm}</div></div>`;
 	};
 	const n = p.devices.length;
-	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>${CLOUD ? `<button type="button" class="ghost sm" data-phones="limits" data-person="${esc(p.id)}">Agent limits</button>` : ""}`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
-	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
+	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>${CLOUD && !p.guest ? `<button type="button" class="ghost sm" data-phones="limits" data-person="${esc(p.id)}">Agent limits</button>` : ""}<button type="button" class="ghost sm" data-phones="guest" data-person="${esc(p.id)}">${p.guest ? "Make a member" : "Make a guest"}</button>`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
+	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : p.guest ? "Guest: reads and adds notes · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
 		<small class="ph-sees">${phSees(p)}</small>
 		${p.devices.map(dev).join("")}</div>`;
 }
@@ -251,6 +251,15 @@ $("#settings-view").addEventListener("click", async (e) => {
 			const orgs = p && (await askOrgs(b, { text: `What ${p.name} sees`, chosen: p.orgs }));
 			if (!orgs) return;
 			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/orgs`, { method: "PUT", body: JSON.stringify({ orgs }) });
+			toast("Saved");
+		} else if (act === "guest") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			if (!p) return;
+			const text = p.guest
+				? `Make ${p.name} a member? They can answer, add and change items, and start agents on their own computers.`
+				: `Make ${p.name} a guest? They keep reading what they see and adding notes, and can't answer, change items, start agents or merge.`;
+			if (!(await confirmIn(b, { text, yes: p.guest ? "Make a member" : "Make a guest" }))) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}`, { method: "PATCH", body: JSON.stringify({ guest: !p.guest }) });
 			toast("Saved");
 		} else if (act === "limits") {
 			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
