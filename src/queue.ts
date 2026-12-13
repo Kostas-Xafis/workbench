@@ -18,6 +18,7 @@ import { addNote, getItem, listItems, updateItem, type Db, type Item } from "./d
 import { needsKostas, sqlTime } from "./asks";
 import { itemGoals, type ItemGoal } from "./goals";
 import { titleMatcher } from "./rulings";
+import { forName, listPeople, UNKNOWN_PERSON } from "./people";
 
 /** Deadlines this close count as coming soon. */
 export const SOON_DAYS = 3;
@@ -107,6 +108,8 @@ export type QueueGroup = {
 };
 /** An item without its brief (GET /api/items/:id has it, with the notes and pictures): the summary instead. */
 export type QueueEntry = Omit<Item, "body"> & {
+	/** Who it waits on, by name (people.ts forName). */
+	for_name: string;
 	summary: string;
 	more: boolean;
 	/** A check's steps; [] otherwise. */
@@ -122,6 +125,12 @@ export type Queue = {
 	/** How many asks (waiting on Kostas) and notices are in `items`. */
 	asks: number;
 	notices: number;
+	/** Whether the board has more than one person: the Inbox offers its switch to everyone's then. */
+	team: boolean;
+	/** Everyone on the board, the owner ("kostas") first, when there's more than one: who an ask can be for. */
+	people: { id: string; name: string }[];
+	/** Whose: one person's id (what waits on them, and on anyone), or null for everyone's. */
+	person: string | null;
 	/** Out of the queue for now, soonest back first. */
 	deferred: { id: number; ref: string; title: string; kind: string; project: string; until: string }[];
 };
@@ -185,10 +194,13 @@ export function groupSimilar<T extends Item>(db: Db, ordered: T[]): (T & { group
 	return out;
 }
 
-/** Kostas's queue for a project ('' = every active one): the asks in order, then the notices, deferred ones apart. */
-export function buildQueue(db: Db, { project = "", now = new Date() }: { project?: string; now?: Date } = {}): Queue {
+/**
+ * The queue for a project ('' = every active one): the asks in order, then the notices, deferred ones apart. `person`
+ * (an id): only what waits on them (people.ts waitsOnPerson); none: what waits on anyone on the board.
+ */
+export function buildQueue(db: Db, { project = "", now = new Date(), person }: { project?: string; now?: Date; person?: string } = {}): Queue {
 	const live = new Set((db.query("SELECT slug FROM projects WHERE archived_at IS NULL").all() as { slug: string }[]).map((p) => p.slug));
-	const open = listItems(db, { ...(project ? { project } : {}), owner: "kostas", status: OPEN as Item["status"][] }).filter(
+	const open = listItems(db, { ...(project ? { project } : {}), owner: "kostas", status: OPEN as Item["status"][], ...(person !== undefined ? { for: person } : {}) }).filter(
 		(i) => project || live.has(i.project),
 	);
 	const goals = itemGoals(db, project || undefined);
@@ -198,8 +210,11 @@ export function buildQueue(db: Db, { project = "", now = new Date() }: { project
 	const ready = open.filter((i) => !later(i)).map((i) => ({ ...i, goal: goals.get(i.ref) ?? null }));
 	const asks = groupSimilar(db, ready.filter(needsKostas).sort(order));
 	const notices = groupSimilar(db, ready.filter((i) => i.kind === "notice").sort(order));
+	const names = new Map<string, string>();
+	const nameOf = (f: string) => names.get(f) ?? (names.set(f, forName(db, f)), names.get(f)!);
 	const entry = ({ body, ...i }: Ordered & { group: QueueGroup | null }): QueueEntry => ({
 		...i,
+		for_name: nameOf(i.for_person),
 		...briefOpening(body),
 		steps: i.kind === "check" ? checkSteps(body) : [],
 		notice: i.kind === "notice",
@@ -208,7 +223,10 @@ export function buildQueue(db: Db, { project = "", now = new Date() }: { project
 		.filter(later)
 		.sort((a, b) => a.deferred_until!.localeCompare(b.deferred_until!) || a.id - b.id)
 		.map((i) => ({ id: i.id, ref: i.ref, title: i.title, kind: i.kind, project: i.project, until: i.deferred_until! }));
-	return { project, items: [...asks, ...notices].map(entry), asks: asks.length, notices: notices.length, deferred };
+	const everyone = listPeople(db).filter((p) => p.name !== UNKNOWN_PERSON);
+	const team = everyone.length > 1;
+	const people = team ? everyone.map(({ id, name }) => ({ id, name })) : [];
+	return { project, items: [...asks, ...notices].map(entry), asks: asks.length, notices: notices.length, team, people, person: person ?? null, deferred };
 }
 
 /* ---------- Deferring ---------- */

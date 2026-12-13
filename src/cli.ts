@@ -95,7 +95,7 @@ import {
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
 import { MemberView } from "./access";
-import { ownerOnly, visibleProjects } from "./people";
+import { forName, OWNER_ID, ownerOnly, visibleProjects } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns, githubText } from "./ghruns";
@@ -117,7 +117,7 @@ export const help = (
 Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an old number.
 
   wb ls [--mine | --agents] [--all] [--project P] [--kind K] [-q text]
-                                   open items (--all includes done); --mine = what waits on ${name}
+                                   open items (--all includes done); --mine = what waits on you (yours and anyone's)
                                    (notices, which don't wait, are counted after it: --kind notice lists them)
                                    ⚠ marks stale agent work (doing a day with no sign of life, waiting 7+ days)
   wb order <ref> [--before <ref> | --after <ref> | --top | --bottom]
@@ -254,6 +254,8 @@ Options for add/edit:
   --kind task|check|review|decision|setup|bug|idea|notice   (default task)
   --owner kostas|agent       who has to act (kostas = ${name}). Without it, by kind:
                              ${ownerDefaultsText(db)}
+  --for NAME                 who it waits on, when ${name} isn't the one: someone on the board (wb people),
+                             or anyone (whoever looks first; one answer closes it for all)
   --project P                default: the project whose path contains the current folder
   --area A  --p 1|2|3  --body "markdown"  --branch B  --session S  --source "file:line"
   --goal G                   the goal it serves: its number (wb goals) or exact title; --goal none takes it off
@@ -394,6 +396,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 		if (o.title) patch.title = o.title;
 		if (o.kind) patch.kind = o.kind as Item["kind"];
 		if (o.owner) patch.owner = o.owner as Item["owner"];
+		if (o.for !== undefined) patch.for_person = o.for;
 		if (o.project) patch.project = o.project;
 		if (o.area) patch.area = o.area;
 		if (o.p) patch.priority = Number(o.p);
@@ -442,7 +445,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 			who,
 			KIND_MARK[i.kind].padEnd(6),
 			showProject ? i.project.padEnd(12) : "",
-			`${status}${i.title}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
+			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
 			where ? ` ${where}` : "",
 			i.stale ? ` ⚠ ${staleLabel(i.stale)}` : "",
 		]
@@ -466,7 +469,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 		const i = getItem(db, id)!;
 		out(`wb-${i.ref}  ${i.title}`);
 		out(
-			`${i.project} · ${i.kind} · for ${i.owner === "kostas" ? yourName(db) : "an agent"} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
+			`${i.project} · ${i.kind} · for ${i.owner === "kostas" ? forName(db, i.for_person) : "an agent"} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
 		);
 		// A member wrote or changed it, or what it waits on: an agent reads it as their request (people.ts).
 		const member = memberWrote(db, id);
@@ -642,6 +645,8 @@ export async function runCli(given: CliCtx): Promise<number> {
 				let items = listItems(db, {
 					project,
 					owner: o.mine ? "kostas" : o.agents ? "agent" : undefined,
+					// --mine: what waits on whoever runs it (theirs, and anyone's).
+					...(o.mine ? { for: given.who?.person.id ?? OWNER_ID } : {}),
 					kind: o.kind as Item["kind"],
 					status,
 					q: o.q,

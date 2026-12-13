@@ -11,7 +11,7 @@ import { createSettingsTable, getSetting, ownerFor } from "./settings";
 import { createTables as createTrackerTables } from "./trackers";
 import { backfillRulings, createTables as createRulingTables, draftRuling, listRulings } from "./rulings";
 import { createDeviceTables } from "./devices";
-import { createPeopleTables } from "./people";
+import { createPeopleTables, FOR_PERSON_SQL, forName, forPersonValue } from "./people";
 import { createRunTables, desktopLink } from "./dispatch";
 import { createJobTables, KEEP_DAYS as JOB_KEEP_DAYS } from "./jobs";
 import { createLiveTables } from "./live";
@@ -80,6 +80,10 @@ export type Item = {
 	desktop?: string;
 	/** How many waiting items this open one holds up, and how many items it waits on (listItems and getItem; see links.ts). */
 	unblocks?: number;
+	/** Who it waits on while a person has it (people.ts): '' the owner, '*' anyone, else a member's id. */
+	for_person: string;
+	/** That person by name, "anyone" or the owner's name (getItem). */
+	for_name?: string;
 	/** A member who wrote or changed it ('' = nobody but the owner and agents): agents wait for the owner's OK. */
 	member_touched?: string;
 	waiting_on?: number;
@@ -196,6 +200,8 @@ export function createSchema(db: Db) {
 	if (!itemCols.includes("agent_model")) db.run("ALTER TABLE items ADD COLUMN agent_model TEXT");
 	if (!itemCols.includes("agent_effort")) db.run("ALTER TABLE items ADD COLUMN agent_effort TEXT");
 	if (!itemCols.includes("agent_mode")) db.run("ALTER TABLE items ADD COLUMN agent_mode TEXT");
+	// Who an item a person has waits on (people.ts ANYONE, forPersonValue): '' = the owner, as every item before.
+	if (!itemCols.includes("for_person")) db.run("ALTER TABLE items ADD COLUMN for_person TEXT NOT NULL DEFAULT ''");
 	const linkCols = (db.query("PRAGMA table_info(links)").all() as { name: string }[]).map((c) => c.name);
 	if (!linkCols.includes("icon_url")) {
 		db.run("ALTER TABLE links ADD COLUMN icon_url TEXT NOT NULL DEFAULT ''");
@@ -395,6 +401,7 @@ const EDITABLE = [
 	"pick",
 	"recommended",
 	"picks",
+	"for_person",
 ] as const;
 /** `options` may also be given as a list; so may `recommended`, `default_answer` and `picks` (cleanAsk in asks.ts). */
 export type ItemPatch = Partial<Omit<Pick<Item, (typeof EDITABLE)[number]>, "options" | "recommended" | "default_answer" | "picks">> & {
@@ -438,17 +445,21 @@ export function projects(db: Db): Project[] {
 	return db.query(`SELECT * FROM projects ${PROJECT_ORDER}`).all() as Project[];
 }
 
-/** Projects with their open items: `mine` waits on Kostas (notices don't wait: they're `notices`), `open` is all of them. */
-export function projectsWithCounts(db: Db): (Project & { mine: number; notices: number; open: number })[] {
+/**
+ * Projects with their open items: `mine` waits on `person` (an id, the owner by default; notices don't wait: they're
+ * `notices`), `open` is all of them.
+ */
+export function projectsWithCounts(db: Db, person = "kostas"): (Project & { mine: number; notices: number; open: number })[] {
+	const forThem = `i.owner = 'kostas' AND ${FOR_PERSON_SQL}`;
 	return db
 		.query(
 			`SELECT p.*,
-				(SELECT COUNT(*) FROM items i WHERE i.project = p.slug AND i.owner = 'kostas' AND i.kind != 'notice' AND i.status IN ('todo', 'doing', 'waiting')) AS mine,
-				(SELECT COUNT(*) FROM items i WHERE i.project = p.slug AND i.owner = 'kostas' AND i.kind = 'notice' AND i.status IN ('todo', 'doing', 'waiting')) AS notices,
+				(SELECT COUNT(*) FROM items i WHERE i.project = p.slug AND ${forThem} AND i.kind != 'notice' AND i.status IN ('todo', 'doing', 'waiting')) AS mine,
+				(SELECT COUNT(*) FROM items i WHERE i.project = p.slug AND ${forThem} AND i.kind = 'notice' AND i.status IN ('todo', 'doing', 'waiting')) AS notices,
 				(SELECT COUNT(*) FROM items i WHERE i.project = p.slug AND i.status IN ('todo', 'doing', 'waiting')) AS open
 			FROM projects p ${PROJECT_ORDER}`,
 		)
-		.all() as (Project & { mine: number; notices: number; open: number })[];
+		.all({ person }) as (Project & { mine: number; notices: number; open: number })[];
 }
 
 export const PROJECT_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -551,7 +562,8 @@ export function projectForPath(db: Db, dir: string): Project | undefined {
 }
 
 /** `goal`: a goal's id, or "none" for items that serve no goal. */
-export type ItemFilter = { project?: string; owner?: Owner; status?: Status[]; kind?: Kind; q?: string; goal?: number | "none" };
+/** `for`: only what a person has and waits on that person (an id; people.ts waitsOnPerson). */
+export type ItemFilter = { project?: string; owner?: Owner; status?: Status[]; kind?: Kind; q?: string; goal?: number | "none"; for?: string };
 
 export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	const where: string[] = [];
@@ -563,6 +575,10 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	if (f.owner) {
 		where.push("owner = $owner");
 		args.owner = f.owner;
+	}
+	if (f.for !== undefined) {
+		where.push(`owner = 'kostas' AND ${FOR_PERSON_SQL}`);
+		args.person = f.for;
 	}
 	if (f.kind) {
 		where.push("kind = $kind");
@@ -597,7 +613,10 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	);
 	const now = Date.now();
 	const runs = liveRunItems(db);
+	const names = new Map<string, string>();
 	for (const i of items) {
+		// Who a person's item waits on, by name, when it isn't the owner (people.ts).
+		if (i.for_person) i.for_name = names.get(i.for_person) ?? (names.set(i.for_person, forName(db, i.for_person)), names.get(i.for_person));
 		lifeOf(i, last.get(i.id), runs.has(i.id), now);
 		if (i.session && desktopLink(i.session)) i.desktop = desktopLink(i.session);
 	}
@@ -615,7 +634,7 @@ export function getItem(
 	const images = itemImages(db, id);
 	const desktop = item.session ? desktopLink(item.session) : "";
 	lifeOf(item, notes.at(-1)?.at, liveRunItems(db).has(id));
-	return { ...item, ...(desktop ? { desktop } : {}), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
+	return { ...item, ...(desktop ? { desktop } : {}), for_name: forName(db, item.for_person), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
 }
 
 /**
@@ -655,6 +674,7 @@ export function addItem(db: Db, item: ItemPatch & { title: string; project: stri
 	validate(item);
 	// Nobody said who acts: the board's setting for the kind (Settings → Agents).
 	item.owner ||= ownerFor(db, item.kind || "task");
+	if (item.for_person !== undefined) item.for_person = forPersonValue(db, item.for_person);
 	if (item.goal_id != null) checkItemGoal(db, item.project, item.goal_id);
 	item = { ...item, ...cleanAsk(db, item) };
 	const fields = EDITABLE.filter((k) => item[k] !== undefined);
@@ -688,6 +708,7 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 		patch = { ...patch, goal_id: null };
 	if (patch.goal_id != null && patch.goal_id !== before.goal_id) checkItemGoal(db, patch.project ?? before.project, patch.goal_id);
 	patch = cleanAsk(db, patch, before);
+	if (patch.for_person !== undefined) patch = { ...patch, for_person: forPersonValue(db, patch.for_person) };
 	const fields = EDITABLE.filter((k) => patch[k] !== undefined && patch[k] !== before[k]);
 	if (!fields.length) {
 		if (note.trim()) addNote(db, id, note.trim(), author);
@@ -707,6 +728,7 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 				? `goal: ${goalTitle(db, before.goal_id) || "—"} → ${goalTitle(db, patch.goal_id) || "—"}`
 				: `${k}: ${before[k] || "—"} → ${patch[k] || "—"}`,
 		);
+	if (fields.includes("for_person")) changes.push(`for: ${forName(db, before.for_person)} → ${forName(db, patch.for_person)}`);
 	if (fields.includes("body")) changes.push("body edited");
 	if (fields.includes("options")) changes.push(`options: ${itemOptions(patch as Item).join(" | ") || "—"}`);
 	changes.push(...askChanges(before, patch as Partial<Item>, fields));
@@ -724,7 +746,7 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 }
 
 // Changes said in words rather than as "field: old → new" (the ask fields: askChanges in asks.ts).
-const SAID_APART = new Set<string>(["body", "options", "default_answer", "decide_by", "pick", "recommended", "picks"]);
+const SAID_APART = new Set<string>(["body", "options", "default_answer", "decide_by", "pick", "recommended", "picks", "for_person"]);
 
 /**
  * Every write to an item leaves a line in its history, here, signed by who wrote it: filing it (addItem), any change

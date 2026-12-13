@@ -25,6 +25,9 @@ const ib = {
 	q: null, agents: null, since: 0, loaded: false,
 	tab: IB_TABS.some(([k]) => k === localGet("inbox.tab")) ? localGet("inbox.tab") : "answer",
 	project: localGet("inbox.project") || "",
+	// Whose asks: yours (and anyone's), or everyone's on the board. The switch shows once the board has more than
+	// one person (GET /api/queue?all=1, people.ts).
+	who: localGet("inbox.who") === "all" ? "all" : "mine",
 	focus: false,
 	// The selected item, and where it was in the list: when it leaves, the one that takes its place is selected.
 	sel: null, selAt: 0,
@@ -122,7 +125,7 @@ function inboxSince() {
 // waits on you: at the start, after anything is answered (hooks.settled), and when the projects' own counts moved.
 async function inboxLoad() {
 	try {
-		const q = await api("/api/queue");
+		const q = await api(`/api/queue${ib.who === "all" ? "?all=1" : ""}`);
 		// A visit counts only while the Inbox shows; elsewhere the stamp stays as it was.
 		const since = ibOn() ? inboxSince() : ib.since || Number(localGet("inbox.since")) || hourBefore(86400e3);
 		// A look after a while away unfolds the morning plan (plan.js).
@@ -159,6 +162,8 @@ function inboxCount() {
 	ibByProject.clear();
 	let n = 0;
 	for (const i of ib.q?.items ?? []) {
+		// Everyone's asks may show, but the counts are what waits on you.
+		if (!forYou(i)) continue;
 		const c = ibByProject.get(i.project) ?? { mine: 0, look: 0 };
 		if (ibTabOf(i) === "look") c.look++; else { c.mine++; if (inGroup(i.project)) n++; }
 		ibByProject.set(i.project, c);
@@ -181,8 +186,11 @@ function ibHeadHtml() {
 	const slugs = [...counts.keys()].sort((a, b) => ((order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) || a.localeCompare(b));
 	const chip = (slug, label, n) => `<button type="button" class="ib-chip" data-ib-project="${esc(slug)}" aria-pressed="${ib.project === slug}">${esc(label)}${n !== null ? `<i>${n}</i>` : ""}</button>`;
 	const chips = slugs.length > 1 || ib.project ? `<div class="ib-chips" role="group" aria-label="Project">${chip("", "All", null)}${slugs.map((s) => chip(s, projectName(s), counts.get(s))).join("")}</div>` : "";
+	// Yours or everyone's, on a board with more than one person.
+	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
+	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Whose asks">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
 	// "Since you were away" in one line, or the morning plan after a while away (plan.js).
-	return `${planHtml()}${chips}`;
+	return `${planHtml()}${who}${chips}`;
 }
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
@@ -212,10 +220,12 @@ function ibMeta(i) {
 	return [
 		i.priority === 1 ? `<b class="ib-p1">P1</b>` : "",
 		ib.project ? (i.area ? esc(i.area) : "") : esc(projectName(i.project)),
+		// Who it waits on, when that isn't only you: someone else's in Everyone's, or anyone's.
+		ib.q?.team && (!forYou(i) || i.for_person === "*") ? `for <b>${esc(i.for_name || "")}</b>` : "",
 		rec ? `recommends <b>${esc(rec.length > 36 ? `${rec.slice(0, 34).trimEnd()}…` : rec)}</b>` : n ? `${n} choices` : "",
 		i.kind === "check" && i.steps?.length ? `${i.steps.length} step${i.steps.length === 1 ? "" : "s"}` : "",
 		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${due.what ? "goes ahead" : "closes"} ${ibDay(due.at)}`)}</span>`
-			: ibTabOf(i) === "look" ? `<span title="It has no default and no date: it waits until you look">waits for you</span>` : "",
+			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="It has no default and no date: it waits until you look">waits for you</span>` : `<span title="It has no default and no date: it waits until they look">waits for them</span>`) : "",
 		i.unblocks > 0 ? `unblocks ${i.unblocks}` : "",
 	].filter(Boolean).join(" · ");
 }
@@ -408,6 +418,15 @@ function ibSetTab(tab) {
 	ib.selAt = 0;
 	inboxRender();
 }
+// Mine or everyone's: the queue is asked for again with the other scope.
+function ibSetWho(who) {
+	if (who === ib.who) return;
+	ib.who = who === "all" ? "all" : "mine";
+	localSet("inbox.who", ib.who);
+	ib.sel = null;
+	ib.selAt = 0;
+	inboxLoad();
+}
 const ibHash = (focus = ib.focus, project = ib.project) => `#${focus ? "queue" : "inbox"}${project ? `/${encodeURIComponent(project)}` : ""}`;
 function ibSetProject(slug) {
 	localSet("inbox.project", slug);
@@ -424,6 +443,8 @@ inboxEl.addEventListener("click", (e) => {
 	if (tab) return ibSetTab(tab.dataset.ibTab);
 	const p = t.closest("[data-ib-project]");
 	if (p) return ibSetProject(p.dataset.ibProject);
+	const w = t.closest("[data-ib-who]");
+	if (w) return ibSetWho(w.dataset.ibWho);
 	if (t.closest("[data-ib-focus]")) return ibToggleFocus();
 	const acc = t.closest("[data-ib-accept]");
 	if (acc) return ibAcceptAll(acc);

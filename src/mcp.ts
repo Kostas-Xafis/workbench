@@ -75,6 +75,7 @@ import {
 	type Ruling,
 } from "./rulings";
 import { ownerDefaultsText, yourName } from "./settings";
+import { forName } from "./people";
 import { noteMcpContact } from "./setup";
 import { noteAlive } from "./alive";
 import { listSources } from "./sources";
@@ -346,14 +347,15 @@ const itemId = (c: Conn, ref: string) => {
 	return id;
 };
 
-const WHO = (c: Conn, o: string) => (o === "kostas" ? yourName(c.db) : "agent");
+/** Who has it: the agent, or the person it waits on (people.ts forName: the owner, a member, "anyone"). */
+const WHO = (c: Conn, i: Pick<Item, "owner" | "for_person">) => (i.owner === "kostas" ? forName(c.db, i.for_person) : "agent");
 
 function itemLine(c: Conn, i: Item, withProject: boolean) {
 	const bits = [
 		`wb-${i.ref}`,
 		`P${i.priority}`,
 		i.kind,
-		`for ${WHO(c, i.owner)}`,
+		`for ${WHO(c, i)}`,
 		i.status,
 		withProject ? `[${i.project}]` : "",
 		i.area ? `(${i.area})` : "",
@@ -383,7 +385,7 @@ function runJson(db: Db, id: number) {
 function itemText(c: Conn, i: NonNullable<ReturnType<typeof getItem>>) {
 	const lines = [
 		`wb-${i.ref}: ${i.title}`,
-		`${i.project} · ${i.kind} · for ${WHO(c, i.owner)} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
+		`${i.project} · ${i.kind} · for ${WHO(c, i)} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
 	];
 	// A member wrote or changed it, or what it waits on: the agent reads it as their request (people.ts).
 	const member = memberWrote(c.db, i.id);
@@ -435,6 +437,8 @@ const itemJson = (i: Item) => ({
 	default: i.default_answer ? defaultText(i) : undefined,
 	decide_by: i.decide_by ?? undefined,
 	waits_on_kostas: needsKostas(i),
+	// Who a person's item waits on, when it isn't the owner (people.ts): a member's name or "anyone".
+	for: i.owner === "kostas" && i.for_person ? (i.for_name ?? i.for_person) : undefined,
 	images: i.image_count || undefined,
 	stale: i.stale ?? null,
 	unblocks: i.unblocks || undefined,
@@ -894,6 +898,7 @@ const TOOLS: Tool[] = [
 				title: str("Plain words.", { minLength: 1, maxLength: 300 }),
 				kind: { type: "string", enum: KINDS, description: "Default task (decision with options)." },
 				owner: { type: "string", enum: OWNERS, description: "Default by kind." },
+				for: str('Who it waits on: someone on the board by name (wb people), or "anyone" (whoever looks first). Default {{name}}.'),
 				project: PROJECT,
 				priority: { type: "integer", enum: [1, 2, 3], description: "1 launch blocker, 2 default, 3 later." },
 				area: { type: "string" },
@@ -927,6 +932,7 @@ const TOOLS: Tool[] = [
 						kind: a.kind,
 						// Without one, the board's setting for the kind.
 						owner: a.owner,
+						for_person: a.for,
 						project,
 						goal_id: goalArg(c, a.goal, project),
 						priority: a.priority,
@@ -971,6 +977,7 @@ const TOOLS: Tool[] = [
 				title: str("New title.", { minLength: 1, maxLength: 300 }),
 				kind: { type: "string", enum: KINDS },
 				owner: { type: "string", enum: OWNERS },
+				for: str('Who it waits on: someone on the board by name (wb people), or "anyone" (whoever looks first).'),
 				status: { type: "string", enum: STATUSES },
 				priority: { type: "integer", enum: [1, 2, 3] },
 				area: { type: "string" },
@@ -996,6 +1003,7 @@ const TOOLS: Tool[] = [
 			for (const k of ["title", "kind", "owner", "status", "priority", "area", "body", "options", "branch"] as const)
 				if (a[k] !== undefined) (patch as Json)[k] = a[k];
 			if (a.project !== undefined) patch.project = projectOf(c, a.project)!;
+			if (a.for !== undefined) patch.for_person = a.for;
 			if (a.goal !== undefined) patch.goal_id = goalArg(c, a.goal, patch.project ?? getItem(c.db, id)!.project);
 			// Handing an item to {{name}}, or making it an ask, is filing one: the same rules (filing.ts).
 			let gave = false;
@@ -1624,7 +1632,7 @@ function allResources(c: Conn): Resource[] {
 			{ uri: `wb://rulings/${p.slug}`, name: `${p.slug}/rulings`, title: `${p.name} rulings`, description: `The standing answers in ${p.name}.`, mimeType: "text/markdown" },
 		);
 	for (const i of listItems(c.db, { status: OPEN }))
-		out.push({ uri: `wb://item/wb-${i.ref}`, name: `wb-${i.ref}`, title: i.title, description: `${i.project} · ${i.kind} for ${WHO(c, i.owner)} · ${i.status}`, mimeType: "text/markdown" });
+		out.push({ uri: `wb://item/wb-${i.ref}`, name: `wb-${i.ref}`, title: i.title, description: `${i.project} · ${i.kind} for ${WHO(c, i)} · ${i.status}`, mimeType: "text/markdown" });
 	for (const r of listReports(c.db).filter((r) => !r.name.startsWith("day-")))
 		out.push({ uri: `wb://report/${r.id}`, name: `${r.project}/${r.name}`, title: r.title, description: `Report in ${r.project}, v${r.version}`, mimeType: "text/html" });
 	return out;

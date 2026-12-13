@@ -30,7 +30,7 @@ export const PERSON_NAME_MAX = 40;
 /** What a device whose person isn't on this board is shown as. */
 export const UNKNOWN_PERSON = "Unnamed person";
 /** History's authors that mean something already: no member may be called one of them. */
-const RESERVED = new Set(["kostas", "web", "agent", "import", "workbench", "board", "someone", "you", "owner", UNKNOWN_PERSON.toLowerCase()]);
+const RESERVED = new Set(["kostas", "web", "agent", "import", "workbench", "board", "someone", "you", "owner", "anyone", "everyone", UNKNOWN_PERSON.toLowerCase()]);
 
 export function createPeopleTables(db: Db) {
 	db.run(`CREATE TABLE IF NOT EXISTS people (
@@ -146,6 +146,8 @@ export function removePerson(db: Db, id: string): number {
 	if (p.role === "owner") throw new Error("the owner can't be removed");
 	let gone = 0;
 	db.transaction(() => {
+		// What waited on them waits on the owner again, so no ask is left waiting on nobody.
+		db.query("UPDATE items SET for_person = '', updated_at = datetime('now') WHERE for_person = ?").run(id);
 		gone = db.query("DELETE FROM devices WHERE person = ?").run(id).changes;
 		db.query("DELETE FROM people_orgs WHERE person = ?").run(id);
 		db.query("DELETE FROM people WHERE id = ?").run(id);
@@ -199,6 +201,45 @@ export function visibleProjects(db: Db, a: Asker): Set<string> | null {
 	const rows = db.query(`SELECT slug FROM projects WHERE org != '' AND org IN (${slugs.map(() => "?").join(", ")})`).all(...slugs) as { slug: string }[];
 	return new Set(rows.map((r) => r.slug));
 }
+
+/* ---------- Who an ask waits on ---------- */
+
+/**
+ * An item a person has (owner "kostas": an ask, a check, a notice…) waits on someone: `items.for_person`.
+ * - '' is the board's owner, as before people: every item from before, and every ask filed without a name.
+ * - ANYONE is whoever on the board looks first: it shows in everyone's Inbox, and one answer closes it for all.
+ * - Anything else is a member's id. Removing them hands what waited on them back to the owner (removePerson).
+ * `owner` stays "kostas" (a person has it, not an agent) whoever it's for: the rest of the board reads it that way.
+ */
+export const ANYONE = "*";
+const ANYONE_WORDS = new Set([ANYONE, "anyone", "everyone"]);
+
+/** The stored value, from a name, an id, "anyone", "me"-less: '' (or the owner's name, or "kostas") is the owner. */
+export function forPersonValue(db: Db, v: unknown): string {
+	const s = clean(v);
+	if (!s || s.toLowerCase() === "owner") return "";
+	if (ANYONE_WORDS.has(s.toLowerCase())) return ANYONE;
+	const p = findPerson(db, s);
+	if (!p) throw new Error(`nobody on the board is called "${s}": name someone on it (wb people), or "anyone"`);
+	return p.role === "owner" ? "" : p.id;
+}
+
+/** Who it waits on, as the page and `wb` say it: the owner's name, "anyone", or the member's name. */
+export function forName(db: Db, forPerson: string | null | undefined): string {
+	if (!forPerson) return yourName(db) || "the owner";
+	if (forPerson === ANYONE) return "anyone";
+	return getPerson(db, forPerson)?.name ?? UNKNOWN_PERSON;
+}
+
+/** Whether it waits on `person` (an id): a person has it, and it's theirs or anyone's. */
+export function waitsOnPerson(i: { owner: string; for_person?: string | null }, person: string): boolean {
+	if (i.owner !== OWNER_ID) return false;
+	const f = i.for_person || "";
+	return f === ANYONE || (f ? f === person : person === OWNER_ID);
+}
+
+/** The same as SQL on items, for the person in $person (owner = 'kostas' is the caller's to add). */
+export const FOR_PERSON_SQL = "(for_person = '*' OR for_person = $person OR (for_person = '' AND $person = 'kostas'))";
 
 /* ---------- A member's organizations ---------- */
 
