@@ -131,7 +131,11 @@ function deltaOf(req: Request, body: ArrayBuffer, tag: string): string | null {
 /** Wraps every GET of a route table (Bun.serve's shape) in withEtag. */
 export function etagRoutes<T extends Record<string, unknown>>(routes: T): T {
 	type Handler = (req: Request, srv: unknown) => Response | Promise<Response>;
-	const wrap = (h: Handler): Handler => async (req, srv) => withEtag(req, await h(req, srv));
+	// No answer: the host took the request over (a WebSocket upgrade, pulse.ts), and there's nothing to tag.
+	const wrap = (h: Handler): Handler => async (req, srv) => {
+		const res = await h(req, srv);
+		return res ? withEtag(req, res) : res;
+	};
 	for (const [path, v] of Object.entries(routes)) {
 		if (typeof v === "function") (routes as Record<string, unknown>)[path] = wrap(v as Handler);
 		else if (v && typeof v === "object" && !(v instanceof Response) && typeof (v as { GET?: unknown }).GET === "function") {

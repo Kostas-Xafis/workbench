@@ -12,7 +12,8 @@
 .k-row:hover { background: var(--hover); }
 .k-row:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .k-row.is-sel { background: var(--accent-bg); border-left-color: var(--accent); }
-.k-row > .kg { margin-top: 1px; }
+/* The kind glyph sits in the middle of the row, level with the drag grip, whatever the title and meta lines take. */
+.k-row > .kg { align-self: center; }
 .k-title { font-size: var(--fs-13); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .k-meta { font-size: var(--fs-12); color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-meta b { font-weight: 500; color: var(--ink); }
