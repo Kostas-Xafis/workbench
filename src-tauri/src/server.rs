@@ -19,6 +19,10 @@
 //!   finds or starts the sidecar all the same, without the window: there it runs the computer helper, which does
 //!   for the cloud board what needs this computer (agents, tracker commands, git). It restarts it by itself.
 //!
+//! - Joining or leaving a shared board while the app runs (`wb sync on`/`off`, Join a shared board): the sync file
+//!   appears, changes or goes ([`watch_sync`]), and the app restarts itself, through its normal exit (an owned server
+//!   stops first), so it starts again on the right board. A window that showed shows again ([`take_show_marker`]).
+//!
 //! All of the supervisor's state lives on its one thread (which is also the thread that forks the server, as
 //! PR_SET_PDEATHSIG requires); other threads only send it [`Cmd`]s and read [`Now`].
 
@@ -48,6 +52,8 @@ const LOST_PING: Duration = Duration::from_secs(1);
 const GRACE: Duration = Duration::from_secs(3);
 /// A lost attached board: "Start it here" appears after this long (the systemd unit restarts after 3 s).
 const OFFER_START_AFTER: Duration = Duration::from_secs(15);
+/// How often the sync file is looked at, to notice joining or leaving a shared board ([`watch_sync`]).
+const SYNC_WATCH: Duration = Duration::from_secs(2);
 /// The headless supervisor (sync on): how long after a failure it tries again by itself.
 const HEADLESS_RETRY: Duration = Duration::from_secs(60);
 /// At launch, when the systemd unit is enabled but not answering yet: wait this long before starting our own.
@@ -122,6 +128,7 @@ pub fn init<R: Runtime>(builder: Builder<R>) -> Builder<R> {
 /// before the main window (which opens on the fallback page) is created.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::channel();
+    watch_sync(app);
     // Sync is on: the window opens the board on Cloudflare (see cloud_run), and the sidecar runs headless for the
     // computer helper.
     if let Some((url, token)) = cloud_sync(app) {
@@ -282,6 +289,54 @@ fn cloud_sync<R: Runtime>(app: &AppHandle<R>) -> Option<(Url, String)> {
     let sync: SyncFile = serde_json::from_str(&fs::read_to_string(PathBuf::from(file)).ok()?).ok()?;
     let url: Url = sync.url.parse().ok()?;
     (matches!(url.scheme(), "https" | "http") && !sync.token.is_empty()).then_some((url, sync.token))
+}
+
+/// Watches the sync file: when this computer joins a shared board, leaves it, or joins another (the file appears, goes
+/// or names another board or token, the same twice in a row so a half-written file isn't taken), the app restarts
+/// itself, which starts it on that board: the window on it, and the computer helper for it. `request_restart` goes
+/// through the normal exit (RunEvent::Exit: an owned server stops first, and the single-instance lock is let go).
+fn watch_sync<R: Runtime>(app: &AppHandle<R>) {
+    if std::env::var_os("WB_APP_URL").is_some() {
+        return;
+    }
+    let app = app.clone();
+    let started = cloud_sync(&app);
+    let _ = std::thread::Builder::new().name("sync-watch".into()).spawn(move || {
+        let mut seen = started.clone();
+        loop {
+            std::thread::sleep(SYNC_WATCH);
+            let now = cloud_sync(&app);
+            if now != started && now == seen {
+                let to = now.as_ref().map(|(u, _)| u.to_string()).unwrap_or_else(|| "the board on this computer".into());
+                eprintln!("workbench-app: this computer's board is now {to}: restarting on it");
+                // A window that shows comes back showing, even when the app was started hidden (on login).
+                let shown = app.get_webview_window(MAIN).and_then(|w| w.is_visible().ok()).unwrap_or(false);
+                if shown {
+                    if let Some(marker) = show_marker(&app) {
+                        let _ = fs::write(marker, b"");
+                    }
+                }
+                app.request_restart();
+                return;
+            }
+            seen = now;
+        }
+    });
+}
+
+/// The file that says "show the window after this restart" ([`watch_sync`]).
+fn show_marker<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let mut file = db_path(app).ok()?.into_os_string();
+    file.push(".show-after-restart");
+    Some(PathBuf::from(file))
+}
+
+/// Whether the window showed when the app restarted itself to follow the board ([`watch_sync`]); the mark goes.
+pub fn take_show_marker<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(marker) = show_marker(app) else { return false };
+    let fresh = fs::metadata(&marker).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(120));
+    let _ = fs::remove_file(&marker);
+    fresh
 }
 
 /// Sync is on: nothing to start or watch here. Signs the window in to the cloud board with a one-time ticket and

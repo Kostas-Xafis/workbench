@@ -44,7 +44,7 @@ function pvJoin() {
 	if (join.joined)
 		rows.push(optRow({
 			label: `<span class="sdot on" aria-hidden="true"></span>This computer has joined a shared board`,
-			hint: `<code>${esc(join.joined)}</code>. ${app ? "Quit Workbench from its tray menu and open it again" : "Restart <code>wb serve</code> (or the board's service)"}: it opens the shared board from then on. The board that was here is kept, untouched; <code>wb sync off --keep-local</code> comes back to it.${join.said ? ` ${esc(join.said)}` : ""}`,
+			hint: `<code>${esc(join.joined)}</code>. ${app ? "Workbench switches to it by itself in a few seconds (an older app: quit it from its tray menu and open it again)" : "Restart <code>wb serve</code> (or the board's service)"}: it opens the shared board from then on. The board that was here is kept, untouched; <code>wb sync off --keep-local</code> comes back to it.${join.said ? ` ${esc(join.said)}` : ""}`,
 			control: "",
 		}));
 	else

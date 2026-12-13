@@ -87,8 +87,9 @@ pub fn run() {
             main_window(handle)?;
             webkit::guard(handle);
             tray::setup(handle)?;
-            // Without a tray there would be no way to bring a hidden window back.
-            if started_hidden() && !tray::is_up() {
+            // Without a tray there would be no way to bring a hidden window back. Restarted to follow the board
+            // (joined or left a shared board): the window shows if it showed.
+            if started_hidden() && (!tray::is_up() || server::take_show_marker(handle)) {
                 show_main(handle);
             }
             notify::setup(handle)?;
