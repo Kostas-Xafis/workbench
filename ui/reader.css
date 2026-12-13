@@ -198,3 +198,6 @@ dialog.rd-sheet::backdrop { background: rgb(0 0 0 / .28); }
 	.rd-k, .rd-keyhint { display: none; }
 	.rd-choice .rd-k { display: inline-block; }
 }
+/* Who else has the item open (live.js). */
+.rd-ctx .rd-here { color: var(--accent); font-weight: 600; }
+.rd-ctx .rd-here::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 5px; vertical-align: 1px; }

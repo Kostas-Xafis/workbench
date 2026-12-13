@@ -175,9 +175,14 @@ function pjComposer() {
 
 const pjAge = (t) => (t ? esc(ago(t, { short: true })) : "");
 const pjLive = (i) => (i.alive ? `<span class="pj-live" title="An agent is on it now"></span>` : "");
+// Who started a run, by name: the owner (runs record "kostas"), the board itself, or a member's name.
+const runStarter = (r) => (!r.started_by || r.started_by === "kostas" || r.started_by === "web" ? setting("name") || "The owner" : r.started_by === "board" ? "The board" : r.started_by);
 function pjRunState(i) {
 	const r = typeof runActive === "function" ? runActive(i.id) : null;
-	return r ? chip(`agent running · ${took(r.started_at)}`, "running") : "";
+	if (!r) return "";
+	// Whose agent, once the board has more than one person (live updates: you see who is on what).
+	const team = typeof live === "object" && live.team;
+	return chip(`${team ? `${runStarter(r)}'s agent` : "agent running"} · ${took(r.started_at)}`, "running");
 }
 function pjRunBtn(i) {
 	if (typeof canSend !== "function" || !runs.info?.on || runActive(i.id)) return "";

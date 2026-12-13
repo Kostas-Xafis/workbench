@@ -34,6 +34,7 @@ import { getPerson, OWNER_ID, ownerOnly, type Asker } from "../../src/people";
 import { CLOUD_PATHS, guarded, ruleFor } from "../../src/access";
 import { setBoardHost } from "../../src/netguard";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "../../src/routes";
+import { Pulse, readFromPage, type Peer } from "../../src/pulse";
 import { readRows, SYNC_FORMAT, tableInfo, tableNames, wipe, writeRows, type Cell } from "../../src/sync";
 import { CLI_FEATURES } from "../../src/cliargs";
 import { SqliteDb } from "./sqlite";
@@ -90,6 +91,10 @@ const equal = (a: string, b: string) => {
 	return d === 0;
 };
 
+/** A page's live-updates socket (src/pulse.ts): its tag, and what it keeps as its attachment. */
+const PAGE_TAG = "page";
+type PagePeer = Peer & { page: true };
+
 export class Board extends DurableObject<Env> {
 	private readonly db: Db;
 	private readonly host: BoardHost;
@@ -100,6 +105,8 @@ export class Board extends DurableObject<Env> {
 	private readonly helpers: Helpers;
 	/** Push notifications (push.ts): who gets what after each write. */
 	private readonly push: Push;
+	/** Live updates for open pages (src/pulse.ts). */
+	private readonly pulse: Pulse;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -187,12 +194,45 @@ export class Board extends DurableObject<Env> {
 			uiVersions: () => (versions ??= assetVersions(env.ASSETS, files.page as string)),
 			// `cli`: the commands its command code knows that an older one didn't (src/cliargs.ts CLI_FEATURES).
 			ping: () => ({ app: "workbench", version: pkg.version, cloud: true, sync: SYNC_FORMAT, claimed: this.claimed(), cli: CLI_FEATURES }),
+			// Live updates (src/pulse.ts): a page's hibernatable WebSocket, tagged "page" (the computer helper's carry their
+			// device), with what it is as its attachment, so it survives the object sleeping.
+			live: (_req, _srv, device) => {
+				const pair = new WebSocketPair();
+				const [client, server] = [pair[0], pair[1]];
+				this.ctx.acceptWebSocket(server, [PAGE_TAG]);
+				const peer: PagePeer = { page: true, id: crypto.randomUUID(), device, item: null };
+				server.serializeAttachment(peer);
+				// Told who has what open once the upgrade has gone out.
+				queueMicrotask(() => this.pulse.joined(peer));
+				return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+			},
 		};
 		this.match = compile(boardRoutes(this.host) as Record<string, unknown>);
 		this.helpers = new Helpers(ctx, db);
 		this.push = new Push(db);
 		// What a computer's helper changes (tracker readings, agents that ended, unblocked work sent) is news too.
 		this.helpers.changed = () => this.pushAfter(null);
+		this.pulse = new Pulse(
+			db,
+			() => this.pages().map(({ peer }) => peer),
+			(peer, msg) => {
+				for (const p of this.pages())
+					if (p.peer.id === peer.id)
+						try {
+							p.ws.send(JSON.stringify(msg));
+						} catch {}
+			},
+		);
+	}
+
+	/** The pages connected now, with what each is (src/pulse.ts). */
+	private pages(): { ws: WebSocket; peer: PagePeer }[] {
+		const out: { ws: WebSocket; peer: PagePeer }[] = [];
+		for (const ws of this.ctx.getWebSockets(PAGE_TAG)) {
+			const peer = ws.deserializeAttachment() as PagePeer | null;
+			if (peer?.page) out.push({ ws, peer });
+		}
+		return out;
 	}
 
 	/** Whether a device exists yet: until one does, only the owner key gets in. */
@@ -308,15 +348,34 @@ export class Board extends DurableObject<Env> {
 		}
 	}
 
-	// ---- The computer helper's WebSockets (helper.ts): hibernatable, so an idle one costs nothing. ----
+	// ---- The computer helper's WebSockets (helper.ts) and the pages' (src/pulse.ts): hibernatable, so an idle one costs
+	// nothing. A page's carries { page: true } as its attachment. ----
 	webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+		const peer = ws.deserializeAttachment() as PagePeer | null;
+		if (peer?.page) {
+			const m = readFromPage(data);
+			if (!m) return;
+			ws.serializeAttachment({ ...peer, item: m.item } satisfies PagePeer);
+			this.pulse.moved();
+			return;
+		}
 		return this.helpers.message(ws, data);
 	}
 	webSocketClose(ws: WebSocket) {
-		this.helpers.closed(ws);
+		this.closed(ws);
 	}
 	webSocketError(ws: WebSocket) {
-		this.helpers.closed(ws);
+		this.closed(ws);
+	}
+	private closed(ws: WebSocket) {
+		const peer = ws.deserializeAttachment() as PagePeer | null;
+		if (!peer?.page) return this.helpers.closed(ws);
+		// Gone from who has what open: the others are told without it.
+		ws.serializeAttachment({ ...peer, item: null } satisfies PagePeer);
+		try {
+			ws.close(1000, "closed");
+		} catch {}
+		this.pulse.moved();
 	}
 	// ---- end of the computer helper ----
 
@@ -356,6 +415,8 @@ export class Board extends DurableObject<Env> {
 
 	/** Sends what a write changed, after the answer has gone (the diff itself is taken now, before anything else runs). */
 	private pushAfter(from: string | null) {
+		// Open pages load what changed at once (src/pulse.ts), every one of them, the writer's too (its other tabs).
+		this.pulse.changed();
 		const sending = this.push
 			.after(from)
 			.then(() => this.pushAlarm())

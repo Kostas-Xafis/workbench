@@ -1,4 +1,4 @@
-import type { Server } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 // Embedded when compiled (bun build --compile), plain file paths under `bun server.ts`. (bun's types call an .html import a bundle.)
 import pagePath from "../ui/index.html" with { type: "file" };
 import usagePath from "../ui/usage.html" with { type: "file" };
@@ -29,6 +29,7 @@ import { landingNightly } from "./landing";
 import { boardRoutes, PAIR_OPEN, type BoardFile, type BoardHost } from "./routes";
 import { linkCode, readSync, syncOn, type SyncConfig } from "./sync";
 import { startHelper } from "./helper";
+import { dbStamp, LOOK_MS, Pulse, readFromPage, type Peer } from "./pulse";
 
 export const PORT = Number(process.env.WB_PORT ?? 4321);
 // The compiled binary (bun build --compile) runs from bun's embedded file system.
@@ -136,9 +137,33 @@ export function serve({ lan = false } = {}) {
 	setTimeout(trackers, 5e3);
 	setInterval(trackers, 30e3);
 
+	// Live updates for open pages (pulse.ts): their WebSockets, and what tells them something changed: a write through
+	// the board (any request but a read, below), an ask going ahead here, or another process (`wb`, an agent's MCP
+	// server on stdio) committing to the database, which is looked at a few times a second while a page is connected.
+	const sockets = new Set<ServerWebSocket<Peer>>();
+	const pulse = new Pulse(
+		db,
+		() => [...sockets].map((s) => s.data),
+		(peer, msg) => {
+			for (const s of sockets) if (s.data.id === peer.id) s.send(JSON.stringify(msg));
+		},
+	);
+	let others = "";
+	let looking: ReturnType<typeof setInterval> | null = null;
+	const look = () => {
+		// Only other processes' commits: this process's own writes are said where they're made.
+		const now = dbStamp(db).split(".")[0];
+		if (now !== others) {
+			others = now;
+			pulse.changed();
+		}
+	};
+
 	// Asks whose deadline passed with no answer: their default goes ahead (asks.ts). Every minute, and at start.
 	const due = () => {
-		for (const ref of applyDue(db)) console.log(`ask: wb-${ref} went ahead with its default`);
+		const went = applyDue(db);
+		for (const ref of went) console.log(`ask: wb-${ref} went ahead with its default`);
+		if (went.length) pulse.changed();
 	};
 	due();
 	setInterval(due, 60e3);
@@ -198,6 +223,10 @@ export function serve({ lan = false } = {}) {
 		uiFile,
 		uiVersions: () => uiVersions(COMPILED),
 		ping: () => ({ app: "workbench", version: pkg.version, db: DB_PATH, pid: process.pid, lan }),
+		live: (req, srv, device) =>
+			srv.upgrade(req, { data: { id: crypto.randomUUID(), device, item: null } satisfies Peer })
+				? undefined
+				: Response.json({ error: "not a WebSocket" }, { status: 400 }),
 	};
 
 	const server = Bun.serve({
@@ -206,13 +235,61 @@ export function serve({ lan = false } = {}) {
 		hostname: lan ? "0.0.0.0" : "127.0.0.1",
 		// The first look at pull requests per project can take gh several seconds.
 		idleTimeout: 30,
-		routes: gate.routes({ ...boardRoutes(host), "/api/sync/join": joinRoute(localRead, boardOnly) }),
+		routes: gate.routes(saysWrites({ ...boardRoutes(host), "/api/sync/join": joinRoute(localRead, boardOnly) }, () => pulse.changed())),
 		fetch: (req, srv) => gate.check(req, srv) ?? new Response("not found", { status: 404 }),
+		websocket: {
+			// A page's socket stays open while it shows; Bun pings it, so one that went away is closed.
+			idleTimeout: 120,
+			open(ws: ServerWebSocket<Peer>) {
+				sockets.add(ws);
+				if (!looking) {
+					others = dbStamp(db).split(".")[0];
+					looking = setInterval(look, LOOK_MS);
+				}
+				pulse.joined(ws.data);
+			},
+			message(ws: ServerWebSocket<Peer>, data) {
+				const m = readFromPage(data);
+				if (!m) return;
+				ws.data.item = m.item;
+				pulse.moved();
+			},
+			close(ws: ServerWebSocket<Peer>) {
+				sockets.delete(ws);
+				if (!sockets.size && looking) {
+					clearInterval(looking);
+					looking = null;
+				}
+				pulse.moved();
+			},
+		},
 	});
 	// Shares outlive the board (see share.ts): take back the ones still running, close the expired ones.
 	resumeShares(db);
 	startUpdateChecks(db);
 	return server;
+}
+
+/**
+ * The routes, each of which says `changed` after it answered a request that isn't a read (POST, PATCH, PUT, DELETE):
+ * a write through the board, for live updates (pulse.ts). Reads never do, so a page loading what changed can't set
+ * off another round.
+ */
+function saysWrites<R extends Record<string, unknown>>(routes: R, changed: () => void): R {
+	type H = (req: Request, srv: Server<unknown>) => unknown;
+	const wrap = (h: H): H => async (req, srv) => {
+		const res = await h(req, srv);
+		if (req.method !== "GET" && req.method !== "HEAD") changed();
+		return res;
+	};
+	const out: Record<string, unknown> = {};
+	for (const [path, v] of Object.entries(routes)) {
+		if (typeof v === "function") out[path] = wrap(v as H);
+		else if (v && typeof v === "object" && !(v instanceof Response) && !(v instanceof Blob) && !("dir" in v))
+			out[path] = Object.fromEntries(Object.entries(v).map(([m, h]) => [m, typeof h === "function" ? wrap(h as H) : h]));
+		else out[path] = v;
+	}
+	return out as R;
 }
 
 /**

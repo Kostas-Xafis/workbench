@@ -103,6 +103,8 @@ export const ACCESS: Record<string, Rule> = {
 	"GET /api/search": S(),
 	"GET /api/today": S(),
 	"GET /api/queue": S(),
+	// Live updates (pulse.ts): what it says is filtered by the asker itself (presenceFor), and "changed" names nothing.
+	"GET /api/live": M(),
 
 	// ---- Goals, rulings, links: per project (board-wide ones are the owner's) ----
 	"GET /api/goals": S(),

@@ -20,9 +20,12 @@ async function start() {
 }
 start();
 // Agents write through the `wb` CLI, so the page polls; it pauses while a form dialog is open (not the reader, which
-// takes what changed: ui/reader.js).
+// takes what changed: ui/reader.js). With live updates on (live.js) the board says when something changed, so this
+// look is the fallback: every 10 s while the socket is down, once a minute while it's up.
 setInterval(() => {
 	if (document.visibilityState !== "visible" || linkDlg.open || projDlg.open) return;
+	if (typeof liveUp === "function" && liveUp() && Date.now() - live.lastFull < 60e3) return;
+	if (typeof live === "object") live.lastFull = Date.now();
 	loadSettings();
 	if (!$("#settings-view").hidden && !(currentTab().local && !OWNER) && !(currentTab().computer && CLOUD)) currentTab().poll?.();
 	loadProjects();

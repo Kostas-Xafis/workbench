@@ -175,6 +175,8 @@ function createReader(host, opts = {}) {
 	r.render = () => {
 		const item = r.compose ? r.draft : r.item;
 		if (!item) return;
+		// Which item it shows, for live updates (live.js: who else has it open).
+		host.dataset.item = !r.compose && item.id ? String(item.id) : "";
 		host.classList.toggle("rd-composing", r.compose);
 		host.classList.toggle("rd-props-open", r.propsOpen);
 		const run = !r.compose && typeof runPanel === "function" ? runPanel(item) : "";
@@ -203,7 +205,13 @@ function createReader(host, opts = {}) {
 		const by = r.compose ? "new" : !i.created_at ? "" : `${rdMine(creator) ? "filed by you" : creator === "agent" ? "filed by the agent" : creator === "import" ? "imported" : "filed"} ${ago(i.created_at)}`;
 		const status = !r.compose && i.status !== "todo" ? `<span class="rd-status st-${i.status}">${esc(i.status)}${i.done_at && !OPEN.includes(i.status) ? ` ${esc(ago(i.done_at))}` : ""}</span>` : "";
 		return `<div class="rd-ctx">${i.ref ? `<button type="button" class="ref" data-copy="wb-${esc(i.ref)}" title="Copy wb-${esc(i.ref)}">wb-${esc(i.ref)}</button>` : ""}
-			<span class="rd-kind">${kindGlyph(i.kind)}${esc(i.kind)}</span>${i.project ? `<span>${esc(projectName(i.project))}</span>` : ""}${by ? `<span>${esc(by)}</span>` : ""}${status}</div>`;
+			<span class="rd-kind">${kindGlyph(i.kind)}${esc(i.kind)}</span>${i.project ? `<span>${esc(projectName(i.project))}</span>` : ""}${by ? `<span>${esc(by)}</span>` : ""}${status}${heres(i)}</div>`;
+	}
+	// Who else has it open (live.js), kept current there between renders.
+	function heres(i) {
+		if (r.compose || !i.id || typeof liveHere !== "function") return "";
+		const text = liveHere(i.id);
+		return `<span class="rd-here" data-here="${i.id}"${text ? "" : " hidden"}>${esc(text)}</span>`;
 	}
 	function briefHtml(i) {
 		if (r.compose || r.briefEdit) {

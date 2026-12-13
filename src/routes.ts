@@ -193,6 +193,12 @@ export type BoardHost = {
 	uiVersions: () => Promise<Record<string, string>>;
 	/** What GET /api/ping answers: enough for the desktop app to tell a board from anything else. */
 	ping: () => Record<string, unknown>;
+	/**
+	 * Live updates (pulse.ts): turns GET /api/live into the page's WebSocket, for the device asking (null: this
+	 * computer itself). Answers the upgrade, or undefined when the host took the request over (Bun). None: no live
+	 * updates here, and pages keep their 10-second look.
+	 */
+	live?: (req: Request, srv: Server<unknown>, device: string | null) => Response | undefined;
 };
 
 type Gate = ReturnType<typeof phoneGate>;
@@ -956,6 +962,17 @@ export function boardRoutes(h: BoardHost) {
 		"/api/today": (req) => {
 			const u = new URL(req.url).searchParams;
 			return json(todayData(db, u.get("project") || "", u.get("since")));
+		},
+		// Live updates for an open page (pulse.ts): a WebSocket, from the board's own page only (its Origin is this
+		// board), for a paired device or this computer.
+		"/api/live": (req, srv) => {
+			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "this is a WebSocket" }, 426);
+			const origin = req.headers.get("origin");
+			const host = req.headers.get("host") ?? new URL(req.url).host;
+			if (origin && new URL(origin).host !== host) return json({ error: "only the board's own page" }, 403);
+			if (!h.live) return json({ error: "no live updates here" }, 501);
+			const device = h.loopback(req, srv) ? null : (h.gate.device(req, srv)?.id ?? null);
+			return h.live(req, srv, device) as Response;
 		},
 		// Queue mode (queue.ts): what waits on you in the order to go through it, notices after; deferred ones apart.
 		// The queue, and the morning plan's "Start next" (plan.ts) beside it.

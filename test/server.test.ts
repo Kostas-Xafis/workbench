@@ -302,3 +302,71 @@ describe("organizations over HTTP", () => {
 		expect((await send("DELETE", "/api/orgs/beta-works", {})).status).toBe(200);
 	});
 });
+
+/* ---------- Live updates (pulse.ts) ---------- */
+
+/** A page's live socket: the messages it got, and a wait for the next one that matches. */
+function liveSocket(headers: Record<string, string> = {}) {
+	const got: unknown[] = [];
+	const waiters: { want: (m: any) => boolean; done: (m: unknown) => void }[] = [];
+	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/live`, { headers } as unknown as string[]);
+	ws.onmessage = (e) => {
+		const m = JSON.parse(String(e.data));
+		got.push(m);
+		for (const w of [...waiters]) if (w.want(m)) { waiters.splice(waiters.indexOf(w), 1); w.done(m); }
+	};
+	const opened = new Promise<boolean>((ok) => { ws.onopen = () => ok(true); ws.onclose = () => ok(false); ws.onerror = () => ok(false); });
+	const next = (want: (m: any) => boolean, ms = 2000) =>
+		new Promise<any>((ok, no) => {
+			waiters.push({ want, done: ok });
+			setTimeout(() => no(new Error(`nothing matching within ${ms} ms; got ${JSON.stringify(got)}`)), ms);
+		});
+	return { ws, got, opened, next };
+}
+
+describe("live updates", () => {
+	test("an open page hears of a write through the board within a second", async () => {
+		const page = liveSocket();
+		expect(await page.opened).toBe(true);
+		const t0 = Date.now();
+		const changed = page.next((m) => m.t === "changed", 1500);
+		await post("/api/items", JSON.stringify({ title: "Live one", project: "demo" }), "application/json");
+		await changed;
+		expect(Date.now() - t0).toBeLessThan(1500);
+		page.ws.close();
+	});
+
+	test("and of one wb makes from its own process", async () => {
+		const page = liveSocket();
+		expect(await page.opened).toBe(true);
+		await Bun.sleep(100);
+		const changed = page.next((m) => m.t === "changed", 3000);
+		const wb = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "wb.ts"), "add", "From wb, live", "--project", "demo"], {
+			cwd: dir,
+			env: { ...process.env, WB_DB: join(dir, "workbench.db"), HOME: join(dir, "home"), XDG_CONFIG_HOME: join(dir, "config") },
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		expect(await wb.exited).toBe(0);
+		await changed;
+		page.ws.close();
+	});
+
+	test("a read says nothing, so loading what changed can't start another round", async () => {
+		const page = liveSocket();
+		expect(await page.opened).toBe(true);
+		await Bun.sleep(600);
+		page.got.length = 0;
+		await fetch(`${BASE}/api/items?project=demo`);
+		await fetch(`${BASE}/api/projects`);
+		await Bun.sleep(900);
+		expect(page.got.filter((m: any) => m.t === "changed")).toEqual([]);
+		page.ws.close();
+	});
+
+	test("another site's page gets no socket", async () => {
+		const evil = liveSocket({ origin: "https://evil.example" });
+		expect(await evil.opened).toBe(false);
+		expect((await fetch(`${BASE}/api/live`)).status).toBe(426);
+	});
+});

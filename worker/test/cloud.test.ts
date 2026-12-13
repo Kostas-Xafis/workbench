@@ -1471,3 +1471,56 @@ describe("processes started before the board moved", () => {
 		expect(await mcp.exited).toBe(0);
 	}, 90e3);
 });
+
+/* ---------- Live updates (src/pulse.ts) on the cloud board ---------- */
+
+describe("live updates", () => {
+	/** A page's socket with a device's token (a browser sends its cookie; a tool its token). */
+	function page(auth: string) {
+		const got: any[] = [];
+		const waiters: { want: (m: any) => boolean; done: (m: any) => void }[] = [];
+		const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/live`, { headers: { authorization: `Bearer ${auth}` } } as unknown as string[]);
+		ws.onmessage = (e) => {
+			if (e.data === "pong") return;
+			const m = JSON.parse(String(e.data));
+			got.push(m);
+			for (const w of [...waiters]) if (w.want(m)) { waiters.splice(waiters.indexOf(w), 1); w.done(m); }
+		};
+		const opened = new Promise<boolean>((ok) => { ws.onopen = () => ok(true); ws.onclose = () => ok(false); ws.onerror = () => ok(false); });
+		const next = (want: (m: any) => boolean, ms = 3000) =>
+			new Promise<any>((ok, no) => {
+				waiters.push({ want, done: ok });
+				setTimeout(() => no(new Error(`nothing matching within ${ms} ms; got ${JSON.stringify(got)}`)), ms);
+			});
+		return { ws, got, opened, next };
+	}
+
+	test("an answer on one device shows on another's page within a second or two; who has it open", async () => {
+		expect((await api("/api/orgs", { method: "POST", body: JSON.stringify({ name: "Live Press" }) })).status).toBe(201);
+		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "livep", name: "Live", path: "" }) })).status).toBe(201);
+		expect((await api("/api/projects/livep", { method: "PATCH", body: JSON.stringify({ org: "live-press" }) })).status).toBe(200);
+		const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Ana", orgs: ["live-press"] }) })).json()) as { pairing: { code: string } };
+		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing.code, name: "Ana's phone" }) }, "");
+		const ana = /wb_device=([\w-]+)/.exec(paired.headers.get("set-cookie") ?? "")![1];
+		const item = (await (await api("/api/items", { method: "POST", body: JSON.stringify({ project: "livep", title: "Pick one", kind: "decision", owner: "kostas", options: ["A", "B"] }) })).json()) as { id: number };
+
+		const mine = page(token);
+		const hers = page(ana);
+		expect([await mine.opened, await hers.opened]).toEqual([true, true]);
+		// Ana opens the decision: the owner's page is told.
+		const seen = mine.next((m) => m.t === "presence" && m.open[item.id]);
+		hers.ws.send(JSON.stringify({ t: "open", item: item.id }));
+		expect((await seen).open[item.id]).toEqual(["Ana"]);
+		// She answers it on her phone: the owner's page hears at once.
+		const t0 = Date.now();
+		const changed = mine.next((m) => m.t === "changed", 2000);
+		expect((await api(`/api/items/${item.id}/answer`, { method: "POST", body: JSON.stringify({ answer: "A" }) }, ana)).status).toBe(200);
+		await changed;
+		expect(Date.now() - t0).toBeLessThan(2000);
+		// She closes it: gone from the owner's page.
+		const left = mine.next((m) => m.t === "presence" && !m.open[item.id]);
+		hers.ws.close();
+		await left;
+		mine.ws.close();
+	});
+});
