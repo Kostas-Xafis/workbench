@@ -13,6 +13,8 @@
  * new output into the run's tail, and finishes a run whose process is gone: from its exit code, or as failed when
  * there is none (the computer restarted, or it was killed). So a restart never leaves a run "running" for ever.
  */
+import { takeFor, takenRefusal } from "./take";
+import { OWNER_ID } from "./people";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -87,7 +89,8 @@ export type Run = {
 	tag: string;
 };
 /** Who asks for a run, and from where. */
-export type From = { where: "local" | "phone" | "cli" | "auto"; label: string; by?: string };
+/** `person`: who started it (people.ts id); the owner when not given. A run takes the item for them (take.ts). */
+export type From = { where: "local" | "phone" | "cli" | "auto"; label: string; by?: string; person?: string };
 
 const TAIL_LINES = 200;
 const LINE_MAX = 500;
@@ -636,9 +639,12 @@ export const takes = (i: Pick<Item, "owner" | "kind">) => (i.owner === "kostas" 
 /** Why this item can't get an agent (its state, its folder, a run on it), or undefined. `answering`: it's an ask
  * of Kostas's that the same call answers first, so it is checked as it will be once handed back. `taking`: the same
  * call hands it to the agent first (takeItem), so it is checked as the agent's to-do it will be. */
-export function itemRefusal(db: Db, i: Item, answering = false, taking = false): string | undefined {
+export function itemRefusal(db: Db, i: Item, answering = false, taking = false, person: string = OWNER_ID): string | undefined {
 	const name = yourName(db);
 	if (i.status === "done" || i.status === "dropped") return `wb-${i.ref} is ${i.status}`;
+	// Someone else took it (take.ts): they're asked, or it's taken over, first.
+	const taken = takenRefusal(db, i, person);
+	if (taken) return taken;
 	if (answering) {
 		if (i.owner !== "kostas" || !ASK_KINDS.includes(i.kind)) return `wb-${i.ref} isn't a decision, review or notice waiting on ${name}`;
 	} else if (taking && takes(i)) {
@@ -854,7 +860,8 @@ export async function startRun(
 	if (no) throw new Error(no.why);
 	// Checked again with nothing awaited from here to the insert, so two clicks at once can't both get through.
 	i = getItem(db, itemId)!;
-	const now = countRefusal(db, from)?.why ?? itemRefusal(db, i, answering, taking);
+	const starter = from.person ?? OWNER_ID;
+	const now = countRefusal(db, from)?.why ?? itemRefusal(db, i, answering, taking, starter);
 	if (now) throw new Error(now);
 	const base = limits(db).command;
 	// Before the ask is answered: a command that can't take the choices refuses the run, and answers nothing.
@@ -868,6 +875,8 @@ export async function startRun(
 		if (i.kind === "decision") throw new Error("answer a decision instead");
 		i = resolveAsk(db, itemId, { object: how.object }, from.by ?? "kostas")!;
 	}
+	// Starting it takes it for whoever started it (take.ts); autopilot takes nothing.
+	if (from.where !== "auto") i = takeFor(db, i.id, starter, from.by ?? "kostas", { quiet: true });
 	const folder = folderOf(db, i.project);
 	const session = crypto.randomUUID();
 	// A restart: the last run on it broke (itemRefusal let it through for that), and this one starts a fresh session.

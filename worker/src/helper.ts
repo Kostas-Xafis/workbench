@@ -55,7 +55,7 @@ type RouteCtx = { device: { id: string; name: string } | null; who?: Asker };
 /** What a run started from a device says it came from: the device, and a member's name with it. */
 const deviceLabel = (c: RouteCtx) => (c.device ? (c.who && !c.who.owner ? `${c.who.person.name}'s ${c.device.name}` : c.device.name) : "the cloud board");
 /** A member's runs are theirs (dispatch.ts From.by); the owner's stay "kostas". */
-const memberBy = (c: RouteCtx): { by?: string } => (c.who && !c.who.owner ? { by: c.who.person.name } : {});
+const memberBy = (c: RouteCtx): { by?: string; person?: string } => (c.who && !c.who.owner ? { by: c.who.person.name, person: c.who.person.id } : {});
 
 export const NO_COMPUTER =
 	"No computer is online to do it. Open the Workbench app, or run wb serve, on a computer that syncs with this board.";

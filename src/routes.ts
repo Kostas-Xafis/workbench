@@ -6,6 +6,7 @@
  * Routes that need the computer itself (git, agents, backups, Usage, sharing through a tunnel, folders) are listed
  * in worker/src/board.ts, which answers them itself in the cloud; here they run as they always have.
  */
+import { letGo, takeFor } from "./take";
 import {
 	addLink,
 	addNote,
@@ -276,7 +277,7 @@ export function boardRoutes(h: BoardHost) {
 		// A member's device never counts as the board's own page, nor as a phone that may start agents: agents run on
 		// the owner's computer, as the owner (access.ts).
 		if (!w.owner) return null;
-		const member = w.owner ? {} : { by: w.person.name };
+		const member = w.owner ? {} : { by: w.person.name, person: w.person.id };
 		const d = w.device;
 		if (boardOnly(req, srv)) return { where: "local", label: !member.by ? "this computer" : d ? `${w.person.name}'s ${d.name}` : w.person.name, ...member };
 		if (!d) return null;
@@ -993,6 +994,24 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					const { until } = await req.json();
 					return json(deferItem(db, itemId(req.params.id), until ?? "tomorrow", by(req, srv)));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// Take it {over}: your name on it, so nobody else starts it (take.ts); DELETE lets go of it.
+		"/api/items/:id/take": {
+			POST: jsonOnly(async (req, srv) => {
+				try {
+					const { over } = await req.json().catch(() => ({}));
+					return json(takeFor(db, itemId(req.params.id), who(req, srv).person.id, by(req, srv), { over: over === true }));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+			DELETE: jsonOnly(async (req, srv) => {
+				try {
+					return json(letGo(db, itemId(req.params.id), who(req, srv).person.id, by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}

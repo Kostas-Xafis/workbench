@@ -43,6 +43,7 @@ function rowMeta(i, { project = true } = {}) {
 		i.area ? esc(i.area) : "",
 		rec ? `recommends: <b>${esc(rec)}</b>` : "",
 		i.unblocks > 0 ? `unblocks ${i.unblocks}` : "",
+		i.taken_name ? (i.taken_by === ME ? "you have it" : `${esc(i.taken_name)} has it`) : "",
 		staleMark(i),
 		deferredMark(i),
 		i.created_at ? esc(ago(i.created_at, { short: true })) : "",

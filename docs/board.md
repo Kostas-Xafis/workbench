@@ -124,6 +124,14 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 
 **Stale work:** an agent's item is flagged when it's doing with no sign of life for a day ("stalled": no note, and no MCP or `wb` call about it; never while a run the board started is on it), or waiting for 7 days. Your own items never are. A row says "stalled 3 d" in amber, Agents lists them under Stuck, and `wb ls` marks them ⚠.
 
+### Taking an item
+
+On a board with more than one person, **I'll take it** (under "Taken by" in the reader, or `wb take <ref>`) puts your name on an open item, so nobody starts the same thing. Starting an agent on it takes it for you.
+
+- Rows say who has it ("Maria has it"), and `wb ls` too.
+- Someone else has it: an agent can't be started on it ("Maria has wb-xxxx: ask them, or take it over first"). **Take it over** (`wb take <ref> --over`) makes it yours after one confirm, and its history says so.
+- **Let go** (`wb take <ref> --let-go`): whoever has it, or the owner. It also lets go by itself when the item is done or dropped, or after 3 days with no change, note or agent call on it.
+
 ### Waiting on another item
 
 An item that's blocked says what it waits on, so answering that item lets the work carry on by itself.

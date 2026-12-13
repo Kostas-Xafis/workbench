@@ -87,6 +87,8 @@ export const ACCESS: Record<string, Rule> = {
 	"POST /api/items/:id/ack": S({ id: "item" }),
 	"POST /api/items/:id/object": S({ id: "item" }),
 	"POST /api/items/:id/defer": S({ id: "item" }),
+	"POST /api/items/:id/take": S({ id: "item", body: "optional" }),
+	"DELETE /api/items/:id/take": S({ id: "item" }),
 	"POST /api/items/:id/give-back": S({ id: "item" }),
 	"POST /api/items/:id/notes": S({ id: "item" }),
 	"POST /api/items/:id/images": S({ id: "item" }),

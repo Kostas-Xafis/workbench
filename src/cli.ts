@@ -36,6 +36,7 @@ import {
 	type Status,
 	memberLine,
 } from "./db";
+import { letGo, takeFor } from "./take";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, RESERVED_SLUGS, type Db } from "./db";
@@ -131,6 +132,9 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb add "title" [options]         new item, prints its id
   wb start <ref> [--session S] [--branch B]   an agent picks it up (session defaults to the
                                    desktop app session it runs in, so the board links to it)
+  wb take <ref> [--over | --let-go]   put your name on it, so nobody else starts it; --over takes it from
+                                   whoever has it, --let-go lets go (it also lets go when done, or after
+                                   3 quiet days)
   wb wait <ref> "why" [--on wb-xxxx ...]   blocked on something; --on names the item it waits on (repeat for
                                    more): the board puts this one back to todo when that one is answered,
                                    finished or dropped. When it's ${name}'s to answer, file it first:
@@ -350,7 +354,7 @@ export function cliHelpers(ctx: CliCtx): {
 }
 
 /** What a member's computer may run (cli.ts on the cloud board, scoped to the projects they see). */
-export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "projects", "guide"]);
+export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "take", "projects", "guide"]);
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
 export async function runCli(given: CliCtx): Promise<number> {
@@ -445,7 +449,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 			who,
 			KIND_MARK[i.kind].padEnd(6),
 			showProject ? i.project.padEnd(12) : "",
-			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
+			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.taken_name ? `  (${i.taken_name} has it)` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
 			where ? ` ${where}` : "",
 			i.stale ? ` ⚠ ${staleLabel(i.stale)}` : "",
 		]
@@ -813,6 +817,15 @@ export async function runCli(given: CliCtx): Promise<number> {
 				const id = idArg();
 				const session = o.session ?? ctx.session;
 				updateItem(db, id, { ...patchFromOptions(), status: "doing", ...(session ? { session } : {}) }, author);
+				out(row(getItem(db, id)!, true));
+				break;
+			}
+			case "take": {
+				// Your name on it (take.ts): this computer's wb is the owner; on the cloud board, whoever's device it is.
+				const id = idArg();
+				const person = ctx.who?.person.id ?? OWNER_ID;
+				if (o["let-go"]) letGo(db, id, person, author);
+				else takeFor(db, id, person, author, { over: !!o.over });
 				out(row(getItem(db, id)!, true));
 				break;
 			}
