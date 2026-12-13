@@ -313,7 +313,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
 			const { httpReporter, jobRunCommand } = await import("./jobrun");
 			await useSyncedFolders(cfg, { dir: process.cwd() });
-			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: toBoard(process.cwd()), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
+			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
 		}
 		case "integrate": {
 			// The folder and Claude Code's settings are read here; the projects and your name come from the cloud board.

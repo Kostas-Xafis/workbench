@@ -41,7 +41,11 @@ export const httpReporter = (cfg: Pick<SyncConfig, "url" | "token">): Reporter =
 	end: (id, e) => cloudFetch(cfg, `/api/jobs/${id}/end`, { method: "POST", body: JSON.stringify(e) }),
 });
 
-export type JobRun = { title: string; command: string[]; cwd: string; by: string; project?: string; item?: string; eta_minutes?: number };
+/**
+ * `cwd` is where the command runs, on this computer. `folder` is that folder as the board knows it (toBoard), which
+ * the job's report carries: on another computer's board it may be a path that doesn't exist here. It defaults to cwd.
+ */
+export type JobRun = { title: string; command: string[]; cwd: string; folder?: string; by: string; project?: string; item?: string; eta_minutes?: number };
 type Sink = { write(chunk: Uint8Array): unknown };
 
 /** Runs the command, reporting as it goes. Returns its exit code (128 + the signal's number when a signal ended it). */
@@ -68,7 +72,7 @@ export async function runJob(
 			clearTimeout(timer);
 		}
 	};
-	const start = { title: j.title, project: j.project, item: j.item, eta_minutes: j.eta_minutes, command: j.command.map(shellWord).join(" "), by: j.by, cwd: j.cwd };
+	const start = { title: j.title, project: j.project, item: j.item, eta_minutes: j.eta_minutes, command: j.command.map(shellWord).join(" "), by: j.by, cwd: j.folder ?? j.cwd };
 
 	let child: ReturnType<typeof Bun.spawn<"inherit", "pipe", "pipe">>;
 	try {
@@ -133,10 +137,10 @@ export async function runJob(
 }
 
 /** `wb job run …` from the whole command line (`argv` as typed after wb). Throws its usage when it isn't one. */
-export function jobRunCommand(rep: Reporter, argv: string[], at: { cwd: string; by: string }): Promise<number> {
+export function jobRunCommand(rep: Reporter, argv: string[], at: { cwd: string; folder?: string; by: string }): Promise<number> {
 	const p = jobRunArgs(argv);
 	const title = p?.args[2];
 	if (!p || !title || p.args[0] !== "job" || p.args[1] !== "run") throw new Error(JOB_RUN_USAGE);
 	const eta_minutes = p.o.eta ? parseEta(p.o.eta) : undefined;
-	return runJob(rep, { title, command: p.command, cwd: at.cwd, by: at.by, project: p.o.project, item: p.o.item, eta_minutes });
+	return runJob(rep, { title, command: p.command, cwd: at.cwd, folder: at.folder, by: at.by, project: p.o.project, item: p.o.item, eta_minutes });
 }
