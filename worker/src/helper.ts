@@ -18,7 +18,7 @@
  *   `helper_cache` and asked again in the background when it's old, so the page never waits on a computer twice.
  */
 import { getItem, logVaultAccess, projects, resolveItem, type Db, type VaultAccess } from "../../src/db";
-import { noteFound, type Found } from "../../src/folders";
+import { maskedPath, noteFound, type Found } from "../../src/folders";
 import {
 	checkChoices,
 	cleanEvents,
@@ -26,6 +26,7 @@ import {
 	costs,
 	desktop,
 	endRun,
+	folderOf,
 	getRun,
 	helperContinues,
 	ASK_WAIT_MS,
@@ -34,6 +35,7 @@ import {
 	places,
 	runsInfo,
 	save,
+	startRefusal,
 	sendUnblocked,
 	startRun,
 	type From,
@@ -49,11 +51,18 @@ import { codeAsked, codePick, type CodeLinks, type RepoState } from "../../src/g
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
-import { OWNER_ID, type Asker } from "../../src/people";
+import { askerOf, OWNER_ID, type Asker } from "../../src/people";
+import type { Device } from "../../src/devices";
 
 type RouteCtx = { device: { id: string; name: string } | null; who?: Asker };
 /** What a run started from a device says it came from: the device, and a member's name with it. */
-const deviceLabel = (c: RouteCtx) => (c.device ? (c.who && !c.who.owner ? `${c.who.person.name}'s ${c.device.name}` : c.device.name) : "the cloud board");
+const deviceLabel = (c: RouteCtx) => {
+	if (!c.device) return "the cloud board";
+	if (!c.who || c.who.owner) return c.device.name;
+	// "Maria's laptop" says whose already.
+	const whose = `${c.who.person.name}'s`;
+	return c.device.name.toLowerCase().startsWith(whose.toLowerCase()) ? c.device.name : `${whose} ${c.device.name}`;
+};
 /** A member's runs are theirs (dispatch.ts From.by); the owner's stay "kostas". */
 const memberBy = (c: RouteCtx): { by?: string; person?: string } => (c.who && !c.who.owner ? { by: c.who.person.name, person: c.who.person.id } : {});
 
@@ -87,10 +96,18 @@ type ToHelper =
 
 type RunRef = { id: number; tag: string; pid: number; unit: string; status: string; started_at: string };
 /** `caps`: what its helper says it can do beyond what its version says ("continue"); none from one before 0.5.0. */
-export type Computer = { device: string; name: string; version: string; folders: string[]; caps?: string[]; via: "ws" | "poll"; ws?: WebSocket };
-type Attachment = { device: string; at: number; hello?: Omit<Computer, "device" | "via" | "ws"> };
+/** `person`: whose computer it is (people.ts). Only the owner's do the board's work; a member's runs only the agents
+ * that member starts (launch). */
+export type Computer = { device: string; name: string; version: string; folders: string[]; caps?: string[]; via: "ws" | "poll"; ws?: WebSocket; person?: string };
+type Attachment = { device: string; at: number; hello?: Omit<Computer, "device" | "via" | "ws" | "person"> };
 
 export class NoComputer extends Error {}
+/** More than one of the starter's computers could run it: the page asks which, and starts it again with `computer`. */
+export class WhichComputer extends Error {
+	constructor(readonly computers: { device: string; name: string }[]) {
+		super(`Which computer runs it? ${computers.map((c) => c.name).join(", ")}`);
+	}
+}
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 
@@ -124,7 +141,8 @@ export class Helpers {
 
 		// The board's own code, with what needs a computer handed to one.
 		launcher.launch = (spec) => this.launch(spec);
-		places.has = (path) => this.online().some((h) => h.folders.includes(path));
+		// Any computer's, a member's too: whose computer runs it is the launcher's to say (runner).
+		places.has = (path) => this.helpers().some((h) => h.folders.includes(path));
 		places.continueWhy = (session, folder) => {
 			try {
 				const h = this.continuer(session, folder);
@@ -154,7 +172,13 @@ export class Helpers {
 
 	/* ---------- Who is online ---------- */
 
+	/** The owner's computers that are online: what does the board's work (jobs, trackers, git, costs, runs of the owner's). */
 	online(): Computer[] {
+		return this.helpers().filter((h) => h.person === OWNER_ID);
+	}
+
+	/** Every computer online, the members' too, each with whose it is. */
+	helpers(): Computer[] {
 		const out = new Map<string, Computer>();
 		const now = Date.now();
 		for (const ws of this.ctx.getWebSockets()) {
@@ -173,7 +197,38 @@ export class Helpers {
 		}[];
 		for (const s of seen) if (!out.has(s.device)) out.set(s.device, { ...s, folders: JSON.parse(s.folders), caps: JSON.parse(s.caps || "[]"), via: "poll" });
 		// A removed device is no helper, even before its socket closes.
-		return [...out.values()].filter((h) => this.deviceOk(h.device));
+		const people = new Map((this.db.query("SELECT id, person FROM devices").all() as { id: string; person: string }[]).map((d) => [d.id, d.person]));
+		return [...out.values()].filter((h) => people.has(h.device)).map((h) => ({ ...h, person: people.get(h.device) }));
+	}
+
+	/**
+	 * A member's computer knows the projects it sees by maskedPath (src/access.ts): what it says it has goes back to
+	 * the board's folders, of their projects only. The owner's computers say the board's folders as they are.
+	 */
+	private boardFolders(device: string, folders: string[]): string[] {
+		const person = this.personOf(device);
+		if (!person || person === OWNER_ID) return folders;
+		const a = askerOf(this.db, { person } as Device);
+		const has = new Set(folders);
+		return projects(this.db)
+			.filter((p) => p.path && a.sees(p.slug) && has.has(maskedPath(p.path)))
+			.map((p) => p.path);
+	}
+
+	/** A run's folders as a member's computer knows them (boardFolders, the other way). */
+	private forMember(spec: Launch): Launch {
+		const paths = projects(this.db).map((p) => p.path).filter(Boolean).sort((x, y) => y.length - x.length);
+		const mask = (f?: string) => {
+			if (!f) return f;
+			const base = paths.find((p) => f === p || f.startsWith(`${p}/`));
+			return base ? maskedPath(base) + f.slice(base.length) : f;
+		};
+		return { ...spec, cwd: mask(spec.cwd) ?? "", ...(spec.folder ? { folder: mask(spec.folder) } : {}) };
+	}
+
+	/** Whose device it is (people.ts), or undefined for one no longer on the board. */
+	private personOf(device: string): string | undefined {
+		return (this.db.query("SELECT person FROM devices WHERE id = ?").get(device) as { person: string } | null)?.person;
 	}
 
 	/** A device on the board that's the owner's: a member's computer is never a helper (src/access.ts), so no job for
@@ -186,7 +241,8 @@ export class Helpers {
 	private pick(o: { need?: string; prefer?: string; device?: string } = {}): Computer {
 		const all = this.online();
 		if (o.device) {
-			const h = all.find((x) => x.device === o.device);
+			// Named by the caller, who chose it for its own reasons (a member's run on their computer: runner).
+			const h = this.helpers().find((x) => x.device === o.device);
 			if (!h) throw new NoComputer("The computer that runs it isn't online.");
 			return h;
 		}
@@ -238,7 +294,7 @@ export class Helpers {
 	}
 
 	private socketOf(device: string) {
-		return this.online().find((h) => h.device === device && h.ws)?.ws;
+		return this.helpers().find((h) => h.device === device && h.ws)?.ws;
 	}
 
 	/** The device's jobs that nobody took yet, now taken. */
@@ -272,9 +328,38 @@ export class Helpers {
 		return before && this.online().some((x) => x.device === before && x.folders.includes(folder)) ? this.pick({ device: before }) : this.pick({ need: folder });
 	}
 
+	/**
+	 * The computer a fresh run starts on: one of the starter's own that has the folder. The one they pressed it on
+	 * when it has it; the one they picked (`computer`); their only one with it; else they're asked which (WhichComputer).
+	 * The owner's runs (autopilot's too) go to the owner's computers as before.
+	 */
+	runner(spec: Pick<Launch, "person" | "device" | "computer">, folder: string): Computer {
+		const person = spec.person ?? OWNER_ID;
+		const mine = this.helpers().filter((h) => h.person === person);
+		// The owner is never asked: the computer they picked, the one they pressed it on, else any of theirs (pick).
+		if (person === OWNER_ID && !spec.computer) return mine.find((h) => h.device === spec.device && h.folders.includes(folder)) ?? this.pick({ need: folder });
+		const fit = mine.filter((h) => h.folders.includes(folder));
+		if (spec.computer) {
+			const h = mine.find((x) => x.device === spec.computer);
+			if (!h) throw new NoComputer("That computer isn't one of yours that's online.");
+			if (!h.folders.includes(folder)) throw new NoComputer(`${h.name} doesn't have ${folder}.`);
+			return h;
+		}
+		const here = fit.find((h) => h.device === spec.device);
+		if (here) return here;
+		if (fit.length === 1) return fit[0];
+		if (fit.length > 1) throw new WhichComputer(fit.map((h) => ({ device: h.device, name: h.name })));
+		if (person === OWNER_ID) return this.pick({ need: folder });
+		throw new NoComputer(
+			mine.length
+				? `None of your computers that's online has ${folder}. Open the project there, or start it from a computer that has it.`
+				: "None of your computers is online to run it. Open the Workbench app on yours.",
+		);
+	}
+
 	private async launch(spec: Launch): Promise<Launched> {
 		const folder = spec.folder || spec.cwd;
-		const h = spec.resume ? this.continuer(spec.resume, folder) : this.pick({ need: folder });
+		const h = spec.resume ? this.continuer(spec.resume, folder) : this.runner(spec, folder);
 		// An older helper would run a continuation as a fresh run (it knows no resume, folder or base).
 		if (spec.resume && !helperContinues(h.version, h.caps)) throw new Error(`Update the Workbench app on ${h.name} to continue sessions from the board.`);
 		if ((spec.live?.ask && !h.caps?.includes("ask")) || (spec.live?.tell && !h.caps?.includes("tell")))
@@ -282,14 +367,14 @@ export class Helpers {
 		this.db.query("INSERT OR REPLACE INTO helper_runs (run_id, device) VALUES (?, ?)").run(spec.id, h.device);
 		this.db.query("INSERT OR REPLACE INTO helper_ran (run_id, device) VALUES (?, ?)").run(spec.id, h.device);
 		// Long enough for the computer's window asking whether a new command may run (ASK_WAIT_MS): a yes starts it.
-		const out = await this.ask<Launched>("run", spec, { device: h.device, timeout: ASK_WAIT_MS + 30e3 });
+		const out = await this.ask<Launched>("run", h.person === OWNER_ID ? spec : this.forMember(spec), { device: h.device, timeout: ASK_WAIT_MS + 30e3 });
 		return { pid: Number(out?.pid) || 0, unit: String(out?.unit ?? ""), cwd: typeof out?.cwd === "string" ? out.cwd.slice(0, 1000) : "" };
 	}
 
 	/** A message to a running agent: the computer that runs it writes it to the run's stdin (src/helper.ts, "tell"). */
 	private async tell(id: number, text: string): Promise<InputSent> {
 		const at = (this.db.query("SELECT device FROM helper_runs WHERE run_id = ?").get(id) as { device: string } | null)?.device;
-		const h = at ? this.online().find((x) => x.device === at) : undefined;
+		const h = at ? this.helpers().find((x) => x.device === at) : undefined;
 		if (!h) throw new Error("The computer that runs it isn't online.");
 		if (!h.caps?.includes("tell")) throw new Error(`Update the Workbench app on ${h.name} to send messages to a running agent.`);
 		const out = await this.ask<string>("tell", { id, text }, { device: h.device, timeout: 15e3 });
@@ -468,22 +553,36 @@ export class Helpers {
 		const refuse = (error: string, status = 403) => json({ error }, status);
 		switch (pattern) {
 			case "/api/runs": {
-				if (req.method === "GET" && !url.searchParams.get("item")) return json(await this.runsPanel(c.device?.name ?? ""));
+				if (req.method === "GET" && !url.searchParams.get("item")) return json(await this.runsPanel(c.device?.name ?? "", c.who && !c.who.owner ? c.who.person.id : ""));
 				if (!post) return null;
 				if (!c.boardOnly) return refuse("agents start only from the board's own page or a tool with this board's token");
-				if (!this.online().length) return refuse(NO_COMPUTER_AGENTS, 503);
+				// A member's run goes to one of their own computers (runner); the owner's to the owner's.
+				const member = !!c.who && !c.who.owner;
+				if (!(member ? this.helpers().some((h) => h.person === c.who!.person.id) : this.online().length))
+					return refuse(member ? "None of your computers is online to run it. Open the Workbench app on yours." : NO_COMPUTER_AGENTS, 503);
 				try {
-					const { item, answer, object, from, choices, take, explain } = (await req.json()) as { item?: unknown; answer?: unknown; object?: unknown; from?: unknown; choices?: unknown; take?: unknown; explain?: unknown };
+					const { item, answer, object, from, choices, take, explain, computer } = (await req.json()) as { item?: unknown; answer?: unknown; object?: unknown; from?: unknown; choices?: unknown; take?: unknown; explain?: unknown; computer?: unknown };
 					const id = resolveItem(db, String(item));
 					if (id === undefined) throw new Error(`no item ${item}`);
 					const how = answer !== undefined ? { answer: Array.isArray(answer) ? answer.map(String) : String(answer) } : object !== undefined ? { object: String(object) } : {};
 					const name = deviceLabel(c);
-					const who: From = { ...(from === "cli" ? { where: "cli", label: `wb run on ${name}` } : { where: "local", label: name }), ...memberBy(c) };
+					const who: From = {
+						...(from === "cli" ? { where: "cli", label: `wb run on ${name}` } : { where: "local", label: name }),
+						...memberBy(c),
+						...(c.device ? { device: c.device.id } : {}),
+						...(typeof computer === "string" && computer ? { computer } : {}),
+					};
 					// A model, effort or mode for this run only (wb run --model …); the computer still checks the command.
+					// Which computer, asked before the run is made, so a question leaves no failed run behind.
+					const it = getItem(db, id);
+					const folder = it ? folderOf(db, it.project) : "";
+					if (folder && (who.person || who.computer)) this.runner({ person: who.person, device: who.device, computer: who.computer }, folder);
 					const run = await startRun(db, id, who, { ...how, choices: checkChoices(choices), take: take === true, explain: explain === true });
 					return json({ run, item: getItem(db, run.item_id) }, 201);
 				} catch (e) {
-					return json({ error: (e as Error).message }, 400);
+					// Asked which of their computers: the page picks one and starts it again (ui/dispatch.js).
+					if (e instanceof WhichComputer) return json({ error: e.message, computers: e.computers }, 409);
+					return json({ error: (e as Error).message }, e instanceof NoComputer ? 503 : 400);
 				}
 			}
 			case "/api/runs/:id/continue": {
@@ -503,8 +602,11 @@ export class Helpers {
 			case "/api/agents": {
 				const name = c.device?.name || "the cloud board";
 				try {
-					const view = await agentsView(db, { project: url.searchParams.get("project") || "*", since: url.searchParams.get("since") || undefined }, c.boardOnly ? { where: "local", label: name } : null);
-					if (!this.online().length) view.start = { allowed: false, why: view.start.why || NO_COMPUTER_AGENTS };
+					const member = c.who && !c.who.owner ? c.who.person.id : "";
+					const view = await agentsView(db, { project: url.searchParams.get("project") || "*", since: url.searchParams.get("since") || undefined }, c.boardOnly ? { where: "local", label: name, ...memberBy(c) } : null);
+					// A member's agents run on their own computers; the owner's on the owner's.
+					if (!(member ? this.helpers().some((h) => h.person === member) : this.online().length))
+						view.start = { allowed: false, why: view.start.why || (member ? "None of your computers is online to run agents. Open the Workbench app on yours." : NO_COMPUTER_AGENTS) };
 					return json(view);
 				} catch (e) {
 					return json({ error: (e as Error).message }, 400);
@@ -530,7 +632,10 @@ export class Helpers {
 			case "/api/runs/:id/stop": {
 				if (!post) return null;
 				if (!c.boardOnly) return refuse("runs stop only from the board's own page or a tool with this board's token");
-				return this.stop(Number(url.pathname.split("/")[3]));
+				const id = Number(url.pathname.split("/")[3]);
+				// A member stops their own runs only.
+				if (c.who && !c.who.owner && getRun(db, id)?.person !== c.who.person.id) return refuse("only whoever started a run, or the board's owner, stops it");
+				return this.stop(id);
 			}
 			// Move to Claude Desktop: marked moved here, then stopped on its computer as Stop does. The page opens the
 			// session's link on the device it's on.
@@ -601,9 +706,16 @@ export class Helpers {
 	}
 
 	/** Settings → Agents and the item dialog's panel: as on a computer, with whether a computer is there to run them. */
-	private async runsPanel(device: string) {
+	private async runsPanel(device: string, member = "") {
 		const info = await runsInfo(this.db, { where: "local", label: device });
 		const computers = this.online().map((h) => h.name);
+		// A member: whether they may start one now, by their own limits and on their own computers (access.ts sifts
+		// the rest of the panel down to their projects).
+		if (member) {
+			const no = (await startRefusal(this.db, { where: "local", label: device, person: member }))?.why;
+			const theirs = this.helpers().some((h) => h.person === member);
+			return { ...info, member_start: { allowed: !no && theirs, why: no ?? (theirs ? "" : "None of your computers is online to run agents. Open the Workbench app on yours.") } };
+		}
 		if (computers.length) return { ...info, computers };
 		return { ...info, allowed: false, why: info.on ? NO_COMPUTER_AGENTS : info.why, computers };
 	}
@@ -633,7 +745,7 @@ export class Helpers {
 		if (r.ended_at) return json(r);
 		db.query("UPDATE runs SET status = 'stopped' WHERE id = ? AND ended_at IS NULL").run(id);
 		const at = (db.query("SELECT device FROM helper_runs WHERE run_id = ?").get(id) as { device: string } | null)?.device;
-		const there = !!at && this.online().some((h) => h.device === at);
+		const there = !!at && this.helpers().some((h) => h.device === at);
 		if (there) await this.ask("stop", { id: r.id, pid: r.pid, tag: r.tag, unit: r.unit }, { device: at, timeout: 10e3 }).catch(() => {});
 		const now = getRun(db, id)!;
 		// Its computer is gone: what's known is how it ended. (If it comes back, its helper is told to stop it.)
@@ -647,6 +759,14 @@ export class Helpers {
 	/** One message from a helper; what it gets back. */
 	async handle(device: string, m: FromHelper, ws?: WebSocket): Promise<ToHelper[]> {
 		const db = this.db;
+		// A member's computer: it says hello, answers its jobs (only its own runs' are ever sent to it) and reports on
+		// the runs it runs; nothing else it says is taken.
+		if (this.personOf(device) !== OWNER_ID) {
+			const ours = (id: unknown) => !!db.query("SELECT 1 FROM helper_runs WHERE run_id = ? AND device = ?").get(Number(id), device);
+			if (m?.t === "run" || m?.t === "ended") {
+				if (!ours(m.id)) return m.t === "run" ? [{ t: "stop", id: Number(m.id) }] : [{ t: "ack", id: Number(m.id) }];
+			} else if (m?.t !== "hello" && m?.t !== "done") return [];
+		}
 		switch (m?.t) {
 			case "hello":
 				return this.hello(device, m, ws);
@@ -687,7 +807,7 @@ export class Helpers {
 		const hello = {
 			name: String(named || m.name || "a computer").slice(0, 80),
 			version: String(m.version ?? "").slice(0, 40),
-			folders: (Array.isArray(m.folders) ? m.folders : []).filter((f): f is string => typeof f === "string").slice(0, 1000),
+			folders: this.boardFolders(device, (Array.isArray(m.folders) ? m.folders : []).filter((f): f is string => typeof f === "string").slice(0, 1000)),
 			caps: (Array.isArray(m.caps) ? m.caps : []).filter((c): c is string => typeof c === "string").slice(0, 20).map((c) => c.slice(0, 40)),
 		};
 		// Where it keeps each project (src/folders.ts), for Settings → Projects, and its folders' remotes, which another
@@ -709,9 +829,10 @@ export class Helpers {
 		const runs = db
 			.query("SELECT r.id, r.tag, r.pid, r.unit, r.status, r.started_at FROM runs r JOIN helper_runs h ON h.run_id = r.id WHERE h.device = ? AND r.ended_at IS NULL")
 			.all(device) as RunRef[];
-		const orphans = db
-			.query("SELECT id, tag, pid, unit, status, started_at FROM runs WHERE ended_at IS NULL AND pid > 0 AND id NOT IN (SELECT run_id FROM helper_runs)")
-			.all() as RunRef[];
+		// Runs no computer claims are the owner's computers' to adopt, never a member's.
+		const orphans = this.deviceOk(device)
+			? (db.query("SELECT id, tag, pid, unit, status, started_at FROM runs WHERE ended_at IS NULL AND pid > 0 AND id NOT IN (SELECT run_id FROM helper_runs)").all() as RunRef[])
+			: [];
 		// Jobs that waited for it (a reconnect) go once it has its welcome.
 		if (ws) setTimeout(() => this.deliver(device), 0);
 		return [{ t: "welcome", device, name: hello.name, runs, orphans }];
@@ -757,6 +878,9 @@ export class Helpers {
 		if (!device || !/^Bearer\s/i.test(req.headers.get("authorization") ?? "") || req.headers.get("origin"))
 			return json({ error: "the helper's calls take a device token in an Authorization header" }, 403);
 		const what = url.pathname.slice("/api/helper/".length);
+		// A member's computer runs only their own agents: it connects, polls and reports, and lists only its own.
+		const member = this.personOf(device.id) !== OWNER_ID;
+		if (member && !["ws", "poll", "call", ""].includes(what)) return json({ error: "only the board's owner's computers do that" }, 403);
 		if (what === "ws") {
 			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "this is a WebSocket" }, 426);
 			const pair = new WebSocketPair();
@@ -766,7 +890,9 @@ export class Helpers {
 			return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 		}
 		if (what === "" && req.method === "GET")
-			return json({ computers: this.online().map(({ ws: _, folders, ...h }) => ({ ...h, folders: folders.length })) });
+			return json({
+				computers: (member ? this.helpers().filter((h) => h.person === this.personOf(device.id)) : this.online()).map(({ ws: _, folders, ...h }) => ({ ...h, folders: folders.length })),
+			});
 		if (req.method !== "POST") return json({ error: "POST" }, 405);
 		const body = (await req.json().catch(() => ({}))) as { msgs?: FromHelper[]; hello?: Hello; wait?: number; entry?: Omit<VaultAccess, "id" | "at"> };
 		if (what === "call") {
@@ -815,7 +941,7 @@ export class Helpers {
 
 	async message(ws: WebSocket, data: string | ArrayBuffer) {
 		const a = ws.deserializeAttachment() as Attachment | null;
-		if (!a || !this.deviceOk(a.device)) {
+		if (!a || !this.personOf(a.device)) {
 			try {
 				ws.close(4001, "this computer's device was removed from the cloud board");
 			} catch {}

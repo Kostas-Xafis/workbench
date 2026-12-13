@@ -184,7 +184,7 @@ describe("people", () => {
 		expect(listPeople(other)).toEqual(listPeople(db));
 		const lines = [...exportLines(db)];
 		const header = JSON.parse(lines[0]);
-		expect(header.tables.find((t: { name: string }) => t.name === "people").columns).toEqual(["id", "name", "role", "created_at"]);
+		expect(header.tables.find((t: { name: string }) => t.name === "people").columns).toEqual(["id", "name", "role", "created_at", "agents_at_once", "agents_per_day", "agents_day_dollars"]);
 		expect(header.tables.some((t: { name: string }) => t.name === "devices")).toBe(false);
 		expect(lines.some((l) => l.includes('"t":"people"') && l.includes("Maria"))).toBe(true);
 	});

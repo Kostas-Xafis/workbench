@@ -14,14 +14,16 @@
  *   counted again from what they see; an error never names what's hidden.
  * - **member**: needs no project (the page and its files, pairing, their own devices, their own notifications).
  * - **owner**: refused, with the reason (settings, people, organizations, projects, the vault, data, backups,
- *   sharing, data sources, health, MCP, the computer helper, moving the board, and anything that starts or steers an
- *   agent: agents run on the owner's computer, as the owner).
+ *   sharing, data sources, health, MCP, moving the board, and steering an agent). On the cloud board a member starts
+ *   agents on items they see, which run on their own computer within their limits, and stops their own; their
+ *   computer's helper connects, and gets only those runs (worker/src/helper.ts).
  *
  * A route that isn't in the table is refused to members: a route added later is never open by accident, and
  * test/access.test.ts fails until it's classified.
  */
 import { resolveItem, type Db, type SearchScope } from "./db";
 import { ownerOnly, type Asker } from "./people";
+import { maskedPath } from "./folders";
 
 /** What an id in a route's path is: the thing it is looked up as, to find its project. */
 export type Kind = "item" | "run" | "report" | "image" | "job" | "tracker" | "link" | "goal" | "ruling" | "permission" | "project";
@@ -154,6 +156,7 @@ export const ACCESS: Record<string, Rule> = {
 	"PATCH /api/people/:id": O,
 	"DELETE /api/people/:id": O,
 	"PUT /api/people/:id/orgs": O,
+	"PUT /api/people/:id/agents": O,
 	"POST /api/projects": O,
 	"PATCH /api/projects/:slug": O,
 	"PUT /api/projects/:slug/folder": O,
@@ -195,11 +198,13 @@ export const ACCESS: Record<string, Rule> = {
 	"PATCH /api/trackers/:id": O,
 	"DELETE /api/trackers/:id": O,
 	"POST /api/runs/test": O,
-	// Agents run on the owner's computer, as the owner, with the whole board: only the owner starts or steers one.
-	"POST /api/runs": O,
+	// Agents: a member starts one on an item they see, which runs on their own computer within their limits (the
+	// cloud board only: on a computer the board's own page is the owner's, routes.ts runFrom), and stops their own.
+	// Steering one (answering it, telling it, continuing, moving it) stays the owner's.
+	"POST /api/runs": S(),
 	"POST /api/runs/:id/tell": O,
 	"POST /api/runs/:id/continue": O,
-	"POST /api/runs/:id/stop": O,
+	"POST /api/runs/:id/stop": S({ id: "run" }),
 	"POST /api/runs/:id/move": O,
 	"POST /api/runs/:id/permissions": O,
 	"POST /api/permissions/:id": O,
@@ -256,7 +261,8 @@ export const CLOUD_PATHS: Record<string, Rule> = {
 	"POST /api/sync/rows": O,
 	"POST /api/sync/sources/reseal": O,
 	"POST /api/sync/sources/export": O,
-	"* /api/helper": O,
+	// A member's computer runs the agents they start, and nothing else of the board's (worker/src/helper.ts).
+	"* /api/helper": M(),
 };
 
 /** The rule for a request: its method's, else any method's; undefined when it isn't classified (refused). */
@@ -382,11 +388,16 @@ export class MemberView {
 
 	/** Fields of a kept object that name a hidden item (a ruling's item_ref and question) are emptied; counts of
 	 * what waits on an item, and what it waits on, are counted again from what they see; what describes the owner's
-	 * computer (commands, folders, process ids, which device started a run, its session there) goes. */
+	 * computer (commands, run folders, process ids, which device started a run, its session there) goes. */
 	fields(r: Record<string, unknown>) {
 		for (const k of ["command", "continueCommand", "cwd", "pid", "tag", "started_from"]) delete r[k];
 		if (typeof r.item_id === "number" && "started_at" in r) for (const k of ["session", "desktop"]) delete r[k];
-		if (typeof r.slug === "string" && "org" in r && "path" in r) for (const k of ["path", "remote", "here"]) delete r[k];
+		// A project's folder only as maskedPath has it (no account name): a member's own computer finds its copy by it,
+		// and by its remote, to run their agents. Where the owner's own computers keep it goes.
+		if (typeof r.slug === "string" && "org" in r && "path" in r) {
+			r.path = maskedPath(String(r.path ?? ""));
+			delete r.here;
+		}
 		if (Array.isArray(r.limits) && r.limits.every((x) => typeof x === "string")) r.limits = (r.limits as string[]).filter((x) => this.error(x) === x);
 		const hiddenItem = (typeof r.item_id === "number" && !this.seesItem(r.item_id)) || (typeof r.item_ref === "string" && r.item_ref && !this.seesRef(r.item_ref));
 		if (hiddenItem) {
@@ -529,13 +540,16 @@ export class MemberView {
 			};
 		}
 		if (out === "runs" && d && typeof d === "object") {
-			// What the Agents place reads, of their projects: no commands, limits, spending or computers. They start none.
-			const r = this.walk(d) as { active?: { started_at?: string }[]; runs?: { started_at?: string }[]; permissions?: unknown[]; folders?: string[] };
+			// What the Agents place reads, of their projects: no commands, limits, spending or computers. Whether they may
+			// start one themselves comes from the cloud board (member_start: their limits, their computers); on a
+			// computer they start none.
+			const r = this.walk(d) as { active?: { started_at?: string }[]; runs?: { started_at?: string }[]; permissions?: unknown[]; folders?: string[]; member_start?: { allowed?: boolean; why?: string } };
 			const day = new Date().toISOString().slice(0, 10);
+			const own = r.member_start;
 			return {
-				on: false,
-				allowed: false,
-				why: "Agents are started by the board's owner.",
+				on: !!own,
+				allowed: !!own?.allowed,
+				why: own ? String(own.why ?? "") : "Agents are started by the board's owner.",
 				limited: false,
 				desktop: false,
 				running: (r.active ?? []).length,

@@ -250,6 +250,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb devices                       phones paired with the board, and when each was last seen
   wb people                        who is on the board, each with their devices and what they see
   wb people give|take <person> <org>   a member sees an organization's projects, or no longer (the owner sees all)
+  wb people limits <person> [--at-once N] [--per-day N] [--cost DOLLARS]   a member's own agent limits (board
+                                   for the board's, which is also the most); their runs count apart from yours
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
   wb sync ...                      the board on Cloudflare instead of this computer (docs/cloud.md): wb sync help
@@ -1303,7 +1305,19 @@ export async function runCli(given: CliCtx): Promise<number> {
 					(sub === "give" ? giveOrg : takeOrg)(db, p.id, org.slug);
 					const now = orgsOf(db, p.id);
 					out(`${p.name} sees ${now.length ? now.join(", ") : "nothing (no organization)"}`);
-				} else if (sub) die("usage: wb people [give|take <person> <organization>]");
+				} else if (sub === "limits") {
+					// A member's own agent limits ("board": the board's), never above Settings → Agents.
+					const { agentLimitsOf, setAgentLimits } = await import("./people");
+					const p = findPerson(db, args[2]);
+					if (!p) die("usage: wb people limits <person> [--at-once N] [--per-day N] [--cost DOLLARS]   (board for the board's)");
+					const v = (x: string | undefined) => (x === undefined ? undefined : x === "board" ? null : x);
+					const patch = Object.fromEntries(
+						([["atOnce", v(o["at-once"])], ["perDay", v(o["per-day"])], ["cap", v(o.cost)]] as const).filter(([, x]) => x !== undefined),
+					);
+					const l = Object.keys(patch).length ? setAgentLimits(db, p.id, patch as never) : agentLimitsOf(db, p.id);
+					const say = (n: number | null, what: string) => `${n ?? "the board's"} ${what}`;
+					out(`${p.name}: ${say(l.atOnce, "at once")}, ${say(l.perDay, "per day")}, ${l.cap === null ? "the board's cost" : `$${l.cap}`} a day`);
+				} else if (sub) die("usage: wb people [give|take <person> <organization> | limits <person> ...]");
 				else out(peopleText(db, listDevices(db)));
 				break;
 			}

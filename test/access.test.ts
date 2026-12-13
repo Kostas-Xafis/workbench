@@ -267,7 +267,8 @@ describe("a member with one organization", () => {
 		const mine = String(b.ids.site.item);
 		expect((await b.call("PATCH", "/api/items/:id", { id: mine }, { project: "zz-home-proj" })).status).toBe(404);
 		// A run: not on any item (agents are the owner's).
-		expect((await b.call("POST", "/api/runs", {}, { item: b.ids["zz-globex-proj"].item })).status).toBe(403);
+		// An item they can't see answers as missing; on a computer, one they see is refused (agents run on the owner's).
+		expect((await b.call("POST", "/api/runs", {}, { item: b.ids["zz-globex-proj"].item })).status).toBe(404);
 		expect((b.db.query("SELECT COUNT(*) AS n FROM items").get() as { n: number }).n).toBe(before);
 		expect(b.db.query("SELECT project FROM items WHERE ref = ?").get(mine)).toEqual({ project: "site" });
 
@@ -659,7 +660,8 @@ describe("a member, as the re-probe found", () => {
 		const gh = sift(b.db, askerOf(b.db, b.phone), { github: { projects: [{ project: "site", running: [1], recent: [] }, { project: "zz-globex-proj", running: [1, 2], recent: [] }], counts: { running: 3 } } }) as { github: { counts: { running: number } } };
 		expect(gh.github.counts.running).toBe(1);
 		const projects = JSON.parse((await b.call("GET", "/api/projects")).text);
-		expect(projects[0].path).toBeUndefined();
+		// Only as their own computer needs it to find its copy: under a home, with no account name.
+		expect(projects[0].path).toBe("~/site");
 	});
 });
 

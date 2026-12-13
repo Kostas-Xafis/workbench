@@ -14,7 +14,7 @@
  * there is none (the computer restarted, or it was killed). So a restart never leaves a run "running" for ever.
  */
 import { takeFor, takenRefusal } from "./take";
-import { OWNER_ID } from "./people";
+import { agentLimitsOf, getPerson, OWNER_ID } from "./people";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -35,6 +35,8 @@ export type RunStatus = "running" | "done" | "failed" | "stopped";
 export type RunKind = "run" | "land" | "explain";
 export type Run = {
 	id: number;
+	/** Whose run it is (people.ts id): the owner's "kostas". */
+	person: string;
 	item_id: number;
 	ref: string;
 	title: string;
@@ -89,8 +91,10 @@ export type Run = {
 	tag: string;
 };
 /** Who asks for a run, and from where. */
-/** `person`: who started it (people.ts id); the owner when not given. A run takes the item for them (take.ts). */
-export type From = { where: "local" | "phone" | "cli" | "auto"; label: string; by?: string; person?: string };
+/** `person`: who started it (people.ts id); the owner when not given. A run takes the item for them (take.ts), counts
+ * against their limits (personLimits) and, on the cloud board, runs on their computer: `device` is the one they pressed
+ * it on, `computer` one they picked when that one hasn't the folder (worker/src/helper.ts launch). */
+export type From = { where: "local" | "phone" | "cli" | "auto"; label: string; by?: string; person?: string; device?: string; computer?: string };
 
 const TAIL_LINES = 200;
 const LINE_MAX = 500;
@@ -131,6 +135,8 @@ export function createRunTables(db: Db) {
 	if (!cols.includes("choices")) db.run("ALTER TABLE runs ADD COLUMN choices TEXT NOT NULL DEFAULT ''");
 	if (!cols.includes("moved")) db.run("ALTER TABLE runs ADD COLUMN moved INTEGER NOT NULL DEFAULT 0");
 	if (!cols.includes("live")) db.run("ALTER TABLE runs ADD COLUMN live TEXT NOT NULL DEFAULT ''");
+	// Whose run it is (people.ts id): what it counts against (personLimits), and on the cloud board whose computer runs it.
+	if (!cols.includes("person")) db.run("ALTER TABLE runs ADD COLUMN person TEXT NOT NULL DEFAULT 'kostas'");
 	db.run("CREATE INDEX IF NOT EXISTS runs_item ON runs(item_id, id)");
 	db.run("CREATE INDEX IF NOT EXISTS runs_started ON runs(started_at)");
 	db.run("CREATE INDEX IF NOT EXISTS runs_session ON runs(session)");
@@ -176,6 +182,8 @@ export const latestRun = (db: Db, item: number) => {
 };
 export const liveRuns = (db: Db) => running(db);
 const running = (db: Db) => (db.query(`SELECT ${COLS} FROM ${FROM} WHERE r.ended_at IS NULL ORDER BY r.id`).all() as Run[]).map(withLink);
+/** How many of `person`'s runs go now. */
+const runningOf = (db: Db, person: string) => (db.query("SELECT COUNT(*) AS n FROM runs WHERE ended_at IS NULL AND person = ?").get(person) as { n: number }).n;
 
 const sqlTime = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
 const fromSql = (s: string) => new Date(s.replace(" ", "T") + "Z");
@@ -185,14 +193,17 @@ export function dayStart(db: Db, now = new Date()) {
 	const d = new Date(now.getTime() - h * 3600e3);
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h);
 }
-const startedToday = (db: Db, now = new Date()) =>
-	db.query("SELECT * FROM runs WHERE started_at >= ? ORDER BY id").all(sqlTime(dayStart(db, now))) as Run[];
+/** Today's runs; `person`'s only, when given. */
+const startedToday = (db: Db, now = new Date(), person?: string) =>
+	(person === undefined
+		? db.query("SELECT * FROM runs WHERE started_at >= ? ORDER BY id").all(sqlTime(dayStart(db, now)))
+		: db.query("SELECT * FROM runs WHERE started_at >= ? AND person = ? ORDER BY id").all(sqlTime(dayStart(db, now)), person)) as Run[];
 
 /** Where the cost of sessions comes from; tests put their own here instead of Claude Code's transcripts. */
 export const costs = { of: sessionsCost };
 /** What today's runs cost: per run, the Usage page's count for its session, or what the agent reported if more. */
-export async function spentToday(db: Db, now = new Date()): Promise<number> {
-	const today = startedToday(db, now);
+export async function spentToday(db: Db, now = new Date(), person?: string): Promise<number> {
+	const today = startedToday(db, now, person);
 	if (!today.length) return 0;
 	const measured = await costs.of(today.map((r) => r.session), dayStart(db, now).getTime()).catch(() => new Map<string, number>());
 	return today.reduce((sum, r) => sum + Math.max(r.cost ?? 0, measured.get(r.session) ?? 0), 0);
@@ -624,7 +635,7 @@ export const places = {
 	 * from its helper instead. */
 	settle: (db: Db) => void pollRuns(db),
 };
-const folderOf = (db: Db, slug: string) => {
+export const folderOf = (db: Db, slug: string) => {
 	const p = getProject(db, slug);
 	return p?.path && places.has(p.path) ? p.path : "";
 };
@@ -703,21 +714,45 @@ export type Refusal = { why: string; limit?: boolean };
 export async function startRefusal(db: Db, from: From, now = new Date()): Promise<Refusal | undefined> {
 	const no = countRefusal(db, from, now);
 	if (no) return no;
-	const l = limits(db);
+	const person = from.person ?? OWNER_ID;
+	const l = personLimits(db, person);
 	if (l.cap) {
-		const spent = await spentToday(db, now);
-		if (spent >= l.cap) return { why: `Today's agents used ${apiValue(spent)}, the cap is $${l.cap} (Settings → Agents).`, limit: true };
+		const spent = await spentToday(db, now, person);
+		if (spent >= l.cap)
+			return {
+				why: person === OWNER_ID ? `Today's agents used ${apiValue(spent)}, the cap is $${l.cap} (Settings → Agents).` : `${whose(db, person)} agents used ${apiValue(spent)} today, the cap is $${l.cap} (${where(person)}).`,
+				limit: true,
+			};
 	}
+}
+/** "Your" for the owner, "Maria's" for a member: whose limits a refusal speaks of. */
+const whose = (db: Db, person: string) => (person === OWNER_ID ? "Your" : `${getPerson(db, person)?.name ?? "This person"}'s`);
+const where = (person: string) => (person === OWNER_ID ? "Settings → Agents" : "Settings → Data → People");
+
+/**
+ * The limits one person's runs count against: their own (people.ts agentLimitsOf) where the owner set one, never
+ * more than the board's (Settings → Agents), which are the owner's own. Each person's runs are counted apart, so one
+ * person's day can't use up another's.
+ */
+export function personLimits(db: Db, person: string): Limits {
+	const l = limits(db);
+	if (person === OWNER_ID) return l;
+	const own = agentLimitsOf(db, person);
+	const min = (mine: number | null, board: number) => (mine === null ? board : board ? Math.min(mine, board) : mine);
+	return { ...l, atOnce: min(own.atOnce, l.atOnce), perDay: min(own.perDay, l.perDay), cap: min(own.cap, l.cap) };
 }
 /** startRefusal without the cost, which takes a look at the transcripts: what can be checked at once. */
 function countRefusal(db: Db, from: From, now = new Date()): Refusal | undefined {
-	const l = limits(db);
+	const person = from.person ?? OWNER_ID;
+	const l = personLimits(db, person);
 	if (!l.on) return { why: "The board doesn't start agents: turn it on in Settings → Agents." };
 	if (from.where === "phone" && !l.phone) return { why: "Agents start only from this computer. Settings → Agents can allow a paired phone." };
-	const n = running(db).length;
-	if (n >= l.atOnce) return { why: `${n} agent${n === 1 ? " runs" : "s run"} already, the most at once (Settings → Agents).`, limit: true };
-	const today = startedToday(db, now).length;
-	if (today >= l.perDay) return { why: `${today} agent${today === 1 ? "" : "s"} started today, the most per day (Settings → Agents).`, limit: true };
+	// Each person's own: the owner's runs (autopilot's too) and each member's are counted apart.
+	const n = runningOf(db, person);
+	const mine = person === OWNER_ID ? "" : `${whose(db, person)} `;
+	if (n >= l.atOnce) return { why: `${n} ${mine}agent${n === 1 ? " runs" : "s run"} already, the most at once (${where(person)}).`, limit: true };
+	const today = startedToday(db, now, person).length;
+	if (today >= l.perDay) return { why: `${today} ${mine}agent${today === 1 ? "" : "s"} started today, the most per day (${where(person)}).`, limit: true };
 }
 
 /* ---------- Starting one ---------- */
@@ -960,12 +995,13 @@ async function launchNew(
 	const uses = commandChoices(o.command);
 	// What the board can do with it while it runs (Settings → Agents, what the computer can, what the command takes):
 	// its flags go in, and the command they went into is the base the computer helper checks (madeFrom).
-	const live = liveFor(db, o.command, o.folder || o.cwd);
+	// A member's run asks nobody on the board (answering an agent is the owner's, access.ts): it runs as its command allows.
+	const live = from.person && from.person !== OWNER_ID ? checkLive({ ask: false, tell: false }) : liveFor(db, o.command, o.folder || o.cwd);
 	const command = withLive(o.command, live) ?? o.command;
 	const base = o.base ?? (command !== o.command ? o.command : undefined);
 	const { id } = db
-		.query("INSERT INTO runs (item_id, project, session, started_by, started_from, command, cwd, continues, kind, choices, live) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
-		.get(i.id, i.project, o.session, from.by ?? (from.where === "auto" ? "board" : "kostas"), from.label, command, o.cwd, o.continues ?? null, o.kind ?? "run", hasChoices(uses) ? JSON.stringify(uses) : "", liveText(live)) as { id: number };
+		.query("INSERT INTO runs (item_id, project, session, started_by, started_from, command, cwd, continues, kind, choices, live, person) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+		.get(i.id, i.project, o.session, from.by ?? (from.where === "auto" ? "board" : "kostas"), from.label, command, o.cwd, o.continues ?? null, o.kind ?? "run", hasChoices(uses) ? JSON.stringify(uses) : "", liveText(live), from.person ?? OWNER_ID) as { id: number };
 	const tag = tagOf(db, id);
 	db.query("UPDATE runs SET tag = ? WHERE id = ?").run(tag, id);
 	const spec: Launch = {
@@ -979,6 +1015,10 @@ async function launchNew(
 		...(base && o.choices && hasChoices(o.choices) ? { choices: o.choices } : {}),
 		...(o.resume ? { resume: o.resume } : {}),
 		...(liveText(live) ? { live } : {}),
+		// Whose it is, and where they pressed it: the cloud board runs it on their computer (worker/src/helper.ts).
+		...(from.person && from.person !== OWNER_ID ? { person: from.person } : {}),
+		...(from.device ? { device: from.device } : {}),
+		...(from.computer ? { computer: from.computer } : {}),
 	};
 	try {
 		const { pid, unit, cwd } = await launcher.launch(spec, (e) => {
@@ -1154,7 +1194,23 @@ export function helperContinues(version: string, caps: string[] = []): boolean {
  * A continuation also has `resume` (the session), `folder` (the project's, for when the session's folder is gone) and,
  * when its command was made from the start command, `base` (that command). A run whose command has a model, effort
  * or mode put in (withChoices) has `base` (the command they were put in) and `choices` (what was put in): madeFrom. */
-export type Launch = { id: number; tag: string; command: string; cwd: string; vars: Record<string, string>; folder?: string; base?: string; choices?: Choices; resume?: string; live?: LiveOpts };
+export type Launch = {
+	id: number;
+	tag: string;
+	command: string;
+	cwd: string;
+	vars: Record<string, string>;
+	folder?: string;
+	base?: string;
+	choices?: Choices;
+	resume?: string;
+	live?: LiveOpts;
+	/** A member's run (From.person): it runs on one of their computers. The owner's runs carry none. */
+	person?: string;
+	/** The device it was started from, and the computer picked for it (From.device, From.computer). */
+	device?: string;
+	computer?: string;
+};
 /** `cwd`: the folder it started in (a continuation's may differ from the spec's: launchCwd). */
 export type Launched = { pid: number; unit: string; cwd?: string };
 

@@ -123,7 +123,20 @@ export function reposUnder(root: string, depth = 3, max = 3000): string[] {
 
 /* ---------- Finding a project's folder here ---------- */
 
-const HOME = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
+const HOME = /^(~|\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
+
+/**
+ * A project's folder as a member sees it (access.ts): under the owner's home it's "~/" and the rest, so nothing names
+ * the owner's account, and a member's own computer still finds its copy there (underHome); elsewhere, "~/" and its
+ * last part. The cloud board turns what their computer says back into the board's folders (maskedPath again).
+ */
+export function maskedPath(path: string): string {
+	if (!path) return "";
+	const m = HOME.exec(path);
+	if (m) return `~${path.slice(m[1].length).replace(/\\/g, "/")}`;
+	const last = path.split(/[\\/]+/).filter(Boolean).pop();
+	return last ? `~/${last}` : "";
+}
 
 /** The same path under `home`: each folder by its name, or by its name in another letter case when only one matches. */
 export function underHome(path: string, home: string): string {

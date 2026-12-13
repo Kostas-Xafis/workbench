@@ -63,7 +63,7 @@ async function settled(id, call) {
 const itemPost = (id, path, body = {}) => api(`/api/items/${id}/${path}`, { method: "POST", body: JSON.stringify(body) });
 // Answer or object, and start an agent on it (dispatch.ts): POST /api/runs answers first, then starts.
 const answerRun = (id, body) => settled(id, async () => {
-	const res = await api("/api/runs", { method: "POST", body: JSON.stringify({ item: Number(id), ...body }) });
+	const res = await startOnComputer({ item: Number(id), ...body });
 	if (typeof runsLoad === "function") await runsLoad();
 	return res.item;
 });

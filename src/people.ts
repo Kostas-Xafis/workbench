@@ -25,7 +25,7 @@ import { updateSettings, yourName } from "./settings";
 export const OWNER_ID = "kostas";
 export type Role = "owner" | "member";
 export type Person = { id: string; name: string; role: Role; created_at: string };
-export type PersonWithDevices = Person & { devices: Device[]; orgs: string[] };
+export type PersonWithDevices = Person & { devices: Device[]; orgs: string[]; agents?: AgentLimits };
 export const PERSON_NAME_MAX = 40;
 /** What a device whose person isn't on this board is shown as. */
 export const UNKNOWN_PERSON = "Unnamed person";
@@ -47,7 +47,36 @@ export function createPeopleTables(db: Db) {
 		org TEXT NOT NULL REFERENCES orgs(slug) ON DELETE CASCADE,
 		PRIMARY KEY (person, org)
 	)`);
+	// A member's own agent limits (dispatch.ts personLimits): NULL = the board's.
+	const cols = (db.query("PRAGMA table_info(people)").all() as { name: string }[]).map((c) => c.name);
+	if (!cols.includes("agents_at_once")) {
+		db.run("ALTER TABLE people ADD COLUMN agents_at_once INTEGER");
+		db.run("ALTER TABLE people ADD COLUMN agents_per_day INTEGER");
+		db.run("ALTER TABLE people ADD COLUMN agents_day_dollars REAL");
+	}
 	ensureOwner(db);
+}
+
+/** A member's own agent limits; null where they have the board's. The owner's are the board's (Settings → Agents). */
+export type AgentLimits = { atOnce: number | null; perDay: number | null; cap: number | null };
+export function agentLimitsOf(db: Db, person: string): AgentLimits {
+	const row = db.query("SELECT agents_at_once AS atOnce, agents_per_day AS perDay, agents_day_dollars AS cap FROM people WHERE id = ?").get(person) as AgentLimits | null;
+	return row ?? { atOnce: null, perDay: null, cap: null };
+}
+/** Sets a member's own limits (null: the board's). Owner only, checked by the caller. */
+export function setAgentLimits(db: Db, person: string, l: Partial<AgentLimits>): AgentLimits {
+	if (person === OWNER_ID) throw new Error("the owner's limits are the board's: Settings → Agents");
+	if (!db.query("SELECT 1 FROM people WHERE id = ?").get(person)) throw new Error("no such person on this board");
+	const num = (v: unknown, name: string, int: boolean) => {
+		if (v === null || v === "" || v === undefined) return null;
+		const n = Number(v);
+		if (!Number.isFinite(n) || n < 0 || (int && !Number.isInteger(n))) throw new Error(`${name}: a ${int ? "whole " : ""}number, 0 or more, or empty for the board's`);
+		return n;
+	};
+	const cols = { atOnce: "agents_at_once", perDay: "agents_per_day", cap: "agents_day_dollars" } as const;
+	for (const k of Object.keys(cols) as (keyof AgentLimits)[])
+		if (k in l) db.query(`UPDATE people SET ${cols[k]} = ? WHERE id = ?`).run(num(l[k], k, k !== "cap"), person);
+	return agentLimitsOf(db, person);
 }
 
 /** The owner's row, on a new board, a board from before people, or one moved in without them. */
@@ -73,7 +102,12 @@ export function listPeople(db: Db): Person[] {
 
 /** Each person with their devices, newest paired first. */
 export function peopleWithDevices(db: Db, devices: Device[]): PersonWithDevices[] {
-	return listPeople(db).map((p) => ({ ...p, devices: devices.filter((d) => d.person === p.id), orgs: p.role === "owner" ? [] : orgsOf(db, p.id) }));
+	return listPeople(db).map((p) => ({
+		...p,
+		devices: devices.filter((d) => d.person === p.id),
+		orgs: p.role === "owner" ? [] : orgsOf(db, p.id),
+		...(p.role === "owner" ? {} : { agents: agentLimitsOf(db, p.id) }),
+	}));
 }
 
 export function getPerson(db: Db, id: string): Person | undefined {

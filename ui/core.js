@@ -212,7 +212,8 @@ async function api(path, opts = {}) {
 			return api(path, { headers: {} });
 		}
 	}
-	if (!res.ok) throw new Error(data.error || res.statusText);
+	// The whole answer rides along (err.data): some refusals say what to do next (which computer: ui/dispatch.js).
+	if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { data, status: res.status });
 	const tag = plain && res.headers.get("etag");
 	if (tag) {
 		kept.delete(path);

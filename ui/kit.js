@@ -145,6 +145,34 @@ function confirmIn(anchorOrText, { text, yes = "OK", no = "Cancel", danger = fal
 }
 
 /**
+ * Asks in the page which of a few things, as confirmIn does: `choices` are `{ value, label }`, one button each.
+ * Resolves to the value picked, or null when cancelled.
+ */
+function pickIn(question, choices, { no = "Cancel" } = {}) {
+	const dlg = document.createElement("dialog");
+	dlg.className = "k-confirm";
+	dlg.innerHTML = `<form method="dialog"><p>${esc(question)}</p><div class="k-confirm-row"><button type="submit" class="ghost" value="">${esc(no)}</button>
+		${choices.map((c, n) => `<button type="submit" class="${n ? "ghost" : "primary"}" value="${esc(c.value)}">${esc(c.label)}</button>`).join("")}</div></form>`;
+	document.body.append(dlg);
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = (v) => {
+			if (done) return;
+			done = true;
+			if (dlg.open) dlg.close();
+			dlg.remove();
+			resolve(v || null);
+		};
+		dlg.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); finish(e.submitter?.value ?? ""); });
+		dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(""); });
+		dlg.addEventListener("click", (e) => { if (e.target === dlg) finish(""); });
+		dlg.addEventListener("close", () => finish(""));
+		dlg.showModal();
+		dlg.querySelector(".primary")?.focus();
+	});
+}
+
+/**
  * Shows pictures in the page, one at a time over everything else (the reader included), in place of opening them in a
  * new tab. `pics` are `{ src, caption }`; `start` is the one shown first. With more than one: arrows, ← and →, a swipe
  * and the dots move between them; Escape, a click outside the picture or × closes it.

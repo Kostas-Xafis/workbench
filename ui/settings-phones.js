@@ -94,6 +94,40 @@ function askOrgs(anchor, { text, chosen = [], yes = "Save" }) {
 	});
 }
 
+// A member's own agent limits (dispatch.ts personLimits), asked next to the button: empty is the board's, and the
+// board's (Settings → Agents) is the most they get. Resolves to { atOnce, perDay, cap } (null for empty), or null.
+function askLimits(anchor, p) {
+	const l = p.agents ?? {};
+	const field = (k, label, step) => `<label class="ph-limit">${label}<input type="number" min="0" step="${step}" data-k="${k}" value="${l[k] ?? ""}" placeholder="the board's"></label>`;
+	const dlg = document.createElement("dialog");
+	dlg.className = "k-confirm k-anchored";
+	dlg.innerHTML = `<form method="dialog"><p>${esc(p.name)}'s agents run on their own computers, counted apart from yours.</p>
+		<div class="ph-limits">${field("atOnce", "At once", 1)}${field("perDay", "Per day", 1)}${field("cap", "A day's cost, $", 0.5)}</div>
+		<small class="muted">Empty: the board's (Settings → Agents), which is also the most.</small>
+		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Save</button></div></form>`;
+	document.body.append(dlg);
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = (answer) => {
+			if (done) return;
+			done = true;
+			if (dlg.open) dlg.close();
+			dlg.remove();
+			resolve(answer);
+		};
+		dlg.querySelector("form").addEventListener("submit", (e) => {
+			e.preventDefault();
+			finish(Object.fromEntries([...dlg.querySelectorAll("input[data-k]")].map((i) => [i.dataset.k, i.value === "" ? null : Number(i.value)])));
+		});
+		dlg.querySelector('[value="no"]').addEventListener("click", () => finish(null));
+		dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+		dlg.showModal();
+		const a = anchor.getBoundingClientRect(), w = dlg.offsetWidth, h = dlg.offsetHeight;
+		dlg.style.left = `${Math.max(8, Math.min(a.right - w, innerWidth - w - 8))}px`;
+		dlg.style.top = `${a.bottom + 6 + h < innerHeight ? a.bottom + 6 : Math.max(8, a.top - h - 6)}px`;
+	});
+}
+
 // A person with their devices: Rename and Remove for the owner (never on the owner), and per device Move to… and Remove.
 function phPerson(info, p) {
 	const owner = !!info.you?.owner, others = (info.people ?? []).filter((x) => x.id !== p.id);
@@ -107,7 +141,7 @@ function phPerson(info, p) {
 			<div class="ph-dev-act">${move}${rm}</div></div>`;
 	};
 	const n = p.devices.length;
-	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
+	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>${CLOUD ? `<button type="button" class="ghost sm" data-phones="limits" data-person="${esc(p.id)}">Agent limits</button>` : ""}`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
 	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
 		<small class="ph-sees">${phSees(p)}</small>
 		${p.devices.map(dev).join("")}</div>`;
@@ -217,6 +251,12 @@ $("#settings-view").addEventListener("click", async (e) => {
 			const orgs = p && (await askOrgs(b, { text: `What ${p.name} sees`, chosen: p.orgs }));
 			if (!orgs) return;
 			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/orgs`, { method: "PUT", body: JSON.stringify({ orgs }) });
+			toast("Saved");
+		} else if (act === "limits") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			const l = p && (await askLimits(b, p));
+			if (!l) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/agents`, { method: "PUT", body: JSON.stringify(l) });
 			toast("Saved");
 		} else if (act === "rename") {
 			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);

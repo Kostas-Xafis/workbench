@@ -67,7 +67,7 @@ import {
 	removeDevice,
 	type PairFor,
 } from "./devices";
-import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setAgentLimits, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
 import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
@@ -546,6 +546,22 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					const { orgs } = await req.json();
 					setOrgsOf(db, req.params.id, (Array.isArray(orgs) ? orgs : []).map((o: unknown) => checkOrg(db, o)).filter(Boolean));
+					return json(devicesInfo(req, srv));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// { atOnce, perDay, cap }: a member's own agent limits (null: the board's), never above the board's (dispatch.ts personLimits).
+		"/api/people/:id/agents": {
+			PUT: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					const body = await req.json();
+					const pick = (k: string) => (body && k in body ? { [k]: body[k] } : {});
+					setAgentLimits(db, req.params.id, { ...pick("atOnce"), ...pick("perDay"), ...pick("cap") });
 					return json(devicesInfo(req, srv));
 				} catch (e) {
 					return fail(e);

@@ -90,6 +90,10 @@ export const OPTION_SPEC = {
 	over: { type: "boolean" },
 	"let-go": { type: "boolean" },
 	explain: { type: "boolean" },
+	// wb people limits (cli.ts)
+	"at-once": { type: "string" },
+	"per-day": { type: "string" },
+	cost: { type: "string" },
 	// wb tidy (cli.ts)
 	"day-pages": { type: "boolean" },
 	// wb job (cli.ts, jobrun.ts)
