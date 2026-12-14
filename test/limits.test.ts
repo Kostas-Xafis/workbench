@@ -51,7 +51,7 @@ describe("agent limits per person", () => {
 		const { db, maria, ana } = board();
 		setAgentLimits(db, maria, { atOnce: 1 });
 		run(db, maria, false);
-		expect((await startRefusal(db, as(maria)))?.why).toContain("the most at once (Settings → Data → People)");
+		expect((await startRefusal(db, as(maria)))?.why).toContain("the most at once (Settings → People → Agent limits)");
 		expect(await startRefusal(db, as(ana))).toBeUndefined();
 	});
 

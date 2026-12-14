@@ -10,6 +10,8 @@ hooks.readerProps.push({
 	order: 15,
 	html(i, r) {
 		if (r.compose || !takeOpen(i)) return "";
+		// A guest reads who has it, and takes nothing (access.ts).
+		if (GUEST) return i.taken_name ? readerProp("Taken by", `<span class="rd-text">${esc(i.taken_name)}</span>`) : "";
 		const mine = i.taken_by && i.taken_by === ME;
 		const value = !i.taken_name
 			? `<span class="rd-text">Nobody</span> <button type="button" class="rd-link" data-take>I'll take it</button>`

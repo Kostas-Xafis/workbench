@@ -325,7 +325,9 @@ function choiceHtml(item) {
 	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
-	if (MEMBER) return "";
+	// A member's device: Run on items they see (the cloud board runs it on their own computer) and Stop on their own
+	// runs; steering one stays the owner's (access.ts). A guest's Run shows disabled, with why.
+	if (MEMBER) return memberActsHtml(item, r);
 	const b = [];
 	const live = r && !r.ended_at;
 	if (live) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);
@@ -342,18 +344,30 @@ function actsHtml(item, r) {
 		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Write to the agent in the box below: it gets it while it works, or when this run ends if it can't take it now" : "Write to the agent in the box below: it goes to it when this run ends"}">Tell the agent…</button>`);
 	if (desk && !r.moved) b.push(desk);
 	if (r?.session) b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}claude --resume ${r.session}`)}" title="To carry on in a terminal">Copy resume command</button>`);
-	const again = restartKind(item);
-	if (again) {
-		const why = restartWhy(item);
-		const take = again === "take";
-		const what = take ? `It becomes the agent's task, and a fresh agent in ${runFolder(item)} reads it and works it` : `A fresh agent on it in ${runFolder(item)}: it reads the item and works it`;
-		b.push(`<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Run again" : "Run"}</button>`);
-	}
+	const run = runBtn(item, r);
+	if (run) b.push(run);
 	// Any open item, whoever has it, while no agent runs on it (that one can be told instead).
 	if (canExplain(item)) {
 		const why = restartWhy(item);
 		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="An agent reads the item and what it names, changes nothing, and writes here what it is, where it stands and what it asks of you"'}>Explain this</button>`);
 	}
+	return b.length ? `<div class="run-acts">${b.join("")}</div>` : "";
+}
+/** Run (again, or with an agent) when the item can get a fresh agent; disabled with why when it can't now. */
+function runBtn(item, r) {
+	const again = restartKind(item);
+	if (!again) return "";
+	const why = restartWhy(item);
+	const take = again === "take";
+	const what = take ? `It becomes the agent's task, and a fresh agent in ${runFolder(item)} reads it and works it` : `A fresh agent on it in ${runFolder(item)}: it reads the item and works it`;
+	return `<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Run again" : "Run"}</button>`;
+}
+/** A member's buttons: Stop on a run of their own, and Run where the board lets them start agents (the cloud board). */
+function memberActsHtml(item, r) {
+	const b = [];
+	if (r && !r.ended_at && r.person === ME) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);
+	const run = runs.info?.on ? runBtn(item, r) : "";
+	if (run) b.push(run);
 	return b.length ? `<div class="run-acts">${b.join("")}</div>` : "";
 }
 /** Explain this applies: an open item no agent runs on (dispatch.ts explainRefusal). */

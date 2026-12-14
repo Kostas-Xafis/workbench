@@ -727,7 +727,7 @@ export async function startRefusal(db: Db, from: From, now = new Date()): Promis
 }
 /** "Your" for the owner, "Maria's" for a member: whose limits a refusal speaks of. */
 const whose = (db: Db, person: string) => (person === OWNER_ID ? "Your" : `${getPerson(db, person)?.name ?? "This person"}'s`);
-const where = (person: string) => (person === OWNER_ID ? "Settings → Agents" : "Settings → Data → People");
+const where = (person: string) => (person === OWNER_ID ? "Settings → Agents" : "Settings → People → Agent limits");
 
 /**
  * The limits one person's runs count against: their own (people.ts agentLimitsOf) where the owner set one, never

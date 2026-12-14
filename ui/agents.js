@@ -122,8 +122,9 @@ const agRef = (i) => `<span class="ag-ref">wb-${esc(i.ref)}</span>`;
 // Each bit carries the dot before it, so a line that wraps starts with a bit, not a dot (agents.css clips it).
 const agMeta = (...bits) => `<div class="ag-meta"><div class="ag-bits">${bits.filter(Boolean).map((b) => `<span class="ag-bit">${b}</span>`).join("")}</div></div>`;
 const agBranch = (b) => (b ? `<span class="ag-branch" title="${esc(b)}">${esc(b)}</span>` : "");
-// A member's device starts and steers no agent (the board refuses it: access.ts): no button for it.
-const AG_STEERS = ["stop", "land", "ask", "again", "run", "landclean"];
+// A member's device steers no agent (the board refuses it: access.ts): no button for it. They start one (run, on the
+// cloud board, on their own computer) and stop their own (agRunningCard).
+const AG_STEERS = ["land", "ask", "again", "landclean"];
 const agBtn = (act, id, label, { primary = false, why = "", title = "" } = {}) => MEMBER && AG_STEERS.includes(act) ? "" :
 	`<button type="button" class="${primary ? "primary" : "ghost"} sm" data-act="${act}" data-id="${id}"${why ? ` disabled title="${esc(why)}"` : title ? ` title="${esc(title)}"` : ""}>${esc(label)}</button>`;
 const agCard = (x, cls, body) => `<div class="ag-card ${cls}" role="option" tabindex="0" aria-selected="false" data-id="${x.item.id}" data-ref="${esc(x.item.ref)}">${body}</div>`;
@@ -137,7 +138,7 @@ function agRunningCard(x) {
 	const live = r && !r.ended_at;
 	const desk = r?.desktop || i.desktop;
 	const acts = [
-		live ? agBtn("stop", r.id, ag.busy.has(`stop:${r.id}`) ? "Stopping…" : "Stop") : "",
+		live && (!MEMBER || r.person === ME) ? agBtn("stop", r.id, ag.busy.has(`stop:${r.id}`) ? "Stopping…" : "Stop") : "",
 		desk ? `<a class="ghost sm btn" href="${esc(desk)}" data-act="desktop" title="Opens the session in Claude Desktop">Open in Claude Desktop</a>` : "",
 		agBtn("open", i.id, "Open"),
 	].join("");
