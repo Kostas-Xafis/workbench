@@ -619,8 +619,11 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					// { name }, or { guest: true | false }: reads and comments only, or a member again.
 					const { name, guest } = await req.json();
-					if (typeof guest === "boolean") setGuest(db, req.params.id, guest);
-					if (name !== undefined) renamePerson(db, req.params.id, name);
+					// Both or neither: a rename that's refused leaves the guest switch as it was.
+					db.transaction(() => {
+						if (typeof guest === "boolean") setGuest(db, req.params.id, guest);
+						if (name !== undefined) renamePerson(db, req.params.id, name);
+					})();
 					return json(devicesInfo(req, srv));
 				} catch (e) {
 					return fail(e);

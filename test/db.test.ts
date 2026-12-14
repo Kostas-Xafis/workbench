@@ -17,6 +17,8 @@ describe("projects", () => {
 		expect(projects(db).map((x) => x.slug)).toEqual(["demo", "second"]);
 		expect(updateProject(db, "second", { name: "Two" }).name).toBe("Two");
 		expect(updateProject(db, "second", { archived: true }).archived_at).toBeTruthy();
+		expect(() => updateProject(db, "second", { name: null } as never)).toThrow("needs a name");
+		expect(updateProject(db, "second", { icon: null } as never).icon).toBe("");
 		expect(projects(db).find((x) => x.slug === "second")!.archived_at).toBeTruthy();
 		updateProject(db, "second", { archived: false });
 		expect(getProject(db, "second")!.archived_at).toBeNull();

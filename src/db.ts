@@ -518,12 +518,12 @@ export type ProjectPatch = { name?: string; path?: string; icon?: string; archiv
 export function updateProject(db: Db, slug: string, patch: ProjectPatch): Project {
 	const p = getProject(db, slug);
 	if (!p) throw new Error(`no project "${slug}"`);
-	if (patch.name !== undefined && !String(patch.name).trim()) throw new Error("the project needs a name");
+	if (patch.name !== undefined && !String(patch.name ?? "").trim()) throw new Error("the project needs a name");
 	const next = {
 		slug,
 		name: patch.name === undefined ? p.name : String(patch.name).trim(),
-		path: patch.path === undefined ? p.path : String(patch.path).trim().replace(/(.)\/+$/, "$1"),
-		icon: patch.icon === undefined ? p.icon : String(patch.icon).trim(),
+		path: patch.path === undefined ? p.path : String(patch.path ?? "").trim().replace(/(.)\/+$/, "$1"),
+		icon: patch.icon === undefined ? p.icon : String(patch.icon ?? "").trim(),
 		org: patch.org === undefined ? (p.org ?? "") : checkOrg(db, patch.org),
 	};
 	db.query("UPDATE projects SET name = $name, path = $path, icon = $icon, org = $org WHERE slug = $slug").run(next);

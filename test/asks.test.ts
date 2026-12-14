@@ -64,6 +64,9 @@ describe("defaults and deadlines", () => {
 		expect(parseDecideBy("none", now)).toBeNull();
 		expect(() => parseDecideBy("2026-11-01", now)).toThrow(/passed/);
 		expect(() => parseDecideBy("soonish", now)).toThrow();
+		// The board's own form is UTC, as get_item shows it; a time typed by hand is this computer's.
+		expect(parseDecideBy("2026-11-20 12:00:00", now)).toBe("2026-11-20 12:00:00");
+		expect(parseDecideBy("2026-11-20 12:00", now)).toBe(sqlTime(new Date(2026, 10, 20, 12, 0, 0)));
 	});
 	test("a decision's default has to be one of its options", () => {
 		const db = freshDb();

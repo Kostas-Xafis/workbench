@@ -919,3 +919,16 @@ describe("what a member's writes can't do", () => {
 		expect(getItem(db, id)!.session).toBe("");
 	});
 });
+
+describe("the owner's changes to a person", () => {
+	test("a rename that's refused leaves the guest switch as it was", async () => {
+		const db = freshDb();
+		const maria = addPerson(db, "Maria");
+		addPerson(db, "Ana");
+		const routes = boardRoutes(hostFor(db, () => null) as never) as any;
+		const req = new Request(`http://localhost/api/people/${maria.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ guest: true, name: "Ana" }) });
+		const res = await routes["/api/people/:id"].PATCH(Object.assign(req, { params: { id: maria.id } }), {});
+		expect(res.status).toBe(400);
+		expect(db.query("SELECT guest FROM people WHERE id = ?").get(maria.id)).toEqual({ guest: 0 });
+	});
+});

@@ -97,7 +97,9 @@ export function parseDecideBy(v: unknown, now = new Date()): string | null {
 	else if (s === "tomorrow") at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 23, 59, 59);
 	else if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59);
 	else if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ t](\d{2}):(\d{2})(?::(\d{2}))?(z)?$/)))
-		at = m[7]
+		// UTC when it says so (Z), or in the board's own form (seconds, a space: what get_item and the API show); a
+		// time typed by hand ("2026-12-20 14:00") is this computer's.
+		at = m[7] || (m[6] !== undefined && s[10] === " ")
 			? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0)))
 			: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
 	if (!at || Number.isNaN(at.getTime())) throw new Error(`decide_by is ${WHEN}, not "${String(v)}"`);

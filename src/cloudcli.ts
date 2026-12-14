@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { CLI_BODY_MAX, featureOf, filesNamed, needsComputer, runChoicesOf, type CliReply, type CliRequest, type Opts } from "./cliargs";
 import { imageBytes } from "./images";
-import { cloudFetch, cloudLogin, cloudPairing, readSync, resealUp, syncOff, syncOn, type SyncConfig, type TableInfo } from "./sync";
+import { cloudFetch, cloudLogin, cloudPairing, ownsCloudBoard, readSync, resealUp, syncOff, syncOn, type SyncConfig, type TableInfo } from "./sync";
 import { exportFileLines, exportKind, importExport, importSummary, toStdout, type ImportTarget } from "./export";
 import { resolveHeaderSpecs } from "./sourceheaders";
 import { DB_PATH } from "./db";
@@ -51,6 +51,13 @@ async function status(cfg: SyncConfig | null, o: Options) {
 	}
 	let counts: Record<string, number> | null = null;
 	let error = "";
+	// A member's device can't read the board's table counts (they're the owner's): it says whose device it is instead.
+	const member = !(await ownsCloudBoard(cfg).catch(() => true));
+	if (member) {
+		if (o.json) return out(JSON.stringify({ synced: true, url: cfg.url, device: cfg.device, since: cfg.since, member: true }));
+		out(`The board is in the cloud: ${cfg.url} (since ${cfg.since.slice(0, 16).replace("T", " ")}, this computer is device ${cfg.device}, a member's).`);
+		return out(`It shows what you were given; the board's counts are its owner's to see. This computer's own board (${DB_PATH}) isn't used while it syncs.`);
+	}
 	try {
 		const tables = (await (await cloudFetch(cfg, "/api/sync/tables")).json()) as { name: string; rows: number }[];
 		counts = Object.fromEntries(tables.map((t) => [t.name, t.rows]));
