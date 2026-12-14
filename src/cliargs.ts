@@ -86,7 +86,14 @@ export const OPTION_SPEC = {
 	mode: { type: "string" },
 	// wb run: hand one of your own tasks to the agent first; or only explain the item
 	take: { type: "boolean" },
+	// wb take: take it over from someone else; or let go of it
+	over: { type: "boolean" },
+	"let-go": { type: "boolean" },
 	explain: { type: "boolean" },
+	// wb people limits (cli.ts)
+	"at-once": { type: "string" },
+	"per-day": { type: "string" },
+	cost: { type: "string" },
 	// wb tidy (cli.ts)
 	"day-pages": { type: "boolean" },
 	// wb job (cli.ts, jobrun.ts)

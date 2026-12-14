@@ -24,8 +24,9 @@ import { updateSettings, yourName } from "./settings";
 /** The owner's id: the same value as an item's owner "kostas" and history's author "kostas". */
 export const OWNER_ID = "kostas";
 export type Role = "owner" | "member";
-export type Person = { id: string; name: string; role: Role; created_at: string };
-export type PersonWithDevices = Person & { devices: Device[]; orgs: string[] };
+/** `guest`: a member who reads and comments only (GUEST_WRITES in access.ts): no answers, agents, merges or changes. */
+export type Person = { id: string; name: string; role: Role; created_at: string; guest?: boolean };
+export type PersonWithDevices = Person & { devices: Device[]; orgs: string[]; agents?: AgentLimits };
 export const PERSON_NAME_MAX = 40;
 /** What a device whose person isn't on this board is shown as. */
 export const UNKNOWN_PERSON = "Unnamed person";
@@ -47,7 +48,38 @@ export function createPeopleTables(db: Db) {
 		org TEXT NOT NULL REFERENCES orgs(slug) ON DELETE CASCADE,
 		PRIMARY KEY (person, org)
 	)`);
+	// A member's own agent limits (dispatch.ts personLimits): NULL = the board's.
+	const cols = (db.query("PRAGMA table_info(people)").all() as { name: string }[]).map((c) => c.name);
+	if (!cols.includes("agents_at_once")) {
+		db.run("ALTER TABLE people ADD COLUMN agents_at_once INTEGER");
+		db.run("ALTER TABLE people ADD COLUMN agents_per_day INTEGER");
+		db.run("ALTER TABLE people ADD COLUMN agents_day_dollars REAL");
+	}
+	// A guest reads and comments (setGuest): a member with less, never the owner.
+	if (!cols.includes("guest")) db.run("ALTER TABLE people ADD COLUMN guest INTEGER NOT NULL DEFAULT 0");
 	ensureOwner(db);
+}
+
+/** A member's own agent limits; null where they have the board's. The owner's are the board's (Settings → Agents). */
+export type AgentLimits = { atOnce: number | null; perDay: number | null; cap: number | null };
+export function agentLimitsOf(db: Db, person: string): AgentLimits {
+	const row = db.query("SELECT agents_at_once AS atOnce, agents_per_day AS perDay, agents_day_dollars AS cap FROM people WHERE id = ?").get(person) as AgentLimits | null;
+	return row ?? { atOnce: null, perDay: null, cap: null };
+}
+/** Sets a member's own limits (null: the board's). Owner only, checked by the caller. */
+export function setAgentLimits(db: Db, person: string, l: Partial<AgentLimits>): AgentLimits {
+	if (person === OWNER_ID) throw new Error("the owner's limits are the board's: Settings → Agents");
+	if (!db.query("SELECT 1 FROM people WHERE id = ?").get(person)) throw new Error("no such person on this board");
+	const num = (v: unknown, name: string, int: boolean) => {
+		if (v === null || v === "" || v === undefined) return null;
+		const n = Number(v);
+		if (!Number.isFinite(n) || n < 0 || (int && !Number.isInteger(n))) throw new Error(`${name}: a ${int ? "whole " : ""}number, 0 or more, or empty for the board's`);
+		return n;
+	};
+	const cols = { atOnce: "agents_at_once", perDay: "agents_per_day", cap: "agents_day_dollars" } as const;
+	for (const k of Object.keys(cols) as (keyof AgentLimits)[])
+		if (k in l) db.query(`UPDATE people SET ${cols[k]} = ? WHERE id = ?`).run(num(l[k], k, k !== "cap"), person);
+	return agentLimitsOf(db, person);
 }
 
 /** The owner's row, on a new board, a board from before people, or one moved in without them. */
@@ -56,6 +88,18 @@ function ensureOwner(db: Db) {
 }
 
 type Row = Person;
+/** A row as a person: `guest` only when they are one. */
+const asPerson = ({ guest, ...r }: Omit<Row, "guest"> & { guest: number | boolean }): Person => (guest ? { ...r, guest: true } : r);
+
+/** Makes a member a guest (reads and comments only), or a member again. The owner is neither. */
+export function setGuest(db: Db, id: string, guest: boolean): Person {
+	const p = getPerson(db, id);
+	if (!p) throw new Error("no such person");
+	if (p.role === "owner") throw new Error("the owner is the owner");
+	if (!db.query("SELECT 1 FROM people WHERE id = ?").get(id)) throw new Error(`${p.name} isn't on this board yet: rename them first`);
+	db.query("UPDATE people SET guest = ? WHERE id = ?").run(guest ? 1 : 0, id);
+	return getPerson(db, id)!;
+}
 const owner = (db: Db, created_at = ""): Person => ({ id: OWNER_ID, name: yourName(db), role: "owner", created_at });
 const unknown = (id: string): Person => ({ id, name: UNKNOWN_PERSON, role: "member", created_at: "" });
 
@@ -64,7 +108,7 @@ const unknown = (id: string): Person => ({ id, name: UNKNOWN_PERSON, role: "memb
  * points at whom the board doesn't have (an unnamed member). Reads only: a board being moved in is never written to.
  */
 export function listPeople(db: Db): Person[] {
-	const rows = db.query("SELECT id, name, role, created_at FROM people ORDER BY role = 'owner' DESC, created_at, rowid").all() as Row[];
+	const rows = (db.query("SELECT id, name, role, created_at, guest FROM people ORDER BY role = 'owner' DESC, created_at, rowid").all() as (Row & { guest: number })[]).map(asPerson);
 	const own = rows.find((r) => r.role === "owner");
 	const out = [owner(db, own?.created_at), ...rows.filter((r) => r.role !== "owner")];
 	const lost = db.query("SELECT DISTINCT person FROM devices WHERE person != ? AND person NOT IN (SELECT id FROM people) ORDER BY person").all(OWNER_ID) as { person: string }[];
@@ -73,13 +117,18 @@ export function listPeople(db: Db): Person[] {
 
 /** Each person with their devices, newest paired first. */
 export function peopleWithDevices(db: Db, devices: Device[]): PersonWithDevices[] {
-	return listPeople(db).map((p) => ({ ...p, devices: devices.filter((d) => d.person === p.id), orgs: p.role === "owner" ? [] : orgsOf(db, p.id) }));
+	return listPeople(db).map((p) => ({
+		...p,
+		devices: devices.filter((d) => d.person === p.id),
+		orgs: p.role === "owner" ? [] : orgsOf(db, p.id),
+		...(p.role === "owner" ? {} : { agents: agentLimitsOf(db, p.id) }),
+	}));
 }
 
 export function getPerson(db: Db, id: string): Person | undefined {
 	if (id === OWNER_ID) return owner(db);
-	const row = db.query("SELECT id, name, role, created_at FROM people WHERE id = ?").get(id) as Row | null;
-	if (row) return row;
+	const row = db.query("SELECT id, name, role, created_at, guest FROM people WHERE id = ?").get(id) as (Row & { guest: number }) | null;
+	if (row) return asPerson(row);
 	return db.query("SELECT 1 FROM devices WHERE person = ? LIMIT 1").get(id) ? unknown(id) : undefined;
 }
 
@@ -176,6 +225,8 @@ export type Asker = {
 	owner: boolean;
 	/** What they may see: null for everything (the owner), else the organizations they're given. */
 	orgs: Set<string> | null;
+	/** A guest (Person.guest): they read and comment, nothing else (access.ts GUEST_WRITES). */
+	guest: boolean;
 	/** Whether they may see this project: its organization is one of theirs (never Personal). Read at each call. */
 	sees: (project: string | null | undefined) => boolean;
 };
@@ -190,7 +241,7 @@ export function askerOf(db: Db, device: Device | null): Asker {
 		const row = db.query("SELECT org FROM projects WHERE slug = ?").get(project) as { org: string } | null;
 		return !!row && row.org !== "" && orgs.has(row.org);
 	};
-	return { person, device, owner: all, orgs, sees };
+	return { person, device, owner: all, guest: !all && !!person.guest, orgs, sees };
 }
 
 /** The projects an asker may see, by slug (archived ones too); null for everything. */
@@ -300,7 +351,7 @@ export function peopleText(db: Db, devices: Device[]): string {
 	return peopleWithDevices(db, devices)
 		.map((p) =>
 			[
-				`${p.name}${p.role === "owner" ? " (owner)" : ""}  ${p.id} · ${plural(p.devices.length)} · ${p.role === "owner" ? "sees everything" : p.orgs.length ? `sees ${p.orgs.join(", ")}` : "sees nothing yet (wb people give)"}`,
+				`${p.name}${p.role === "owner" ? " (owner)" : p.guest ? " (guest)" : ""}  ${p.id} · ${plural(p.devices.length)} · ${p.role === "owner" ? "sees everything" : p.orgs.length ? `sees ${p.orgs.join(", ")}` : "sees nothing yet (wb people give)"}`,
 				...(p.devices.length
 					? p.devices.map((d) => `  ${d.id}  ${d.name.padEnd(24)} last seen ${d.last_seen_at ?? "never"}`)
 					: [p.role === "owner" ? "  (this computer only)" : "  (no devices: wb sync pair --for \"name\" adds one)"]),

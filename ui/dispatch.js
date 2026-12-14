@@ -71,9 +71,24 @@ function sendWhy(i) {
 }
 /** Sending is on and allowed from here, the item can be sent, and no limit is hit. */
 const canSend = (i) => !sendWhy(i);
+/**
+ * POST /api/runs, asking which computer when the board asks (the cloud board: the starter has more than one of their
+ * own computers with the project, and didn't press it on one of them). Cancelled: the error stands.
+ */
+async function startOnComputer(body) {
+	try {
+		return await api("/api/runs", { method: "POST", body: JSON.stringify(body) });
+	} catch (e) {
+		const list = e.data?.computers;
+		if (!Array.isArray(list) || !list.length || body.computer) throw e;
+		const computer = await pickIn("Which of your computers runs it?", list.map((c) => ({ value: c.device, label: c.name })));
+		if (!computer) throw new Error("Not started: no computer picked.");
+		return api("/api/runs", { method: "POST", body: JSON.stringify({ ...body, computer }) });
+	}
+}
 async function runAfter(id, body) {
 	touched(id);
-	const res = await api("/api/runs", { method: "POST", body: JSON.stringify({ item: Number(id), ...body }) });
+	const res = await startOnComputer({ item: Number(id), ...body });
 	await Promise.all([loadItems(), loadProjects(), runsLoad()]);
 	refreshReport();
 	return res;

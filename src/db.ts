@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createTables as createImageTables, itemImages, type ImageInfo } from "./images";
 import { staleOf, type Stale } from "./stale";
+import { holderOf } from "./take";
 import { liveRunItems, recent } from "./alive";
 import { blockersOf, clearLinks, createLinkTable, LINK_COUNTS, resumeWaiting, waitersOf, type LinkRef } from "./links";
 import { checkItemGoal, createGoalTables, goalTitle, searchGoals } from "./goals";
@@ -86,6 +87,11 @@ export type Item = {
 	for_name?: string;
 	/** A member who wrote or changed it ('' = nobody but the owner and agents): agents wait for the owner's OK. */
 	member_touched?: string;
+	/** Who took it (take.ts): a person's id, '' = nobody. It lapses by itself (holds), so read `taken_name`. */
+	taken_by?: string;
+	taken_at?: string | null;
+	/** Who has it now, by name, while it holds (listItems and getItem); absent when nobody does. */
+	taken_name?: string;
 	waiting_on?: number;
 	created_at: string;
 	updated_at: string;
@@ -202,6 +208,11 @@ export function createSchema(db: Db) {
 	if (!itemCols.includes("agent_mode")) db.run("ALTER TABLE items ADD COLUMN agent_mode TEXT");
 	// Who an item a person has waits on (people.ts ANYONE, forPersonValue): '' = the owner, as every item before.
 	if (!itemCols.includes("for_person")) db.run("ALTER TABLE items ADD COLUMN for_person TEXT NOT NULL DEFAULT ''");
+	// Who took it (take.ts): a person's id, '' = nobody; and when.
+	if (!itemCols.includes("taken_by")) {
+		db.run("ALTER TABLE items ADD COLUMN taken_by TEXT NOT NULL DEFAULT ''");
+		db.run("ALTER TABLE items ADD COLUMN taken_at TEXT");
+	}
 	const linkCols = (db.query("PRAGMA table_info(links)").all() as { name: string }[]).map((c) => c.name);
 	if (!linkCols.includes("icon_url")) {
 		db.run("ALTER TABLE links ADD COLUMN icon_url TEXT NOT NULL DEFAULT ''");
@@ -618,6 +629,7 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 		// Who a person's item waits on, by name, when it isn't the owner (people.ts).
 		if (i.for_person) i.for_name = names.get(i.for_person) ?? (names.set(i.for_person, forName(db, i.for_person)), names.get(i.for_person));
 		lifeOf(i, last.get(i.id), runs.has(i.id), now);
+		takenOf(db, i, now);
 		if (i.session && desktopLink(i.session)) i.desktop = desktopLink(i.session);
 	}
 	return items;
@@ -634,6 +646,7 @@ export function getItem(
 	const images = itemImages(db, id);
 	const desktop = item.session ? desktopLink(item.session) : "";
 	lifeOf(item, notes.at(-1)?.at, liveRunItems(db).has(id));
+	takenOf(db, item);
 	return { ...item, ...(desktop ? { desktop } : {}), for_name: forName(db, item.for_person), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
 }
 
@@ -659,6 +672,14 @@ export function itemsWithNotes(db: Db, ids: number[]): (Item & { notes: Note[] }
 		out.push(desktop ? { ...item, desktop } : item);
 	}
 	return out;
+}
+
+/** `taken_name` while someone has it (take.ts). */
+function takenOf(db: Db, i: Item, now = Date.now()) {
+	const h = holderOf(db, i, now);
+	if (h) i.taken_name = h.name;
+	// Lapsed or let go: nobody has it, whatever the column still says.
+	else i.taken_by = "";
 }
 
 /** `alive` and `stale` (alive.ts, stale.ts): an item with a live run on it is alive, and never stalled. */

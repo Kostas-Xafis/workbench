@@ -1,8 +1,9 @@
 // The cloud board on a real (local) Worker: `wrangler dev` with its own throwaway Durable Object storage, started
 // here and stopped at the end. Run from worker/: `bun test` (CI: .github/workflows/worker.yml).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { maskedPath } from "../../src/folders";
 import { addItem, addNote, getItem, listItems, open, publishReport, reportHtml, upsertProject, PART_CHARS, DB_PATH } from "../../src/db";
 import { addImage } from "../../src/images";
 import { cloudLogin, linkCode, readSync, syncOff, syncOn, type SyncConfig } from "../../src/sync";
@@ -265,7 +266,10 @@ describe("the board", () => {
 		expect((await cli(["export"])).lines[0][1]).toContain("is for the board's owner");
 		// No agent, even on an item he sees: the computer helper's routes refuse it too.
 		const demoRef = ((await (await his("/api/items?project=demo")).json()) as { ref: string }[])[0].ref;
-		expect((await his("/api/runs", { method: "POST", body: JSON.stringify({ item: demoRef }) })).status).toBe(403);
+		// He may start one, on a computer of his own: none is online.
+		const run = await his("/api/runs", { method: "POST", body: JSON.stringify({ item: demoRef }) });
+		expect(run.status).toBe(503);
+		expect(((await run.json()) as { error: string }).error).toContain("None of your computers");
 		expect((await his(`/api/items/${demoRef}/agent`, { method: "PUT", body: JSON.stringify({ mode: "bypassPermissions" }) })).status).toBe(403);
 		expect((await his(`/api/items/${demoRef}/land`, { method: "POST", body: "{}" })).status).toBe(403);
 		expect(((await (await his("/api/runs")).json()) as { allowed: boolean }).allowed).toBe(false);
@@ -282,10 +286,12 @@ describe("the board", () => {
 		const b = await his("/api/jobs", { method: "POST", body: JSON.stringify({ project: "demo", title: "x", item: "zzzz" }) });
 		expect([a.status, (await a.text()).replace(hidden[0], "?")]).toEqual([b.status, (await b.text()).replace("zzzz", "?")]);
 		// What's the owner's: refused, with why.
-		for (const [method, path] of [["GET", "/api/data"], ["GET", "/api/vault"], ["PATCH", "/api/settings"], ["POST", "/api/orgs"], ["GET", "/api/sync/tables"], ["GET", "/api/data/export"], ["POST", "/mcp"], ["GET", "/api/helper"]] as const) {
+		for (const [method, path] of [["GET", "/api/data"], ["GET", "/api/vault"], ["PATCH", "/api/settings"], ["POST", "/api/orgs"], ["GET", "/api/sync/tables"], ["GET", "/api/data/export"], ["POST", "/mcp"]] as const) {
 			const r = await his(path, method === "GET" ? {} : { method, body: "{}" });
 			expect([method, path, r.status]).toEqual([method, path, 403]);
 		}
+		// The computers he may use are his own: none, and none of the owner's.
+		expect(await (await his("/api/helper")).json()).toEqual({ computers: [] });
 		// Taken away, at once.
 		const info = (await (await api("/api/devices")).json()) as { people: { id: string; name: string }[] };
 		const id = info.people.find((p) => p.name === "Nikos")!.id;
@@ -416,8 +422,8 @@ describe("the computer helper", () => {
 		throw new Error(`timed out waiting for ${what}`);
 	};
 	/** A helper as a computer runs it: the local server's process, synced with the cloud board through its own device. */
-	async function startHelper(name: string, via: "ws" | "poll" = "ws", env: Record<string, string> = {}) {
-		const claimed = await json<{ token: string; device: { id: string } }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name }) }, ""));
+	async function startHelper(name: string, via: "ws" | "poll" = "ws", env: Record<string, string> = {}, as?: { token: string; device: { id: string } }) {
+		const claimed = as ?? (await json<{ token: string; device: { id: string } }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name }) }, "")));
 		const home = join(dir, `computer-${name.replace(/\W+/g, "-")}`);
 		mkdirSync(home, { recursive: true });
 		const cfg: SyncConfig = { url: BASE, token: claimed.token, device: claimed.device.id, since: new Date().toISOString() };
@@ -448,7 +454,7 @@ describe("the computer helper", () => {
 			for await (const chunk of p.stdout as ReadableStream<Uint8Array>) out += new TextDecoder().decode(chunk);
 		})();
 		await until(`${name} online`, async () =>
-			(await get<{ computers: { name: string; via: string }[] }>("/api/helper")).computers.some((c) => c.name === name && c.via === via),
+			(await json<{ computers: { name: string; via: string }[] }>(api("/api/helper", {}, as?.token ?? token))).computers.some((c) => c.name === name && c.via === via),
 		);
 		return { cfg, log: () => out, proc: p };
 	}
@@ -854,6 +860,64 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		b.proc.kill();
 		await until("B gone", async () => !(await get<{ computers: { name: string }[] }>("/api/helper")).computers.some((c) => c.name === "Computer B"), 10e3).catch(() => {});
 	}, 60e3);
+
+	test("a member's run goes to their own computer, within their own limits; their computer does nothing else", async () => {
+		// Eva sees the repo's organization, and has a computer of her own with its folder.
+		expect((await api("/api/orgs", { method: "POST", body: JSON.stringify({ name: "Repo Org" }) })).status).toBe(201);
+		expect((await api("/api/projects/repo", { method: "PATCH", body: JSON.stringify({ org: "repo-org" }) })).status).toBe(200);
+		const made = await json<{ pairing: { code: string } }>(api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ name: "Eva", orgs: ["repo-org"] }) }));
+		const paired = await api("/api/pair", { method: "POST", body: JSON.stringify({ code: made.pairing.code, name: "Eva's laptop" }) }, "");
+		const eva = /wb_device=([^;]+)/.exec(paired.headers.get("set-cookie") ?? "")![1];
+		const hers = (path: string, body?: unknown) => api(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }, eva);
+		type People = { you: { person: string }; people: { id: string; devices: { id: string; name: string }[] }[] };
+		const info = await json<People>(hers("/api/devices"));
+		const evaId = info.you.person;
+		const laptop = info.people.find((p) => p.id === evaId)!.devices[0].id;
+
+		// Before her computer is online, she's told so: the owner's computer never runs hers.
+		const task = async (title: string) => (await json<{ id: number }>(post("/api/items", { project: "repo", title, owner: "agent" }))).id;
+		const first = await task("Eva's first");
+		const early = await hers("/api/runs", { item: String(first) });
+		expect(early.status).toBe(503);
+		expect(((await early.json()) as { error: string }).error).toContain("None of your computers");
+
+		// She keeps her copy under her own home, where the folder she's shown (no account name in it) says it is.
+		const evaHome = join(dir, "eva-home");
+		const copy = join(evaHome, maskedPath(repo).slice(2));
+		mkdirSync(dirname(copy), { recursive: true });
+		if (!existsSync(copy)) symlinkSync(repo, copy);
+		const e = await startHelper("Eva's laptop", "ws", { HOME: evaHome, WB_HELPER_ASK: "yes" }, { token: eva, device: { id: laptop } });
+		// Her computer isn't one of the board's: the owner's list doesn't name it, and nothing of the owner's goes to it.
+		expect((await get<{ computers: { name: string }[] }>("/api/helper")).computers.map((c) => c.name)).not.toContain("Eva's laptop");
+		expect((await api("/api/helper/vault-log", { method: "POST", body: "{}" }, eva)).status).toBe(403);
+
+		// One a day for her; the board's own (50) is the owner's.
+		expect((await api(`/api/people/${evaId}/agents`, { method: "PUT", body: JSON.stringify({ perDay: 1 }) })).status).toBe(200);
+		const res = await hers("/api/runs", { item: String(first) });
+		expect([res.status, res.status === 201 ? "" : await res.clone().text()]).toEqual([201, ""]);
+		const { run } = (await res.json()) as { run: RunRow };
+		await until("her run's end", async () => (await get<RunRow>(`/api/runs/${run.id}`)).ended_at);
+		expect(e.log()).toContain(`run #${run.id} started`);
+		expect(a.log()).not.toContain(`run #${run.id} started`);
+		// Starting it took it for her, and its history says whose computer ran it.
+		const it = await get<{ taken_name: string; notes: { text: string }[] }>(`/api/items/${first}`);
+		expect(it.taken_name).toBe("Eva");
+		expect(it.notes.map((n) => n.text)).toContain(`Agent started (run #${run.id}, from Eva's laptop)`);
+
+		// Her limit is hers: a second is refused to her, and the owner's run starts all the same.
+		const second = await task("Eva's second");
+		const over = await hers("/api/runs", { item: String(second) });
+		expect(over.status).toBe(400);
+		expect(((await over.json()) as { error: string }).error).toContain("the most per day");
+		// Someone else has it now? No: a refused run takes nothing, so the owner starts it.
+		const mine = await post("/api/runs", { item: String(second) });
+		expect(mine.status).toBe(201);
+		const { run: ownerRun } = (await mine.json()) as { run: RunRow };
+		await until("the owner's run's end", async () => (await get<RunRow>(`/api/runs/${ownerRun.id}`)).ended_at);
+		expect(e.log()).not.toContain(`run #${ownerRun.id} started`);
+		e.proc.kill();
+		expect((await api("/api/projects/repo", { method: "PATCH", body: JSON.stringify({ org: "" }) })).status).toBe(200);
+	}, 90e3);
 
 	test("vault_get through wb mcp's relay: the window and the .env file on this computer, the vault in the cloud", async () => {
 		const PW = "correct horse battery";

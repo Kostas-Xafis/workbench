@@ -267,7 +267,8 @@ describe("a member with one organization", () => {
 		const mine = String(b.ids.site.item);
 		expect((await b.call("PATCH", "/api/items/:id", { id: mine }, { project: "zz-home-proj" })).status).toBe(404);
 		// A run: not on any item (agents are the owner's).
-		expect((await b.call("POST", "/api/runs", {}, { item: b.ids["zz-globex-proj"].item })).status).toBe(403);
+		// An item they can't see answers as missing; on a computer, one they see is refused (agents run on the owner's).
+		expect((await b.call("POST", "/api/runs", {}, { item: b.ids["zz-globex-proj"].item })).status).toBe(404);
 		expect((b.db.query("SELECT COUNT(*) AS n FROM items").get() as { n: number }).n).toBe(before);
 		expect(b.db.query("SELECT project FROM items WHERE ref = ?").get(mine)).toEqual({ project: "site" });
 
@@ -659,7 +660,8 @@ describe("a member, as the re-probe found", () => {
 		const gh = sift(b.db, askerOf(b.db, b.phone), { github: { projects: [{ project: "site", running: [1], recent: [] }, { project: "zz-globex-proj", running: [1, 2], recent: [] }], counts: { running: 3 } } }) as { github: { counts: { running: number } } };
 		expect(gh.github.counts.running).toBe(1);
 		const projects = JSON.parse((await b.call("GET", "/api/projects")).text);
-		expect(projects[0].path).toBeUndefined();
+		// Only as their own computer needs it to find its copy: under a home, with no account name.
+		expect(projects[0].path).toBe("~/site");
 	});
 });
 
@@ -846,5 +848,42 @@ describe("a member, as the fourth probe found", () => {
 		for (let n = 0; n < 2; n++) endJob(b.db, startJob(b.db, { title: `Hidden job ${n} OPSX`, device: "laptop", project: "zz-globex-proj" }).id, { status: "done" });
 		const view = JSON.parse((await b.call("GET", "/api/jobs")).text) as { devices: { device: string; recent: unknown[] }[] };
 		expect(view.devices.find((d) => d.device === "laptop")!.recent.length).toBe(20);
+	});
+});
+
+/* ---------- A guest: reads and adds notes ---------- */
+
+describe("a guest", () => {
+	test("reads and adds a note; is refused answering, Run, Merge it and Settings, with why", async () => {
+		const { setGuest } = await import("../src/people");
+		const b = seeded();
+		setGuest(b.db, b.maria.id, true);
+		const item = String(b.ids.site.item);
+		expect((await b.call("GET", "/api/items/:id", { id: item })).status).toBe(200);
+		expect((await b.call("GET", "/api/items")).text).toContain("SITEOK");
+		const note = await b.call("POST", "/api/items/:id/notes", { id: item }, { text: "Looks right to me" });
+		expect(note.status).toBe(200);
+		const why = "Guests read and add notes";
+		for (const [method, pattern, body] of [
+			["POST", "/api/items/:id/answer", { answer: "Yes" }],
+			["PATCH", "/api/items/:id", { title: "Mine now" }],
+			["POST", "/api/items/:id/take", {}],
+			["POST", "/api/runs", { item }],
+		] as const) {
+			const r = await b.call(method, pattern, { id: item }, body);
+			expect([pattern, r.status, r.text.includes(why)]).toEqual([pattern, 403, true]);
+		}
+		expect((await b.call("POST", "/api/items", {}, { project: "site", title: "New" })).status).toBe(403);
+		// The owner's, for members too: refused with why.
+		for (const [method, pattern] of [["POST", "/api/items/:id/land"], ["PATCH", "/api/settings"]] as const) {
+			const r = await b.call(method, pattern, { id: item }, {});
+			expect([pattern, r.status, JSON.parse(r.text).error.length > 0]).toEqual([pattern, 403, true]);
+		}
+		// The agents panel says why Run isn't there.
+		expect(JSON.parse((await b.call("GET", "/api/runs")).text).why).toContain(why);
+		// A member again: they answer.
+		setGuest(b.db, b.maria.id, false);
+		expect((await b.call("POST", "/api/items/:id/answer", { id: item }, { answer: "Yes" })).status).toBe(200);
+		expect(() => setGuest(b.db, "kostas", true)).toThrow("the owner");
 	});
 });

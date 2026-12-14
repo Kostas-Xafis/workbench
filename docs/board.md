@@ -124,6 +124,14 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 
 **Stale work:** an agent's item is flagged when it's doing with no sign of life for a day ("stalled": no note, and no MCP or `wb` call about it; never while a run the board started is on it), or waiting for 7 days. Your own items never are. A row says "stalled 3 d" in amber, Agents lists them under Stuck, and `wb ls` marks them ⚠.
 
+### Taking an item
+
+On a board with more than one person, **I'll take it** (under "Taken by" in the reader, or `wb take <ref>`) puts your name on an open item, so nobody starts the same thing. Starting an agent on it takes it for you.
+
+- Rows say who has it ("Maria has it"), and `wb ls` too.
+- Someone else has it: an agent can't be started on it ("Maria has wb-xxxx: ask them, or take it over first"). **Take it over** (`wb take <ref> --over`) makes it yours after one confirm, and its history says so.
+- **Let go** (`wb take <ref> --let-go`): whoever has it, or the owner. It also lets go by itself when the item is done or dropped, or after 3 days with no change, note or agent call on it.
+
 ### Waiting on another item
 
 An item that's blocked says what it waits on, so answering that item lets the work carry on by itself.
@@ -178,7 +186,7 @@ Usage, at the foot of the nav (`/usage`): what Claude has used, for the project 
 
 - **Pairing:** Settings → People → **Pair a phone** shows a QR code and a code (`XXXX-XXXX`) that work once, for 10 minutes. Scan it, or open the board's address on the phone and type the code. Name the phone and it stays paired.
 - **Whose phone:** beside Pair a phone, pick whose it is: yours, or someone else's (on the board already, or new by name). What a phone writes (answers, notes, new items, runs it starts) is recorded under its person, so history reads "Maria: …". Removing a person removes their phones. `wb people` lists everyone with their devices.
-- **Who sees what:** you see everything. Someone else (a member) sees only the projects of the organizations you give them, picked when their phone is added or later in Settings → Organizations or Settings → Data → People; never Personal projects, settings, the vault or anything board-wide; and they start no agents (those run on your computer, as you), and nothing starts one by itself on what they wrote until you say **OK for agents** on it.
+- **Who sees what:** you see everything. Someone else (a member) sees only the projects of the organizations you give them, picked when their phone is added or later in Settings → Organizations or Settings → Data → People; never Personal projects, settings, the vault or anything board-wide; and on the cloud board they start agents only on their own computers, within their own limits ([cloud.md](cloud.md)); nothing starts one by itself on what they wrote until you say **OK for agents** on it.
 - **Who an ask is for:** an ask (a decision, check, review, setup or notice) waits on you unless it names someone else: a person on the board, or **anyone** (whoever looks first; one answer closes it for everyone). Each person's Inbox, counts and notifications are what waits on them and on anyone; the Inbox's **Mine / Everyone's** switch (once the board has more than one person) shows the whole board's. Change it on the item (**For**), with `wb add|edit --for Maria` (or `--for anyone`), or an agent's add_item `for`. `wb ls --mine` lists yours. Removing a person hands what waited on them back to you.
 - **Links' icons** are fetched only from addresses outside this computer and its network (no localhost, no private or link-local address, each redirect checked), whoever added the link. With none they see an empty board that says so. Everything else is refused to them on the board itself, not only hidden on the page.
 - **The token:** the phone keeps a random token in an HttpOnly cookie (400 days, renewed on each visit); the board keeps only its hash. Anything else on the network gets the pairing page and the icons. After 5 wrong codes from one address it waits 10 minutes; after 10 in all, the code stops working.

@@ -6,6 +6,7 @@
  * Routes that need the computer itself (git, agents, backups, Usage, sharing through a tunnel, folders) are listed
  * in worker/src/board.ts, which answers them itself in the cloud; here they run as they always have.
  */
+import { letGo, takeFor } from "./take";
 import {
 	addLink,
 	addNote,
@@ -66,7 +67,7 @@ import {
 	removeDevice,
 	type PairFor,
 } from "./devices";
-import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
+import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setAgentLimits, setGuest, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
 import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
@@ -276,7 +277,7 @@ export function boardRoutes(h: BoardHost) {
 		// A member's device never counts as the board's own page, nor as a phone that may start agents: agents run on
 		// the owner's computer, as the owner (access.ts).
 		if (!w.owner) return null;
-		const member = w.owner ? {} : { by: w.person.name };
+		const member = w.owner ? {} : { by: w.person.name, person: w.person.id };
 		const d = w.device;
 		if (boardOnly(req, srv)) return { where: "local", label: !member.by ? "this computer" : d ? `${w.person.name}'s ${d.name}` : w.person.name, ...member };
 		if (!d) return null;
@@ -307,7 +308,7 @@ export function boardRoutes(h: BoardHost) {
 			// A member's device: the page knows, to offer only what it may do (ui/core.js MEMBER); and whose it is, so
 			// "needs you" means what waits on them (ui/core.js ME, people.ts waitsOnPerson).
 			const asker = who(req, srv);
-			if (!asker.owner) page = page.replace(/<html\b/, '<html data-member="1"');
+			if (!asker.owner) page = page.replace(/<html\b/, `<html data-member="1"${asker.guest ? ' data-guest="1"' : ""}`);
 			page = page.replace(/<html\b([^>]*)>/, (_, attrs) => `<html${attrs} data-person="${asker.person.id.replace(/[^a-z0-9]/g, "")}">`);
 			const res = new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
 			const token = gate.token(req);
@@ -551,6 +552,22 @@ export function boardRoutes(h: BoardHost) {
 				}
 			}),
 		},
+		// { atOnce, perDay, cap }: a member's own agent limits (null: the board's), never above the board's (dispatch.ts personLimits).
+		"/api/people/:id/agents": {
+			PUT: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				try {
+					const body = await req.json();
+					const pick = (k: string) => (body && k in body ? { [k]: body[k] } : {});
+					setAgentLimits(db, req.params.id, { ...pick("atOnce"), ...pick("perDay"), ...pick("cap") });
+					return json(devicesInfo(req, srv));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
 		"/api/people/:id": {
 			// { name }. The owner's name is the board's `name` setting (Settings → You says the same).
 			PATCH: jsonOnly(async (req, srv) => {
@@ -558,8 +575,10 @@ export function boardRoutes(h: BoardHost) {
 				const no = refuseMember(req, srv);
 				if (no) return no;
 				try {
-					const { name } = await req.json();
-					renamePerson(db, req.params.id, name);
+					// { name }, or { guest: true | false }: reads and comments only, or a member again.
+					const { name, guest } = await req.json();
+					if (typeof guest === "boolean") setGuest(db, req.params.id, guest);
+					if (name !== undefined) renamePerson(db, req.params.id, name);
 					return json(devicesInfo(req, srv));
 				} catch (e) {
 					return fail(e);
@@ -993,6 +1012,24 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					const { until } = await req.json();
 					return json(deferItem(db, itemId(req.params.id), until ?? "tomorrow", by(req, srv)));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// Take it {over}: your name on it, so nobody else starts it (take.ts); DELETE lets go of it.
+		"/api/items/:id/take": {
+			POST: jsonOnly(async (req, srv) => {
+				try {
+					const { over } = await req.json().catch(() => ({}));
+					return json(takeFor(db, itemId(req.params.id), who(req, srv).person.id, by(req, srv), { over: over === true }));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+			DELETE: jsonOnly(async (req, srv) => {
+				try {
+					return json(letGo(db, itemId(req.params.id), who(req, srv).person.id, by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}

@@ -36,6 +36,7 @@ import {
 	type Status,
 	memberLine,
 } from "./db";
+import { letGo, takeFor } from "./take";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, RESERVED_SLUGS, type Db } from "./db";
@@ -94,7 +95,7 @@ import {
 } from "./trackers";
 import type { Opts } from "./cliargs";
 import type { Asker } from "./people";
-import { MemberView } from "./access";
+import { guestRefusal, MemberView } from "./access";
 import { forName, OWNER_ID, ownerOnly, visibleProjects } from "./people";
 import { changeText, checkChange, fileItem, Refusal, type Filed } from "./filing";
 import { endJob, getJob, jobLines, jobsText, jobsView, parseEta, startJob, thisComputer, updateJob } from "./jobs";
@@ -131,6 +132,9 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb add "title" [options]         new item, prints its id
   wb start <ref> [--session S] [--branch B]   an agent picks it up (session defaults to the
                                    desktop app session it runs in, so the board links to it)
+  wb take <ref> [--over | --let-go]   put your name on it, so nobody else starts it; --over takes it from
+                                   whoever has it, --let-go lets go (it also lets go when done, or after
+                                   3 quiet days)
   wb wait <ref> "why" [--on wb-xxxx ...]   blocked on something; --on names the item it waits on (repeat for
                                    more): the board puts this one back to todo when that one is answered,
                                    finished or dropped. When it's ${name}'s to answer, file it first:
@@ -246,6 +250,9 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb devices                       phones paired with the board, and when each was last seen
   wb people                        who is on the board, each with their devices and what they see
   wb people give|take <person> <org>   a member sees an organization's projects, or no longer (the owner sees all)
+  wb people guest|member <person>   a guest reads and adds notes only; a member does the rest but what's yours
+  wb people limits <person> [--at-once N] [--per-day N] [--cost DOLLARS]   a member's own agent limits (board
+                                   for the board's, which is also the most); their runs count apart from yours
   wb unpair <id|all>               remove a phone (or every one): it stops reaching the board at once
   wb open                          open the desktop app; without it, start the board and open the browser
   wb sync ...                      the board on Cloudflare instead of this computer (docs/cloud.md): wb sync help
@@ -350,7 +357,9 @@ export function cliHelpers(ctx: CliCtx): {
 }
 
 /** What a member's computer may run (cli.ts on the cloud board, scoped to the projects they see). */
-export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "projects", "guide"]);
+/** What a guest's wb runs: it reads, and adds notes (access.ts). */
+export const GUEST_COMMANDS = new Set(["ls", "show", "note", "projects", "guide"]);
+export const MEMBER_COMMANDS = new Set(["ls", "show", "add", "note", "answer", "seen", "object", "edit", "start", "wait", "done", "drop", "take", "projects", "guide"]);
 
 /** Runs one board command and returns its exit code. Output goes through ctx; a refusal prints "wb: …" and returns 1. */
 export async function runCli(given: CliCtx): Promise<number> {
@@ -445,7 +454,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 			who,
 			KIND_MARK[i.kind].padEnd(6),
 			showProject ? i.project.padEnd(12) : "",
-			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
+			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.taken_name ? `  (${i.taken_name} has it)` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
 			where ? ` ${where}` : "",
 			i.stale ? ` ⚠ ${staleLabel(i.stale)}` : "",
 		]
@@ -603,6 +612,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 	try {
 		// A member's computer (people.ts, access.ts): the commands on items of the projects they see, and no others.
 		if (view) {
+			if (given.who!.guest && !GUEST_COMMANDS.has(cmd)) die(`${guestRefusal(db)} Here: ${[...GUEST_COMMANDS].join(", ")}`);
 			if (!MEMBER_COMMANDS.has(cmd)) die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
 			// Every option that names something: a project, a goal by number, an item (--on, --not-on and --blocks are
 			// looked up through refIds, which does the same).
@@ -813,6 +823,15 @@ export async function runCli(given: CliCtx): Promise<number> {
 				const id = idArg();
 				const session = o.session ?? ctx.session;
 				updateItem(db, id, { ...patchFromOptions(), status: "doing", ...(session ? { session } : {}) }, author);
+				out(row(getItem(db, id)!, true));
+				break;
+			}
+			case "take": {
+				// Your name on it (take.ts): this computer's wb is the owner; on the cloud board, whoever's device it is.
+				const id = idArg();
+				const person = ctx.who?.person.id ?? OWNER_ID;
+				if (o["let-go"]) letGo(db, id, person, author);
+				else takeFor(db, id, person, author, { over: !!o.over });
 				out(row(getItem(db, id)!, true));
 				break;
 			}
@@ -1290,7 +1309,26 @@ export async function runCli(given: CliCtx): Promise<number> {
 					(sub === "give" ? giveOrg : takeOrg)(db, p.id, org.slug);
 					const now = orgsOf(db, p.id);
 					out(`${p.name} sees ${now.length ? now.join(", ") : "nothing (no organization)"}`);
-				} else if (sub) die("usage: wb people [give|take <person> <organization>]");
+				} else if (sub === "guest" || sub === "member") {
+					// A guest reads and adds notes; a member does everything but what's the owner's.
+					const { setGuest } = await import("./people");
+					const p = findPerson(db, args[2]);
+					if (!p) die(`usage: wb people ${sub} <person>`);
+					setGuest(db, p.id, sub === "guest");
+					out(sub === "guest" ? `${p.name} is a guest: reads and adds notes` : `${p.name} is a member`);
+				} else if (sub === "limits") {
+					// A member's own agent limits ("board": the board's), never above Settings → Agents.
+					const { agentLimitsOf, setAgentLimits } = await import("./people");
+					const p = findPerson(db, args[2]);
+					if (!p) die("usage: wb people limits <person> [--at-once N] [--per-day N] [--cost DOLLARS]   (board for the board's)");
+					const v = (x: string | undefined) => (x === undefined ? undefined : x === "board" ? null : x);
+					const patch = Object.fromEntries(
+						([["atOnce", v(o["at-once"])], ["perDay", v(o["per-day"])], ["cap", v(o.cost)]] as const).filter(([, x]) => x !== undefined),
+					);
+					const l = Object.keys(patch).length ? setAgentLimits(db, p.id, patch as never) : agentLimitsOf(db, p.id);
+					const say = (n: number | null, what: string) => `${n ?? "the board's"} ${what}`;
+					out(`${p.name}: ${say(l.atOnce, "at once")}, ${say(l.perDay, "per day")}, ${l.cap === null ? "the board's cost" : `$${l.cap}`} a day`);
+				} else if (sub) die("usage: wb people [give|take <person> <organization> | limits <person> ...]");
 				else out(peopleText(db, listDevices(db)));
 				break;
 			}

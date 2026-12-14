@@ -351,7 +351,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		const last = latestRun(i.id);
 		const work = workOf(i);
 		const again = () => {
-			const why = itemRefusal(db, i) ?? start?.why ?? "";
+			const why = itemRefusal(db, i, false, false, from?.person) ?? start?.why ?? "";
 			return { kind: "run" as const, allowed: !why, why };
 		};
 		// Why it's stuck, and what there is of it already: a run that failed after the work was done reads as such.
