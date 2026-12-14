@@ -1712,10 +1712,12 @@ export function alive(r: Pick<Run, "pid" | "tag">) {
 			const cmdline = readFileSync(`/proc/${r.pid}/cmdline`, "utf8");
 			if (cmdline.includes(r.tag)) return true;
 			// Just started by this process and not yet the run's program: until it execs, a child still shows its
-			// parent's command line, and a busy computer can take a moment to get there.
+			// parent's command line, and while it execs an empty one; a busy computer can take a moment to get there.
+			// A zombie's is empty too: that one is gone.
 			const stat = readFileSync(`/proc/${r.pid}/stat`, "utf8"); // "pid (name) state ppid …"
-			const ppid = Number(stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[1]);
-			return ppid === process.pid && cmdline === readFileSync("/proc/self/cmdline", "utf8");
+			const [state, ppid] = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
+			if (Number(ppid) !== process.pid || state === "Z") return false;
+			return cmdline === "" || cmdline === readFileSync("/proc/self/cmdline", "utf8");
 		} catch {
 			return false;
 		}
