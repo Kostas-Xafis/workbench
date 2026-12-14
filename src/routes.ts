@@ -84,6 +84,7 @@ import { computerFolders, forgetFolders, setHere, setProjectFolder } from "./fol
 import { addGoal, goalsWithStats, itemGoals, moveGoal, updateGoal, type GoalPatch } from "./goals";
 import { getSetting, getSettings, settingDefs, updateSettings } from "./settings";
 import { addRuling, draftRuling, getRuling, listRulings, updateRuling } from "./rulings";
+import { cancelInvite, INVITE_DAYS, listInvites, makeInvite, openInvite, takeInvite } from "./invites";
 import { addOrg, checkOrg, listOrgs, orgsWithProjects, pairOrgName, removeOrg, renameOrg, setOrgOrder } from "./orgs";
 import { checkNow, updateInfo } from "./updates";
 import {
@@ -268,7 +269,15 @@ export function boardRoutes(h: BoardHost) {
 	const devicesInfo = (req: Request, srv: Server<unknown>) => {
 		const w = who(req, srv);
 		const devices = listDevices(db);
-		return { lan: h.lan, cloud: h.cloud, devices, people: peopleWithDevices(db, devices), pairing: pairingInfo(), me: w.device?.id ?? "", you: { person: w.person.id, owner: w.owner } };
+		return { lan: h.lan, cloud: h.cloud, devices, people: peopleWithDevices(db, devices), pairing: pairingInfo(), invites: invitesInfo(), me: w.device?.id ?? "", you: { person: w.person.id, owner: w.owner } };
+	};
+	// Each invite (invites.ts) with its link, open or expired: Settings shows it on its person, with Copy link.
+	const invitesInfo = () => {
+		const base = h.pairUrls()[0] ?? "";
+		return listInvites(db).map((i) => {
+			const url = base ? `${base}/pair?code=${i.code}` : "";
+			return { ...i, days: INVITE_DAYS, open: i.expires > Date.now(), url, qr: url ? qrSvg(url) : "" };
+		});
 	};
 	// Agents the board starts (dispatch.ts). Who asks matters: the board's own page on this computer, or a paired
 	// phone, which Settings → Agents has to allow. Anything else starts nothing. A member's runs say so.
@@ -366,14 +375,18 @@ export function boardRoutes(h: BoardHost) {
 			GET: (req, srv) => {
 				const d = gate.device(req, srv);
 				// The organization's name too: a new device sees what it's joining.
-				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? ""), org: pairOrgName(db) });
+				// And who an invite's link is for, so the page greets them (?code= of an open invite only).
+				const code = new URL(req.url).searchParams.get("code") ?? "";
+				const invited = code ? openInvite(db, code) : null;
+				return json({ paired: !!d, local: loopback(req, srv), name: d?.name ?? deviceName(req.headers.get("user-agent") ?? ""), org: pairOrgName(db), invited: invited ? (getPerson(db, invited)?.name ?? "") : "" });
 			},
 			// A code from Settings, typed or scanned: the phone gets its token as a cookie the page can't read.
 			POST: jsonOnly(async (req, srv) => {
 				const ip = srv.requestIP(req)?.address ?? "";
 				try {
 					const { code, name } = await req.json().catch(() => ({}));
-					const forWho = pairing.take(String(code ?? ""), ip);
+					// A pairing code, or an invite's (invites.ts), which is used up here.
+					const forWho = pairing.take(String(code ?? ""), ip, Date.now(), (c) => takeInvite(db, c));
 					// The person the code was made for (a new one is added now), else the owner.
 					const person = forWho.name ? personNamed(db, forWho.name) : forWho.person ? getPerson(db, forWho.person) : getPerson(db, OWNER_ID);
 					if (!person) throw new Error("The person this code was made for is no longer on the board. Ask for a new code.");
@@ -529,12 +542,41 @@ export function boardRoutes(h: BoardHost) {
 				const no = refuseMember(req, srv);
 				if (no) return no;
 				try {
-					const { name } = await req.json();
-					addPerson(db, name);
-					return json(devicesInfo(req, srv), 201);
+					// { name, orgs?, guest?, invite? }: Invite someone: the person now, with what they'll see, and a link
+					// for their first device (invites.ts).
+					const { name, orgs, guest, invite } = await req.json();
+					const p = addPerson(db, name);
+					if (Array.isArray(orgs)) setOrgsOf(db, p.id, orgs.map((o: unknown) => checkOrg(db, o)).filter(Boolean));
+					if (guest === true) setGuest(db, p.id, true);
+					if (invite) makeInvite(db, p.id);
+					return json({ ...devicesInfo(req, srv), added: p.id }, 201);
 				} catch (e) {
 					return fail(e);
 				}
+			}),
+		},
+		// A new invite link for a member (theirs before stops working), or cancel it. Cancelling the invite of someone
+		// who never joined (no device) takes them off the board too: they were only the invite.
+		"/api/people/:id/invite": {
+			POST: jsonOnly((req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				const p = getPerson(db, req.params.id);
+				if (!p || p.role === "owner") return json({ error: p ? "Add a device of your own with Add a device" : "no such person" }, p ? 400 : 404);
+				makeInvite(db, p.id);
+				return json(devicesInfo(req, srv), 201);
+			}),
+			DELETE: jsonOnly((req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
+				const no = refuseMember(req, srv);
+				if (no) return no;
+				const p = getPerson(db, req.params.id);
+				if (!p) return json({ error: "no such person" }, 404);
+				cancelInvite(db, p.id);
+				const removed = p.role !== "owner" && !db.query("SELECT 1 FROM devices WHERE person = ?").get(p.id);
+				if (removed) removePerson(db, p.id);
+				return json({ ...devicesInfo(req, srv), removed });
 			}),
 		},
 		// { orgs: [slug…] }: a member's organizations become these, which their devices see from the next request on.

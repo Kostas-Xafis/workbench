@@ -31,6 +31,7 @@ import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
 import { boardRoutes } from "../src/routes";
 import { freshDb } from "./helpers";
+import { listInvites, makeInvite } from "../src/invites";
 
 type DB = ReturnType<typeof freshDb>;
 
@@ -247,7 +248,8 @@ function board(db: DB) {
 	const routes = boardRoutes(host as never) as unknown as Record<string, Record<string, (req: Request, srv: unknown) => Promise<Response>>>;
 	const srv = { requestIP: () => ({ address: "10.0.0.9" }) };
 	const call = async (method: string, path: string, params: Record<string, string> = {}, body?: unknown) => {
-		const pattern = Object.keys(routes).find((p) => p.split("/").length === path.split("/").length && p.split("/").every((s, i) => s.startsWith(":") || s === path.split("/")[i]))!;
+		const bare = path.split("?")[0];
+		const pattern = Object.keys(routes).find((p) => p.split("/").length === bare.split("/").length && p.split("/").every((s, i) => s.startsWith(":") || s === bare.split("/")[i]))!;
 		const req = new Request(`https://board.example${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 		const res = await routes[pattern][method](Object.assign(req, { params }), srv);
 		return { status: res.status, body: (await res.json()) as any };
@@ -357,5 +359,80 @@ describe("people on the board's routes", () => {
 		expect(moved.body.people.find((p: { name: string }) => p.name === "Nikos").devices.map((d: { name: string }) => d.name)).toEqual(["Pixel"]);
 		const gone = await b.call("DELETE", `/api/people/${nikos.id}`, { id: nikos.id }, {});
 		expect(gone.body.devices.map((d: { name: string }) => d.name)).toEqual(["Laptop"]);
+	});
+});
+
+/* ---------- Invites (invites.ts): a link open for a week, for someone on the board from the start ---------- */
+
+describe("invites", () => {
+	test("Invite someone puts them on the board now, with what they see; their link adds one device, once", async () => {
+		const db = freshDb();
+		addOrg(db, "Acme Press");
+		const b = board(db);
+		const made = await b.call("POST", "/api/people", {}, { name: "Maria", orgs: ["acme-press"], guest: true, invite: true });
+		expect(made.status).toBe(201);
+		const maria = findPerson(db, "Maria")!;
+		expect(made.body.added).toBe(maria.id);
+		expect(maria.guest).toBe(true);
+		expect(orgsOf(db, maria.id)).toEqual(["acme-press"]);
+		const inv = made.body.invites.find((i: { person: string }) => i.person === maria.id);
+		expect(inv.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+		expect(inv.url).toBe(`https://board.example/pair?code=${inv.code}`);
+		expect(inv.open).toBe(true);
+		// Open for a week, not ten minutes.
+		expect(inv.expires - Date.now()).toBeGreaterThan(6.9 * 86400e3);
+		// The short pairing code is untouched: both can be open at once.
+		expect(made.body.pairing).toBeNull();
+
+		// The pairing page greets them.
+		b.as(null);
+		expect((await b.call("GET", `/api/pair?code=${inv.code}`)).body.invited).toBe("Maria");
+		const paired = await b.call("POST", "/api/pair", {}, { code: inv.code, name: "Maria's phone" });
+		expect(paired.status).toBe(201);
+		expect(listDevices(db).find((d) => d.name === "Maria's phone")!.person).toBe(maria.id);
+		// Used up.
+		const again = await b.call("POST", "/api/pair", {}, { code: inv.code, name: "Another" });
+		expect(again.status).toBe(400);
+		expect(again.body.error).toContain("invite link doesn't work");
+		expect((await b.call("GET", "/api/devices")).body.invites).toEqual([]);
+	});
+
+	test("an expired invite stays on the person as expired; New link replaces it; Cancel takes off someone who never joined", async () => {
+		const db = freshDb();
+		const b = board(db);
+		await b.call("POST", "/api/people", {}, { name: "Nikos", invite: true });
+		const nikos = findPerson(db, "Nikos")!;
+		const first = makeInvite(db, nikos.id, Date.now() - 8 * 86400e3);
+		const info = (await b.call("GET", "/api/devices")).body;
+		expect(info.invites.find((i: { person: string }) => i.person === nikos.id)).toMatchObject({ code: first.code, open: false });
+		b.as(null);
+		expect((await b.call("POST", "/api/pair", {}, { code: first.code, name: "Late" })).status).toBe(400);
+		b.as(null);
+		const fresh = (await b.call("POST", `/api/people/${nikos.id}/invite`, { id: nikos.id }, {})).body.invites[0];
+		expect(fresh.code).not.toBe(first.code);
+		expect(fresh.open).toBe(true);
+		const cancelled = await b.call("DELETE", `/api/people/${nikos.id}/invite`, { id: nikos.id }, {});
+		expect(cancelled.body.removed).toBe(true);
+		expect(findPerson(db, "Nikos")).toBeUndefined();
+		expect(cancelled.body.invites).toEqual([]);
+	});
+
+	test("cancelling the link of someone who has a device keeps them; a member sees no invites and can't make one", async () => {
+		const db = freshDb();
+		const maria = addPerson(db, "Maria");
+		const pixel = addDevice(db, { name: "Pixel", person: maria.id }).device;
+		const b = board(db);
+		await b.call("POST", `/api/people/${maria.id}/invite`, { id: maria.id }, {});
+		b.as(pixel);
+		expect((await b.call("POST", `/api/people/${maria.id}/invite`, { id: maria.id }, {})).status).toBe(403);
+		b.as(null);
+		const cancelled = await b.call("DELETE", `/api/people/${maria.id}/invite`, { id: maria.id }, {});
+		expect(cancelled.body.removed).toBe(false);
+		expect(findPerson(db, "Maria")?.id).toBe(maria.id);
+		// Removing a person takes their invite with them; invites stay with their board.
+		makeInvite(db, maria.id);
+		removePerson(db, maria.id);
+		expect(listInvites(db)).toEqual([]);
+		expect(NOT_MOVED.has("invites")).toBe(true);
 	});
 });

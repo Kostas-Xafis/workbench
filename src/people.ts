@@ -200,6 +200,7 @@ export function removePerson(db: Db, id: string): number {
 		gone = db.query("DELETE FROM devices WHERE person = ?").run(id).changes;
 		db.query("DELETE FROM people_orgs WHERE person = ?").run(id);
 		db.query("DELETE FROM people WHERE id = ?").run(id);
+		db.query("DELETE FROM invites WHERE person = ?").run(id);
 	})();
 	return gone;
 }

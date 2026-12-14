@@ -38,3 +38,19 @@
 .ph-limits { display: flex; gap: var(--sp-3); margin: var(--sp-2) 0; }
 .ph-limit { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-12); color: var(--muted); }
 .ph-limit input { width: 96px; }
+
+/* Invite someone (askInvite) and a person's invite (phInviteBlock) */
+.ph-invite-dlg { width: min(380px, calc(100vw - 16px)); overflow-x: hidden; }
+.ph-invite-dlg form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.ph-inv-part { display: flex; flex-direction: column; gap: var(--sp-1); }
+.ph-inv-part > span { font-size: var(--fs-12); color: var(--muted); }
+.ph-role { display: flex; gap: var(--sp-2); align-items: flex-start; cursor: pointer; }
+.ph-role span { display: flex; flex-direction: column; }
+.ph-role small { color: var(--muted); font-size: 12px; }
+.ph-inv { display: flex; gap: 12px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--accent, #7c83ff) 7%, transparent); }
+.ph-inv.expired { background: none; border-style: dashed; }
+.ph-inv-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ph-inv-main small { color: var(--muted); font-size: 12px; }
+.ph-inv-url { font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+.ph-inv-qr { flex: none; order: 2; margin-left: auto; font-size: 12px; color: var(--muted); }
+.ph-inv-qr .set-qr { width: 140px; margin-top: 6px; }

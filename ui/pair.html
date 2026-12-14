@@ -51,11 +51,11 @@ a { color: var(--accent); }
 	<div class="head"><img src="/favicon.svg" alt=""><div><h1>Add this device to the board</h1><small>Once, and it stays on it</small></div></div>
 	<div id="local" hidden><p>This is the computer the board runs on, which needs no pairing. <a href="/">Open the board</a></p></div>
 	<form id="form" autocomplete="off">
-		<ol>
+		<ol id="steps">
 			<li>On a device that's already on the board, open <b>Settings → People</b> and click <b>Add a device</b> (<b>Pair a phone</b>, on a board that runs on a computer).</li>
 			<li>Open the link it shows on this device, scan its QR code with this device's camera, or type the code here.</li>
 		</ol>
-		<label>Code<input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="11" placeholder="XXXX-XXXX" required></label>
+		<label>Code<input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="14" placeholder="XXXX-XXXX" required></label>
 		<label>Name for this device<input id="name" name="name" maxlength="60" placeholder="My phone"><span class="muted" style="font-weight:400">Shown in the board's Settings, where it can be removed.</span></label>
 		<p id="error" class="error" role="alert" hidden></p>
 		<button type="submit" id="go">Add this device</button>
@@ -74,18 +74,24 @@ a { color: var(--accent); }
 	const want = q.get("next") || "/";
 	const next = (/^\/(?![/\\])/.test(want) ? want : "/") + location.hash;
 	const go = () => location.replace(next);
-	const fmt = (s) => { const c = s.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); return c.length > 4 ? `${c.slice(0, 4)}-${c.slice(4)}` : c; };
+	// XXXX-XXXX, or an invite's XXXX-XXXX-XXXX.
+	const fmt = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g)?.join("-") ?? "";
 	const code = $("#code"), name = $("#name");
 	if (q.get("code")) code.value = fmt(q.get("code"));
 	code.addEventListener("input", () => { const at = code.selectionStart === code.value.length; code.value = fmt(code.value); if (at) code.setSelectionRange(code.value.length, code.value.length); });
 	// Paired already (a link from another site opens this page without the cookie; this fetch sends it), or the computer itself.
-	fetch("/api/pair", { cache: "no-store" }).then((r) => r.json()).then((s) => {
+	fetch(`/api/pair${q.get("code") ? `?code=${encodeURIComponent(q.get("code"))}` : ""}`, { cache: "no-store" }).then((r) => r.json()).then((s) => {
 		// The organization the board belongs to, when it has one: what this device is joining.
 		if (s.org) { document.querySelector("h1").textContent = `Add this device to ${s.org}`; document.title = `Add this device · ${s.org}`; }
+		// An invite's link: whose it is, and nothing to do but add the device.
+		if (s.invited) {
+			document.querySelector("h1").textContent = `${s.invited}, you're invited${s.org ? ` to ${s.org}` : ""}`;
+			$("#steps").hidden = true;
+		}
 		if (s.paired) return go();
 		if (s.local) { $("#local").hidden = false; }
 		if (!name.value) name.value = s.name || "";
-		(code.value.length === 9 ? $("#go") : code).focus();
+		(code.value.length === 9 || code.value.length === 14 ? $("#go") : code).focus();
 	}).catch(() => {});
 	$("#form").addEventListener("submit", async (e) => {
 		e.preventDefault();
