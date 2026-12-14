@@ -250,11 +250,9 @@ h1 { font-size: 22px; margin: 0; }
 .sub { color: var(--wb-muted, #6f6b64); margin: 2px 0 18px; font-size: 13px; }
 h2 { font-size: 17px; margin: 30px 0 4px; }
 h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--wb-muted, #6f6b64); margin: 18px 0 8px; font-weight: 600; }
-.pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
-.pick button { font: inherit; font-size: 13px; background: var(--wb-card, #fff); color: var(--wb-ink, #1d1c1a); border: 1px solid var(--wb-line, #e3e0da); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
-.pick button:hover { background: var(--wb-hover, #efede8); }
-.pick button[aria-pressed="true"] { border-color: var(--wb-accent, #3d5afe); color: var(--wb-accent, #3d5afe); font-weight: 600; }
-.pick button span { color: var(--wb-muted, #6f6b64); font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.pick { margin: 0 0 14px; }
+.pick select { font: inherit; font-size: 13px; background: var(--wb-card, #fff); color: var(--wb-ink, #1d1c1a); border: 1px solid var(--wb-line, #e3e0da); border-radius: 8px; padding: 5px 10px; cursor: pointer; max-width: 100%; }
+.pick select:hover { background: var(--wb-hover, #efede8); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; }
 .tile { background: var(--wb-card, #fff); border: 1px solid var(--wb-line, #e3e0da); border-radius: 12px; padding: 10px 14px; }
 .tile { position: relative; }
@@ -325,7 +323,7 @@ code { font: 12px var(--wb-mono, monospace); }
 <div class="page">
 	<h1 id="title"></h1>
 	<p class="sub" id="sub"></p>
-	<div class="pick" id="pick" role="group" aria-label="Project"></div>
+	<div class="pick" id="pick"><select aria-label="Project"></select></div>
 	<div class="tiles" id="tiles"></div>
 	<div class="tabs" role="tablist">
 		<button role="tab" data-tab="projects" aria-selected="true">By project</button>
@@ -399,8 +397,9 @@ function pick() {
 	const el = document.getElementById("pick");
 	if (!el) return;
 	if (D.projects.length < 2) return el.remove();
-	const btn = (slug, name, n) => \`<button data-project="\${slug}" aria-pressed="\${project === slug}">\${esc(name)}<span>\${n}</span></button>\`;
-	el.innerHTML = btn("*", "All projects", activity(D.projects)) + D.projects.map((p) => btn(p.slug, p.name, activity([p]))).join("");
+	// One menu, the count of each inside it: a row of pills is for 2–4 fixed choices, and projects grow.
+	const opt = (slug, name, n) => \`<option value="\${esc(slug)}"\${project === slug ? " selected" : ""}>\${esc(name)} (\${n})</option>\`;
+	el.querySelector("select").innerHTML = opt("*", "All projects", activity(D.projects)) + D.projects.map((p) => opt(p.slug, p.name, activity([p]))).join("");
 }
 
 function tiles() {
@@ -467,7 +466,7 @@ document.getElementById("sub").textContent =
 	\`Work day \${from.toLocaleDateString("en-GB", { weekday: "short" })} \${hm(D.from)} → \${to.toLocaleDateString("en-GB", { weekday: "short" })} \${hm(D.to)}\${last}\${partial}. Everything that moved, not only what finished.\`;
 show();
 document.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) { tab = b.dataset.tab; show(); } });
-document.getElementById("pick")?.addEventListener("click", (e) => { const b = e.target.closest("button[data-project]"); if (b) { project = b.dataset.project; show(); } });
+document.getElementById("pick")?.addEventListener("change", (e) => { project = e.target.value; show(); });
 document.addEventListener("click", (e) => {
 	const b = e.target.closest(".ref");
 	if (!b) return;

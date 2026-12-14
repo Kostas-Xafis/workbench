@@ -1,9 +1,4 @@
-/* Choices (the queue), code, notifications */
-.opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.opt { border: 1px solid color-mix(in srgb, var(--decision) 45%, var(--line)); background: color-mix(in srgb, var(--decision) 8%, var(--card)); color: var(--ink);
-	border-radius: 8px; padding: 3px 10px; font-size: 12.5px; text-align: left; }
-.opt:hover { background: color-mix(in srgb, var(--decision) 20%, var(--card)); border-color: var(--decision); }
-.opt.picked { background: var(--decision); color: #fff; border-color: var(--decision); }
+/* Code, notifications */
 .answered { color: var(--check); font-weight: 600; }
 .code-tag { white-space: nowrap; }
 .pr { font-weight: 600; white-space: nowrap; }

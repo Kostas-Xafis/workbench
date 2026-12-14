@@ -43,9 +43,7 @@
 .wl-row small .sdot { margin-top: 4px; }
 .wl-row .main { min-width: 0; }
 .wl-row .so-ctl { gap: 6px; }
-.wl-suggest .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 13px; }
-.wl-suggest .chip::before { content: "+"; color: var(--accent); font-weight: 700; }
-.wl-suggest .chip:disabled { opacity: .5; cursor: default; }
+.wl-suggest select.k-pick { font-size: var(--fs-13); padding: 5px var(--sp-2); }
 .wl-try { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--card)); }
 .wl-try ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .wl-more > summary { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; }
@@ -90,15 +88,9 @@
 .setup-ring > span { position: relative; }
 .setup-ring .ring-track { stroke: var(--line); }
 .setup-ring .ring-fill { stroke: var(--accent); }
-.setup-chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 4px 6px; }
-.setup-chips a { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 0 9px 0 7px; line-height: 20px; }
-.setup-chips a:hover { color: var(--ink); border-color: var(--muted); }
-.setup-chips a.done { color: var(--ink); }
-.setup-chips a.done::before, .setup-chips a.todo::before, .setup-chips a.skipped::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.setup-chips a.done::before { background: var(--check); }
-.setup-chips a.todo::before { border: 1.5px solid var(--muted); width: 4px; height: 4px; }
-.setup-chips a.skipped { border-style: dashed; }
-.setup-chips a.skipped::before { background: var(--line); }
+.setup-next { grid-area: chips; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-12); color: var(--muted); text-decoration: none; }
+.setup-next b { font-weight: 500; color: var(--ink); }
+.setup-next:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .setup-card .tools { grid-area: tools; display: flex; align-items: center; gap: 4px; }
 @media (max-width: 760px) { .setup-card { margin: var(--sp-2) var(--sp-3) 0; } }
 .empty-card { max-width: 560px; margin: 6vh auto 0; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 8px; }

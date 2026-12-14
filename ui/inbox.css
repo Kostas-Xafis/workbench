@@ -10,7 +10,9 @@
 .ib-since a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ib-since a.ib-stuck { color: var(--st-stuck); }
 .ib-err { margin: 0; color: var(--st-failed); font-size: var(--fs-13); }
-.ib-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); }
+.ib-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.ib-filters .ib-proj { flex: 0 1 auto; }
+.ib-chips { display: flex; gap: var(--sp-1); }
 .ib-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: transparent; border-radius: var(--r-lg); padding: 2px var(--sp-2);
 	font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .ib-chip:hover { background: var(--hover); color: var(--ink); }
@@ -94,12 +96,10 @@ dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }
 	.ib-col { border-right: 0; }
 }
 
-/* A phone: the list full width, the hint gone, the projects in one line that scrolls sideways. */
+/* A phone: the list full width, the hint gone, the project menu as wide as the line. */
 @media (max-width: 760px) {
 	.ib-head { padding: var(--sp-2) var(--sp-3) var(--sp-1); }
-	.ib-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--sp-3)); padding-inline: var(--sp-3);
-		/* It scrolls sideways: fade the right edge so a cut-off chip reads as "more", not as a mistake. */
-		mask-image: linear-gradient(to right, #000 calc(100% - var(--sp-6)), transparent); }
+	.ib-filters .ib-proj { flex: 1 1 auto; }
 	.ib-tabs { padding: var(--sp-1) var(--sp-3) var(--sp-2); }
 	.ib-tab { flex: 1; padding: 6px var(--sp-2); }
 	.ib-tools { padding: var(--sp-2) var(--sp-3) 0; }

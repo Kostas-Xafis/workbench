@@ -128,7 +128,7 @@
 </form></dialog>
 <dialog id="proj-dlg" class="narrow"><form class="dlg" id="proj-form" autocomplete="off">
 	<b id="proj-title">Add a project</b>
-	<div id="proj-suggest" hidden><div class="hint" style="margin-bottom:6px">Folders next to your projects that aren't on the board yet:</div><div class="chips"></div></div>
+	<label id="proj-suggest" hidden><span class="hint">A folder next to your projects that isn't on the board yet, or type one below</span><select class="k-pick" aria-label="A folder that isn't on the board yet"></select></label>
 	<div class="fields" style="grid-template-columns:1fr">
 		<label>Folder<input name="path" required placeholder="~/Projects/my-app" spellcheck="false"></label>
 	</div>
