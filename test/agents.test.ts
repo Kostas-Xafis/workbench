@@ -579,3 +579,19 @@ describe("firstLine", () => {
 		expect(firstLine("x".repeat(300)).length).toBe(200);
 	});
 });
+
+describe("an explanation isn't the item's run", () => {
+	test("a failed run stays stuck after an Explain this, and a failed explanation doesn't make work stuck", async () => {
+		const db = freshDb();
+		updateSettings(db, { "agents.on": true, "agents.at-once": 5, "agents.per-day": 50, "agents.day-dollars": 0 });
+		const a = addItem(db, { title: "Broken work", project: "demo", owner: "agent" });
+		db.query("INSERT INTO runs (item_id, project, status, ended_at, error, kind) VALUES (?, 'demo', 'failed', datetime('now'), 'exit 1', 'run')").run(a);
+		db.query("INSERT INTO runs (item_id, project, status, ended_at, kind) VALUES (?, 'demo', 'done', datetime('now'), 'explain')").run(a);
+		const b = addItem(db, { title: "Doing fine", project: "demo", owner: "agent" });
+		updateItem(db, b, { status: "doing" }, "agent");
+		db.query("INSERT INTO runs (item_id, project, status, ended_at, error, kind) VALUES (?, 'demo', 'failed', datetime('now'), 'Failed to authenticate', 'explain')").run(b);
+		const v = await agentsView(db, {}, { where: "local", label: "this computer" });
+		expect(v.stuck.some((s) => s.item.id === a)).toBe(true);
+		expect(v.stuck.some((s) => s.item.id === b && s.reason === "failed")).toBe(false);
+	});
+});

@@ -224,6 +224,14 @@ describe("running a command", () => {
 		expect(s.calls.find(([k]) => k === "update")).toEqual(["update", { note: "step 3/4", progress: 0.75 }]);
 		expect(s.calls.at(-1)).toEqual(["end", { exit_code: 0, note: "finished" }]);
 	});
+	test("a command that leaves something running in the background ends when it does", async () => {
+		const s = spy();
+		const t = Date.now();
+		const code = await runJob(s.rep, { title: "Bg", command: ["sh", "-c", "(sleep 3 &); echo started"], cwd: "/tmp", by: "agent" }, { drainMs: 200, stdout: sink, stderr: sink });
+		expect(code).toBe(0);
+		expect(Date.now() - t).toBeLessThan(2000);
+		expect(s.calls.at(-1)).toEqual(["end", { exit_code: 0, note: "started" }]);
+	});
 	test("it runs in this computer's folder and tells the board the board's path for it", async () => {
 		const s = spy();
 		const here = realpathSync(mkdtempSync(join(process.env.WB_TEST_DIR!, "here-")));

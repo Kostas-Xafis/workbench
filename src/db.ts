@@ -436,6 +436,12 @@ export function itemOptions(i: Pick<Item, "options">): string[] {
 }
 
 function normalize(patch: ItemPatch): ItemPatch {
+	// An empty kind, status or owner says nothing: left as it is (or the default), never stored as ''.
+	for (const k of ["kind", "status", "owner"] as const)
+		if (typeof patch[k] === "string" && !patch[k]!.trim()) {
+			patch = { ...patch };
+			delete patch[k];
+		}
 	if (patch.options === undefined) return patch;
 	const list = Array.isArray(patch.options) ? patch.options : itemOptions({ options: patch.options });
 	const clean = list.map((o) => String(o).trim()).filter(Boolean);
@@ -443,9 +449,9 @@ function normalize(patch: ItemPatch): ItemPatch {
 }
 
 export function validate(patch: ItemPatch) {
-	if (patch.kind && !KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
-	if (patch.status && !STATUSES.includes(patch.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
-	if (patch.owner && !OWNERS.includes(patch.owner)) throw new Error(`owner must be one of ${OWNERS.join(", ")}`);
+	if (patch.kind !== undefined && !KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
+	if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
+	if (patch.owner !== undefined && !OWNERS.includes(patch.owner)) throw new Error(`owner must be one of ${OWNERS.join(", ")}`);
 	if (patch.priority !== undefined && ![1, 2, 3].includes(Number(patch.priority)))
 		throw new Error("priority must be 1, 2 or 3");
 	if (patch.title !== undefined && !patch.title.trim()) throw new Error("title can't be empty");
@@ -694,7 +700,7 @@ function lifeOf(i: Item, lastNote: string | undefined, liveRun: boolean, now = D
 }
 
 export function addItem(db: Db, item: ItemPatch & { title: string; project: string }, author = ""): number {
-	item = { ...item, ...normalize(item) };
+	item = normalize(item) as typeof item;
 	validate(item);
 	// Nobody said who acts: the board's setting for the kind (Settings → Agents).
 	item.owner ||= ownerFor(db, item.kind || "task");

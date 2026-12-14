@@ -52,7 +52,7 @@ type Sink = { write(chunk: Uint8Array): unknown };
 export async function runJob(
 	rep: Reporter,
 	j: JobRun,
-	o: { heartbeatMs?: number; stdout?: Sink; stderr?: Sink; warn?: (line: string) => void } = {},
+	o: { heartbeatMs?: number; drainMs?: number; stdout?: Sink; stderr?: Sink; warn?: (line: string) => void } = {},
 ): Promise<number> {
 	const warn = o.warn ?? ((line: string) => void process.stderr.write(`${line}\n`));
 	let warned = false;
@@ -124,7 +124,9 @@ export async function runJob(
 	for (const s of signals) process.on(s, onSignal);
 	try {
 		await child.exited;
-		await pumped;
+		// What it left running in the background (a server started with &) may hold its output open for good: once
+		// the command has ended, its last words get a moment to come through, and the job ends with it.
+		await Promise.race([pumped, Bun.sleep(o.drainMs ?? 1000)]);
 	} finally {
 		clearInterval(beat);
 		for (const s of signals) process.off(s, onSignal);

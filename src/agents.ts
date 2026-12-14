@@ -246,7 +246,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	).map((r) => r.id);
 	const done = itemsWithNotes(db, doneIds).filter((i) => slugs.has(i.project));
 	const latest = new Map(
-		(db.query("SELECT item_id, MAX(id) AS id FROM runs GROUP BY item_id").all() as { item_id: number; id: number }[]).map((r) => [r.item_id, r.id]),
+		(db.query("SELECT item_id, MAX(id) AS id FROM runs WHERE kind != 'explain' GROUP BY item_id").all() as { item_id: number; id: number }[]).map((r) => [r.item_id, r.id]),
 	);
 	const latestRun = (id: number) => (latest.has(id) ? getRun(db, latest.get(id)!) : undefined);
 	const notesOf = (() => {
