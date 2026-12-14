@@ -20,7 +20,7 @@ import { fileKeyring } from "./sources";
 export const SYNC_FORMAT = 1;
 
 /** Kept by each board for itself: devices (their tokens belong to the board they paired with) and the cloud board's open pairing code. */
-export const NOT_MOVED = new Set(["devices", "pairing_code", "login_tickets"]);
+export const NOT_MOVED = new Set(["devices", "pairing_code", "login_tickets", "invites"]);
 // Push notifications (worker/src/push.ts): the cloud board's own keys, and subscriptions that belong to its devices.
 for (const t of ["push_keys", "push_subscriptions"]) NOT_MOVED.add(t);
 // The cloud side of the computer helper (worker/src/helper.ts): its job queue, which computer ran what, what it has

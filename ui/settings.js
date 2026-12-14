@@ -119,11 +119,11 @@ const TAB_IC = {
 // local: only for the owner (this computer, or the cloud board). A tab whose code is in a later file (settings-*.js,
 // setup.js, updates.js, dispatch.js) is called through an arrow: that file hasn't run yet when this list is made.
 const SET_TABS = [
-	{ key: "projects", label: "Projects", local: true, render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
-	{ key: "agents", label: "Agents", local: true, render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
-	{ key: "notify", label: "Notifications", local: false, render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
-	{ key: "data", label: "Data", local: true, render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
-	{ key: "about", label: "About", local: false, render: () => aboutRender(), load: () => aboutLoad(), poll: () => aboutPoll() },
+	{ key: "projects", label: "Projects", local: true, scope: "board", says: () => CLOUD ? "For everyone on the board. A project's folder is each computer's own: the field for that computer." : "The board's: wb and agents see the same.", render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
+	{ key: "agents", label: "Agents", local: true, scope: "board", says: () => `How and when agents start, and the limits for yours.${CLOUD ? " A member's own limits are on them, in People." : ""}`, render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
+	{ key: "notify", label: "Notifications", local: false, scope: "device", says: () => "Only this device: each phone, browser and app chooses its own.", render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
+	{ key: "data", label: "Data", local: true, scope: "board", says: () => `The board's data: backups, export, the vault, data sources.${CLOUD ? "" : " Shared board is about this computer."}`, render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
+	{ key: "about", label: "About", local: false, scope: "mixed", says: () => `${OWNER ? "Your name is the board's. " : ""}The look is this device's own${app ? "; updates are this app's" : ""}.`, render: () => aboutRender(), load: () => aboutLoad(), poll: () => aboutPoll() },
 ];
 // A member's device has no tab it can't use: no wall saying so either.
 const setTabs = () => SET_TABS.filter((t, i) => SET_TABS.findIndex((x) => x.key === t.key) === i && !(MEMBER && t.local));
@@ -347,8 +347,20 @@ async function aboutPoll() {
 // the panel holds every tab this device can open, each under its name, and setSift() hides what doesn't match.
 const setTabsHere = () => setTabs().filter((t) => !(t.local && !OWNER));
 const setQ = () => settings.q.trim().toLowerCase();
+// What a tab changes, above it: the whole board, only this device, or some of each.
+const SCOPE_WORD = { board: "The whole board", device: "This device only", mixed: "Board and device" };
+const SCOPE_IC = {
+	board: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/>',
+	device: '<rect x="4.5" y="1.75" width="7" height="12.5" rx="1.5"/><path d="M7.25 12h1.5"/>',
+	mixed: '<rect x="1.75" y="3" width="8" height="9" rx="1.25"/><rect x="10.5" y="5.5" width="4" height="7.5" rx="1"/>',
+};
+function scopeLine(t) {
+	if (!t.scope) return "";
+	const says = typeof t.says === "function" ? t.says() : t.says ?? "";
+	return `<p class="set-scope ${t.scope}">${svg16(SCOPE_IC[t.scope], 1.4)}<b>${SCOPE_WORD[t.scope]}</b>${says ? `<span>${esc(says)}</span>` : ""}</p>`;
+}
 function tabBody(t) {
-	try { return t.local && !OWNER ? localOnlyCard(t.label) : t.render(); }
+	try { return t.local && !OWNER ? localOnlyCard(t.label) : scopeLine(t) + t.render(); }
 	catch (e) { console.error(e); return `<p class="error">This tab couldn't be drawn: ${esc(e.message)}</p>`; }
 }
 // What counts as one setting: hidden or shown whole. Everything else is a container, shown when something in it matches.
@@ -400,7 +412,7 @@ function renderSettings() {
 	if (!el.querySelector(":scope > .set-wrap > .set-body")) {
 		el._html = null;
 		el.innerHTML = `<div class="set-wrap">
-		<div class="vault-head"><button type="button" class="ghost sm" data-act="board">← Inbox</button><div><h2>Settings</h2><small>For the whole workbench</small></div>
+		<div class="vault-head"><button type="button" class="ghost sm" data-act="board">← Inbox</button><div><h2>Settings</h2><small>Each tab says what it changes: the whole board, or only this device</small></div>
 			<label class="set-find"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3 3"/></g></svg>
 			<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label></div>
 		<div class="set-body"></div></div>`;
@@ -411,7 +423,7 @@ function renderSettings() {
 	}
 	const nav = setTabs().map((x) => {
 		const n = x.key === "about" ? healthProblems() : 0;
-		return `<a href="#settings/${x.key}"${!q && x.key === t.key ? ' aria-current="page"' : ""}>${svg16(TAB_IC[x.key] ?? "", 1.4)}<span>${esc(x.label)}</span>${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
+		return `<a href="#settings/${x.key}"${!q && x.key === t.key ? ' aria-current="page"' : ""}${x.scope ? ` title="${esc(SCOPE_WORD[x.scope])}"` : ""}>${svg16(TAB_IC[x.key] ?? "", 1.4)}<span>${esc(x.label)}</span>${x.scope === "device" ? `<small class="tab-scope">this device</small>` : ""}${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
 	}).join("");
 	const body = q
 		? setTabsHere().map((x) => `<section class="set-hit" data-tab="${x.key}"><h3 class="set-hit-h"><a href="#settings/${x.key}">${svg16(TAB_IC[x.key] ?? "", 1.4)}${esc(x.label)}</a></h3><div class="set-hit-body">${tabBody(x)}</div></section>`).join("")

@@ -40,7 +40,7 @@ export function createDeviceTables(db: Db) {
 const COLS = "id, name, paired_at, last_seen_at, last_ip, user_agent, person";
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 /** Uniform picks from `alphabet` (no modulo bias). */
-function randomChars(alphabet: string, n: number) {
+export function randomChars(alphabet: string, n: number) {
 	let out = "";
 	const limit = 256 - (256 % alphabet.length);
 	while (out.length < n)
@@ -97,15 +97,17 @@ export function deviceName(ua: string): string {
 /* ---------- Pairing codes ---------- */
 
 // No 0/O, 1/I/L, 2/Z, 5/S, 8/B: read off a screen and typed on a phone.
-const CODE_ALPHABET = "ACDEFGHJKMNPQRTUVWXY34679";
+export const CODE_ALPHABET = "ACDEFGHJKMNPQRTUVWXY34679";
 export const CODE_MINUTES = 10;
+/** An invite's code (invites.ts): longer, since it stays open for days. */
+export const INVITE_LENGTH = 12;
 /** Wrong codes from one address before it has to wait, and in all before the open code stops working. */
 export const TRIES_PER_ADDRESS = 5;
 export const TRIES_PER_CODE = 10;
 const WINDOW_MS = 10 * 60e3;
 
 export const showCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
-const normalCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+export const normalCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /**
  * The one open pairing code (a new one replaces it), kept in the server's memory unless given a store (the cloud
@@ -183,7 +185,7 @@ export class Pairing {
 		return true;
 	}
 	/** redeem(), and who the code was for. */
-	take(input: string, ip: string, now = Date.now()): PairFor {
+	take(input: string, ip: string, now = Date.now(), invite?: (code: string) => string | null): PairFor {
 		const misses = this.recent(ip, now);
 		if (misses.length >= TRIES_PER_ADDRESS)
 			throw Object.assign(new Error("Too many wrong codes from this phone. Wait 10 minutes, then try again."), { status: 429 });
@@ -192,6 +194,13 @@ export class Pairing {
 			this.misses.set(ip, misses);
 			return Object.assign(new Error(msg), { status: 400 });
 		};
+		// An invite's longer code (invites.ts): someone's own link, open for days, beside the one short code.
+		if (invite && normalCode(input).length === INVITE_LENGTH) {
+			const person = invite(normalCode(input));
+			if (!person) throw fail("This invite link doesn't work any more: it was used, cancelled or has expired. Ask whoever sent it for a new one.");
+			this.misses.delete(ip);
+			return { person };
+		}
 		const open = this.current(now);
 		if (!open || !this.code) throw fail("No pairing code is open. On the computer, open Settings → People and click Pair a phone.");
 		const given = normalCode(input);

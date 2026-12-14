@@ -159,6 +159,8 @@ export const ACCESS: Record<string, Rule> = {
 	"PATCH /api/people/:id": O,
 	"DELETE /api/people/:id": O,
 	"PUT /api/people/:id/orgs": O,
+	"POST /api/people/:id/invite": O,
+	"DELETE /api/people/:id/invite": O,
 	"PUT /api/people/:id/agents": O,
 	"POST /api/projects": O,
 	"PATCH /api/projects/:slug": O,
@@ -541,6 +543,7 @@ export class MemberView {
 				devices: (info.devices ?? []).filter((x) => x.person === me),
 				people: (info.people ?? []).filter((p) => p.id === me),
 				pairing: info.pairing?.person === me ? info.pairing : null,
+				invites: [],
 			};
 		}
 		if (out === "runs" && d && typeof d === "object") {

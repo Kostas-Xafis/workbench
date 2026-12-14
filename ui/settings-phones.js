@@ -56,15 +56,85 @@ function pvJoin() {
 	return optFold("Shared board", rows, { key: "set-data-join", open: !!join.joined || !!join.error, meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
 }
 
-// Whose a new device is: the people on the board and "Someone new…". Only the owner picks; anyone else adds their own.
+// Whose a new device is: the people on the board (someone new comes in with Invite someone). Only the owner picks,
+// and only once there's someone else; anyone else adds their own.
 function phFor(info) {
-	if (!info.you?.owner) return "";
+	if (!info.you?.owner || (info.people ?? []).length < 2) return "";
 	const opts = (info.people ?? []).map((p) => `<option value="${esc(p.id)}"${p.id === (phones.for ?? info.you.person) ? " selected" : ""}>${esc(p.name)}${p.id === info.you.person ? " (you)" : ""}</option>`);
-	return `<select class="ph-for" aria-label="Whose device">${opts.join("")}<option value="+">Someone new…</option></select>`;
+	return `<select class="ph-for" aria-label="Whose device">${opts.join("")}</select>`;
 }
 // What a person sees: the owner everything; a member the organizations given to them, and nothing else.
 const orgNameOf = (slug) => state.orgs.find((o) => o.slug === slug)?.name ?? slug;
-const phSees = (p) => p.role === "owner" ? "Sees every project" : p.orgs?.length ? `Sees ${p.orgs.map(orgNameOf).join(", ")}` : "Sees nothing yet: give them an organization";
+const phSees = (p) => p.role === "owner" ? "Sees every project" : p.orgs?.length ? `Sees ${p.orgs.map(orgNameOf).join(", ")}${p.guest ? ", reads and adds notes" : ""}` : "Sees nothing yet: give them an organization";
+
+// Invite someone: their name, what they'll see and whether they're a guest, in one dialog next to the button.
+// Resolves to { name, orgs, guest }, or null. `orgs`: the organizations ticked to begin with (an organization's card).
+function askInvite(anchor, { orgs: chosen = [] } = {}) {
+	const dlg = document.createElement("dialog");
+	dlg.className = "k-confirm k-anchored ph-invite-dlg";
+	const boxes = state.orgs.map((o) => `<label class="ph-org-tick"><input type="checkbox" value="${esc(o.slug)}"${chosen.includes(o.slug) ? " checked" : ""}> ${esc(o.name)}</label>`).join("");
+	dlg.innerHTML = `<form method="dialog">
+		<label class="org-ask"><span>Their name</span><input type="text" name="name" maxlength="40" required autocomplete="off" placeholder="Maria"></label>
+		<div class="ph-inv-part"><span>What they see</span>
+			<div class="ph-org-ticks">${boxes || "<small>No organizations yet. They'll see nothing until you make one (Settings → Organizations) and give it to them.</small>"}</div>
+			<small class="muted">Only the projects in these. Never your Personal ones.</small></div>
+		<div class="ph-inv-part"><span>What they can do</span>
+			<label class="ph-role"><input type="radio" name="role" value="member" checked><span><b>Member</b><small>Answers, adds and changes items, runs agents on their own computers</small></span></label>
+			<label class="ph-role"><input type="radio" name="role" value="guest"><span><b>Guest</b><small>Reads and adds notes, nothing else</small></span></label></div>
+		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Make the invite link</button></div></form>`;
+	document.body.append(dlg);
+	return new Promise((resolve) => {
+		let done = false;
+		const input = dlg.querySelector('input[name="name"]');
+		const finish = (answer) => {
+			if (done) return;
+			done = true;
+			if (dlg.open) dlg.close();
+			dlg.remove();
+			resolve(answer);
+		};
+		dlg.querySelector("form").addEventListener("submit", (e) => {
+			e.preventDefault();
+			const name = input.value.trim();
+			if (!name) return input.focus();
+			finish({ name, orgs: [...dlg.querySelectorAll(".ph-org-ticks input:checked")].map((i) => i.value), guest: dlg.querySelector('input[name="role"]:checked')?.value === "guest" });
+		});
+		dlg.querySelector('[value="no"]').addEventListener("click", () => finish(null));
+		dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+		dlg.showModal();
+		const a = anchor.getBoundingClientRect(), w = dlg.offsetWidth, h = dlg.offsetHeight;
+		dlg.style.left = `${Math.max(8, Math.min(a.right - w, innerWidth - w - 8))}px`;
+		dlg.style.top = `${a.bottom + 6 + h < innerHeight ? a.bottom + 6 : Math.max(8, a.top - h - 6)}px`;
+		input.focus();
+	});
+}
+// Makes the invite (POST /api/people) and copies its link: shared by People and an organization's card.
+async function phInvite(anchor, opts) {
+	const ans = await askInvite(anchor, opts);
+	if (!ans) return false;
+	phones.info = await api("/api/people", { method: "POST", body: JSON.stringify({ ...ans, invite: true }) });
+	const inv = phones.info.invites?.find((i) => i.person === phones.info.added);
+	const copied = inv?.url && (await copyText(inv.url));
+	toast(copied ? `Invite link for ${ans.name} copied: send it to them` : `Invite ready for ${ans.name}: copy its link in Settings → People`);
+	return true;
+}
+const dayOf = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+// A person's invite (invites.ts): the link to send, until when, or that it expired; New link and Cancel.
+function phInviteBlock(info, p) {
+	const inv = (info.invites ?? []).find((i) => i.person === p.id);
+	if (!inv) return "";
+	const joined = p.devices.length > 0;
+	const head = inv.open
+		? `<b>Invite link</b><small>Open until ${esc(dayOf(inv.expires))}, for one device. Send it to ${esc(p.name)} by message or email: opening it adds that device${joined ? "" : ` and ${esc(p.name)} is in`}.</small>`
+		: `<b>The invite expired</b><small>On ${esc(dayOf(inv.expires))}, unused. Make a new link to send.</small>`;
+	return `<div class="ph-inv${inv.open ? "" : " expired"}">
+		${inv.open && inv.qr ? `<details class="ph-inv-qr"><summary>QR code</summary><div class="set-qr">${inv.qr}</div></details>` : ""}
+		<div class="ph-inv-main">${head}
+			${inv.open ? `<code class="ph-inv-url">${esc(inv.url)}</code>` : ""}
+			<div class="row">${inv.open ? `<button type="button" class="primary sm" data-phones="copy" data-link="${esc(inv.url)}">Copy the link</button>` : ""}<button type="button" class="ghost sm" data-phones="reinvite" data-person="${esc(p.id)}">New link</button><button type="button" class="ghost sm" data-phones="uninvite" data-person="${esc(p.id)}">${joined ? "Cancel the link" : "Cancel the invite"}</button></div>
+		</div></div>`;
+}
 
 // Organizations to tick, asked in the page next to the button (askName's look): the slugs ticked, or null.
 function askOrgs(anchor, { text, chosen = [], yes = "Save" }) {
@@ -141,9 +211,12 @@ function phPerson(info, p) {
 			<div class="ph-dev-act">${move}${rm}</div></div>`;
 	};
 	const n = p.devices.length;
-	const tools = owner ? `${p.role === "owner" ? "" : `<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>${CLOUD && !p.guest ? `<button type="button" class="ghost sm" data-phones="limits" data-person="${esc(p.id)}">Agent limits</button>` : ""}<button type="button" class="ghost sm" data-phones="guest" data-person="${esc(p.id)}">${p.guest ? "Make a member" : "Make a guest"}</button>`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
-	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : p.guest ? "Guest: reads and adds notes · " : ""}${n ? `${n} device${n === 1 ? "" : "s"}` : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer"}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
+	const inv = (info.invites ?? []).find((i) => i.person === p.id);
+	const status = n ? `${n} device${n === 1 ? "" : "s"}` : inv?.open ? "Invited, hasn't joined yet" : inv ? "Invite expired" : CLOUD || p.role !== "owner" ? "No devices yet" : "This computer";
+	const tools = owner ? `${p.role === "owner" ? "" : `${inv ? "" : `<button type="button" class="ghost sm" data-phones="reinvite" data-person="${esc(p.id)}" title="A link for another device of theirs, open for a week">Invite link</button>`}<button type="button" class="ghost sm" data-phones="orgs" data-person="${esc(p.id)}">Organizations</button>${CLOUD && !p.guest ? `<button type="button" class="ghost sm" data-phones="limits" data-person="${esc(p.id)}">Agent limits</button>` : ""}<button type="button" class="ghost sm" data-phones="guest" data-person="${esc(p.id)}">${p.guest ? "Make a member" : "Make a guest"}</button>`}<button type="button" class="ghost sm" data-phones="rename" data-person="${esc(p.id)}">Rename</button>${p.role === "owner" ? "" : `<button type="button" class="ghost sm danger" data-phones="unperson" data-person="${esc(p.id)}">Remove</button>`}` : "";
+	return `<div class="so-wide ph-person" data-person-id="${esc(p.id)}"><div class="ph-person-head"><b>${esc(p.name)}</b><small>${p.role === "owner" ? "Owner · " : p.guest ? "Guest · " : "Member · "}${status}${p.id === info.you?.person ? " · you" : ""}</small><span class="spacer"></span>${tools}</div>
 		<small class="ph-sees">${phSees(p)}</small>
+		${owner ? phInviteBlock(info, p) : ""}
 		${p.devices.map(dev).join("")}</div>`;
 }
 
@@ -181,9 +254,16 @@ function pvPhones() {
 		rows.push(optRow({
 			label: add,
 			hint: CLOUD
-				? "A phone, a browser or another computer, yours or someone else's: one link that works once, for 10 minutes."
+				? `${info.you?.owner ? "One of yours" : "Another of yours"}: a phone, a browser or another computer. A link that works once, for 10 minutes, for when the device is at hand.`
 				: "A QR code and a code that work once, for 10 minutes. The phone stays paired until you remove it.",
-			control: `<span class="row">${phFor(info)}<button type="button" class="primary sm" data-phones="pair"${phones.busy ? " disabled" : ""}>${add}</button></span>`,
+			control: `<span class="row">${phFor(info)}<button type="button" class="${info.you?.owner && info.lan ? "ghost" : "primary"} sm" data-phones="pair"${phones.busy ? " disabled" : ""}>${add}</button></span>`,
+		}));
+	// Someone else: a person on the board now, and a link for them that stays open for a week.
+	if (info.you?.owner && info.lan)
+		rows.unshift(optRow({
+			label: "Invite someone",
+			hint: `A link for one person, open for a week, to send by message or email. You pick what they see (organizations) and what they can do (member or guest). They show below from now on.`,
+			control: `<button type="button" class="primary sm" data-phones="invite"${phones.busy ? " disabled" : ""}>Invite someone</button>`,
 		}));
 	const people = info.people ?? [];
 	for (const x of people) rows.push(phPerson(info, x));
@@ -206,19 +286,27 @@ $("#settings-view").addEventListener("click", async (e) => {
 	if (!b) return;
 	const act = b.dataset.phones;
 	try {
-		if (act === "pair" || act === "new") {
-			// Whose: the pick beside the button (the owner's only), someone new by name, or (New code) whose the last was.
+		if (act === "invite") {
+			if (!(await phInvite(b))) return;
+		} else if (act === "reinvite") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			if (!p) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/invite`, { method: "POST", body: "{}" });
+			const inv = phones.info.invites?.find((i) => i.person === p.id);
+			toast(inv?.url && (await copyText(inv.url)) ? `New invite link for ${p.name} copied` : `New invite link for ${p.name}`);
+		} else if (act === "uninvite") {
+			const p = phones.info?.people?.find((x) => x.id === b.dataset.person);
+			if (!p) return;
+			const gone = !p.devices.length;
+			if (!(await confirmIn(b, { text: gone ? `Cancel ${p.name}'s invite? The link stops working and ${p.name} comes off the board.` : `Cancel the link? It stops working. ${p.name}'s devices stay.`, yes: gone ? "Cancel the invite" : "Cancel the link", danger: gone }))) return;
+			phones.info = await api(`/api/people/${encodeURIComponent(p.id)}/invite`, { method: "DELETE", body: "{}" });
+			toast(gone ? `${p.name}'s invite cancelled` : "Link cancelled");
+		} else if (act === "pair" || act === "new") {
+			// Whose: the pick beside the button (the owner's only), or (New code) whose the last was.
 			let body = {};
 			const pick = $("#settings-view .ph-for")?.value;
 			if (act === "new") body = phones.info?.pairing?.person ? { person: phones.info.pairing.person } : { name: phones.info?.pairing?.for ?? "", orgs: phones.info?.pairing?.org_slugs ?? [] };
-			else if (pick === "+") {
-				const name = await askName(b, { text: "The new person's name", yes: "Next" });
-				if (!name) return;
-				// What they'll see: the organizations picked here, and nothing else.
-				const orgs = state.orgs.length ? await askOrgs(b, { text: `What ${name} sees`, yes: "Make the code" }) : [];
-				if (!orgs) return;
-				body = { name, orgs };
-			} else if (pick) body = { person: pick };
+			else if (pick) body = { person: pick };
 			// From About → Health's Phone card too: over to People with the code showing.
 			if (settings.tab !== "people") location.hash = "#settings/people";
 			phones.busy = true;
@@ -307,6 +395,6 @@ $("#settings-view").addEventListener("change", async (e) => {
 	}
 	// The pick beside Add a device is kept across redraws (every 2 s while a code shows, and on each poll).
 	const pick = e.target.closest("select.ph-for");
-	if (pick && pick.value !== "+") phones.for = pick.value;
+	if (pick) phones.for = pick.value;
 });
 /* ---------- end: Phones ---------- */

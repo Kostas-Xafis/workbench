@@ -5,12 +5,12 @@
 // The projects come from the Projects tab's list (settings.projects), the organizations from state.orgs, the people
 // from Data's (phones, settings-phones.js). They change where projects change: canChangeBoard().
 TAB_IC.orgs = '<path d="M3 14V3.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V14M10 6.5h2a1 1 0 0 1 1 1V14M1.75 14h12.5M5.5 5h2M5.5 7.75h2M5.5 10.5h2"/>';
-addSettingsTab({ key: "orgs", label: "Organizations", local: true, render: () => orgsTab(), load: () => orgsTabLoad(), poll: () => orgsTabLoad() }, "projects");
+addSettingsTab({ key: "orgs", label: "Organizations", local: true, scope: "board", says: "Groups of projects, and which of them each person sees.", render: () => orgsTab(), load: () => orgsTabLoad(), poll: () => orgsTabLoad() }, "projects");
 TAB_ALIAS.organizations = "orgs";
 // Settings → People (settings-phones.js): its own tab, after Organizations. A member's device on the cloud board has
 // it too, reduced to themselves and their own devices; on a board on a computer only that computer manages devices.
 TAB_IC.people = '<circle cx="6" cy="5.25" r="2.25"/><path d="M1.75 13.5c.4-2.4 2.1-3.75 4.25-3.75s3.85 1.35 4.25 3.75M10.5 3.25a2.1 2.1 0 0 1 0 4.1M12 9.9c1.3.45 2 1.6 2.25 3.6"/>';
-addSettingsTab({ key: "people", label: "People", local: !(MEMBER && CLOUD), render: () => pvPhones(), load: () => phonesLoad().then(() => renderSettings()), poll: () => phonesLoad().then(() => renderSettings()) }, "orgs");
+addSettingsTab({ key: "people", label: "People", local: !(MEMBER && CLOUD), scope: "board", says: () => MEMBER ? "You and your devices. The owner decides who else is on the board." : "Who's on the board, what each person sees, and their devices.", render: () => pvPhones(), load: () => phonesLoad().then(() => renderSettings()), poll: () => phonesLoad().then(() => renderSettings()) }, "orgs");
 Object.assign(TAB_ALIAS, { phones: "people", devices: "people" });
 
 async function orgsTabLoad() {
@@ -34,11 +34,14 @@ function orgPeople(o) {
 	const members = (info?.people ?? []).filter((p) => p.role !== "owner");
 	const have = members.filter((p) => p.orgs?.includes(o.slug));
 	const rest = members.filter((p) => !p.orgs?.includes(o.slug));
-	const row = (p) => `<li>${esc(p.name)}<small>${p.devices.length ? esc(p.devices.map((d) => d.name).join(", ")) : "no devices yet"}</small><button type="button" class="icon-btn" data-org-person="${esc(p.id)}" data-org-give="0" title="Take ${esc(o.name)} from ${esc(p.name)}" aria-label="Take ${esc(o.name)} from ${esc(p.name)}"${orgDis()}>×</button></li>`;
+	const invited = (p) => (info?.invites ?? []).find((i) => i.person === p.id);
+	const row = (p) => `<li>${esc(p.name)}${p.guest ? " <small>guest</small>" : ""}<small>${p.devices.length ? esc(p.devices.map((d) => d.name).join(", ")) : invited(p)?.open ? "invited, hasn't joined yet" : invited(p) ? "invite expired" : "no devices yet"}</small><button type="button" class="icon-btn" data-org-person="${esc(p.id)}" data-org-give="0" title="Take ${esc(o.name)} from ${esc(p.name)}" aria-label="Take ${esc(o.name)} from ${esc(p.name)}"${orgDis()}>×</button></li>`;
 	const list = !info ? `<small class="muted">${esc(phones.error || "Loading…")}</small>`
 		: have.length ? `<ul class="org-devs org-people">${have.map(row).join("")}</ul>` : `<small class="muted">No members see it yet.</small>`;
 	const add = rest.length ? `<select class="org-add" data-org-member="${esc(o.slug)}" aria-label="Give ${esc(o.name)} to a member"${orgDis()}><option value="" selected>Add a member…</option>${rest.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>` : "";
-	return `<div class="org-dev"><div class="org-sub">People</div><small class="muted">You see every organization; members see only the ones they're given.</small>${list}${add ? `<div class="org-tools">${add}</div>` : ""}</div>`;
+	// Someone not on the board yet: invited with this organization ticked (settings-phones.js phInvite).
+	const invite = CLOUD || info?.lan ? `<button type="button" class="ghost sm" data-org-invite="${esc(o.slug)}"${orgDis()}>Invite someone…</button>` : "";
+	return `<div class="org-dev"><div class="org-sub">People</div><small class="muted">You see every organization; the people you invite or add here see only the ones they're given.</small>${list}${add || invite ? `<div class="org-tools">${invite}${add}</div>` : ""}</div>`;
 }
 // A member's organizations change: the whole set, as /api/people/:id/orgs takes it.
 async function orgGive(person, slug, give) {
@@ -158,7 +161,12 @@ $("#settings-view").addEventListener("click", async (e) => {
 		$(`#settings-view [data-org="${CSS.escape(o.slug)}"] [data-org-act="${act}"]`)?.focus();
 	}
 });
-$("#settings-view").addEventListener("click", (e) => {
+$("#settings-view").addEventListener("click", async (e) => {
+	const inv = e.target.closest("[data-org-invite]");
+	if (inv) {
+		try { if (await phInvite(inv, { orgs: [inv.dataset.orgInvite] })) renderSettings(); } catch (err) { toast(err.message); }
+		return;
+	}
 	const b = e.target.closest("[data-org-person]");
 	if (b) orgGive(b.dataset.orgPerson, b.closest("[data-org]")?.dataset.org ?? "", b.dataset.orgGive === "1");
 });
