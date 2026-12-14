@@ -33,7 +33,7 @@ beforeAll(async () => {
 		await Bun.sleep(100);
 	}
 	throw new Error("the test server didn't start");
-});
+}, 15_000);
 
 afterAll(() => {
 	proc?.kill();

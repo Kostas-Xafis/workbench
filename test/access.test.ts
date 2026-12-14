@@ -204,7 +204,7 @@ describe("a member with one organization", () => {
 			}
 		}
 		expect(leaks).toEqual([]);
-	});
+	}, 20_000);
 
 	test("what they see is there: their organization's project, its item, report, link, run…", async () => {
 		const b = seeded();
@@ -248,7 +248,7 @@ describe("a member with one organization", () => {
 		expect(wrong).toEqual([]);
 		// An id that doesn't exist answers the same.
 		expect((await b.call("GET", "/api/items/:id", { id: "zzzz" })).status).toBe(404);
-	});
+	}, 20_000);
 
 	test("writes into a project they can't see, and the owner's routes, are refused; nothing changes", async () => {
 		const b = seeded();

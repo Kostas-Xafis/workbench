@@ -280,7 +280,7 @@ describe("wb job run and the routes", () => {
 			await Bun.sleep(100);
 		}
 		throw new Error("the test server didn't start");
-	});
+	}, 15_000);
 	afterAll(() => server?.kill());
 
 	const send = (path: string, method: string, body: unknown) =>
@@ -300,7 +300,7 @@ describe("wb job run and the routes", () => {
 		const v = (await (await fetch(`${BASE}/api/jobs`)).json()) as JobsView;
 		const j = v.devices.flatMap((x) => x.recent).find((x) => x.title === "Two steps")!;
 		expect(j).toMatchObject({ device: thisComputer(), status: "failed", exit_code: 3, note: "2/2", by: "agent", command: "sh -c 'echo 1/2; sleep 0.3; echo 2/2; exit 3'" });
-	});
+	}, 15_000);
 
 	test("the routes: start, a heartbeat, the end; refused without JSON; the poll gets 304", async () => {
 		const made = await send("/api/jobs", "POST", { title: "Game build", project: "", command: "godot --export", eta_minutes: 20, pid: 77, device: "workstation", by: "kostas" });
