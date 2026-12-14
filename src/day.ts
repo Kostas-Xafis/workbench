@@ -30,7 +30,10 @@ const localDate = (d: Date) =>
 
 /** The work day that `now` falls in: before the day's start hour it is still the day before. */
 export function currentDay(db: Db, now = new Date()) {
-	return localDate(new Date(now.getTime() - dayStartHour(db) * 3600_000));
+	// By the local clock, not a fixed number of hours back: on the day the clocks change that's an hour off.
+	const d = new Date(now);
+	if (now.getHours() < dayStartHour(db)) d.setDate(d.getDate() - 1);
+	return localDate(d);
 }
 
 /** From `startHour` on `day` to the same hour the next morning, local time. */

@@ -377,9 +377,17 @@ function ibTakePrimary() {
 	if (!p) return toast(i?.kind === "decision" ? "Nothing is recommended: pick one with 1–9, or answer in your words (O)." : "Open it to do it: R, or Enter on a check's Run it.");
 	const r = ibPaneShows() ? ibPane : null;
 	if (r && r.item?.id === i.id) return p.ack ? r.ack() : r.answer(p.answer);
-	const call = p.ack ? act.ack(i.id) : act.answer(i.id, p.answer);
-	call.then(() => toast(p.label)).catch((e) => toast(e.message));
+	ibTake(i, p);
 }
+// Answered from the list (Enter without the reader beside it, a swipe): one at a time per item, as the reader does, so
+// a second Enter before the list moves on doesn't answer it twice. It's free again once the list was asked for again.
+const ibSending = new Set();
+const ibSend = (id, call, said) => {
+	if (ibSending.has(id)) return;
+	ibSending.add(id);
+	call().then(() => toast(said)).catch((e) => toast(e.message)).then(() => inboxLoad()).finally(() => ibSending.delete(id));
+};
+const ibTake = (i, p) => ibSend(i.id, () => (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer)), p.label);
 async function ibAcceptAll(btn) {
 	const list = ibAcceptable();
 	if (list.length < 2) return;
@@ -535,9 +543,8 @@ function ibTouchEnd(e) {
 	s.row.style.translate = "";
 	if (e.type === "pointercancel" || !s.item) return;
 	if (dx > 90 && s.can) {
-		const p = ibPrimary(s.item);
-		(p.ack ? act.ack(s.item.id) : act.answer(s.item.id, p.answer)).then(() => toast(p.label)).catch((err) => toast(err.message));
-	} else if (dx < -90) act.defer(s.item.id, "tomorrow").then(() => toast("Later: back tomorrow")).catch((err) => toast(err.message));
+		ibTake(s.item, ibPrimary(s.item));
+	} else if (dx < -90) ibSend(s.item.id, () => act.defer(s.item.id, "tomorrow"), "Later: back tomorrow");
 }
 ibListEl.addEventListener("pointerup", ibTouchEnd);
 ibListEl.addEventListener("pointercancel", ibTouchEnd);

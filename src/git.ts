@@ -37,6 +37,8 @@ async function git(cwd: string, ...args: string[]) {
 }
 
 const lines = (s: string) => s.split("\n").filter(Boolean);
+/** Local branches from `git branch --format=%(refname)…`: a detached HEAD is listed too ("(HEAD detached at …)"), and isn't one. */
+const heads = (s: string) => lines(s).filter((l) => l.startsWith("refs/heads/")).map((l) => l.slice("refs/heads/".length));
 
 export async function defaultBranch(cwd: string) {
 	try {
@@ -65,10 +67,10 @@ export async function repoState(p: Project): Promise<RepoState> {
 		const [branch, status, unmerged, worktrees, lastCommit, local, remote, remoteOpen] = await Promise.all([
 			git(cwd, "branch", "--show-current"),
 			git(cwd, "status", "--porcelain"),
-			git(cwd, "branch", "--no-merged", base, "--format=%(refname:short)\t%(committerdate:short)"),
+			git(cwd, "branch", "--no-merged", base, "--format=%(refname)\t%(committerdate:short)"),
 			git(cwd, "worktree", "list", "--porcelain"),
 			git(cwd, "log", "-1", "--format=%h %cr · %s"),
-			git(cwd, "branch", "--format=%(refname:short)"),
+			git(cwd, "branch", "--format=%(refname)"),
 			git(cwd, "branch", "-r", "--format=%(refname:short)").catch(() => ""),
 			git(cwd, "branch", "-r", "--no-merged", base, "--format=%(refname:short)").catch(() => ""),
 		]);
@@ -86,9 +88,9 @@ export async function repoState(p: Project): Promise<RepoState> {
 			}),
 		);
 		// On an integration branch: what isn't merged there either.
-		const unmergedHead = branch && branch !== base ? lines(await git(cwd, "branch", "--no-merged", "HEAD", "--format=%(refname:short)").catch(() => "")) : undefined;
+		const unmergedHead = branch && branch !== base ? heads(await git(cwd, "branch", "--no-merged", "HEAD", "--format=%(refname)").catch(() => "")) : undefined;
 		// How far each unmerged branch is ahead of the main branch (the first 60: one git each).
-		const branches = lines(unmerged).map((l) => {
+		const branches = heads(unmerged).map((l) => {
 			const [name, date] = l.split("\t");
 			return { name, date } as { name: string; date: string; ahead?: number };
 		});
@@ -123,7 +125,7 @@ export async function repoState(p: Project): Promise<RepoState> {
 			behind,
 			unmerged: branches,
 			...(unmergedHead ? { unmergedHead } : {}),
-			branches: lines(local),
+			branches: heads(local),
 			remoteBranches: fromOrigin(remote),
 			remoteUnmerged,
 			worktrees: trees,

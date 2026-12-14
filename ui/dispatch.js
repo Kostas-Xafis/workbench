@@ -422,6 +422,8 @@ function permHtml(p, inbox = false) {
 		<code class="perm-what" title="${esc(p.detail || p.what)}">${esc(permWhat(p))}</code>
 		<div class="perm-acts"><button type="button" class="primary sm" data-perm="${p.id}" data-perm-answer="allow">Allow</button><button type="button" class="ghost sm" data-perm="${p.id}" data-perm-answer="run" title="${esc(`Every ${tool} call it makes from now on, until this run ends`)}">Allow ${esc(tool)} for this run</button><button type="button" class="ghost sm danger" data-perm="${p.id}" data-perm-answer="deny">Deny</button></div></div>`;
 }
+// Answered from this page, until the board's lists catch up. Kept apart: what api() gives is never changed in place.
+const permAnswered = new Set();
 /** The run's permissions waiting for you: what its events said last, else the board's list. */
 /** Messages waiting for the run to end (live.ts tellRun): they go to the agent then. */
 function runQueuedHtml(r) {
@@ -433,7 +435,7 @@ function runQueuedHtml(r) {
 function runPermsHtml(r) {
 	if (r.ended_at) return "";
 	const got = runView.ev.get(r.id)?.perms;
-	const list = (got ?? runs.info?.permissions ?? []).filter((p) => p.run_id === r.id && !p.answer);
+	const list = (got ?? runs.info?.permissions ?? []).filter((p) => p.run_id === r.id && !p.answer && !permAnswered.has(p.id));
 	return list.length ? `<div class="perms">${list.map((p) => permHtml(p)).join("")}</div>` : "";
 }
 /** The Inbox's strip: every permission waiting, above the tabs. */
@@ -442,7 +444,11 @@ permStrip.className = "perms perm-strip";
 permStrip.hidden = true;
 $("#setup-card")?.after(permStrip);
 function permStripRender() {
-	const list = runs.info?.permissions ?? [];
+	const all = runs.info?.permissions ?? [];
+	// What the board no longer lists (nor a run's events) is answered there too: forgotten here.
+	const listed = (id) => all.some((p) => p.id === id) || [...runView.ev.values()].some((got) => got.perms?.some((p) => p.id === id));
+	for (const id of permAnswered) if (!listed(id)) permAnswered.delete(id);
+	const list = all.filter((p) => !permAnswered.has(p.id));
 	const html = list.map((p) => permHtml(p, true)).join("");
 	permStrip.hidden = !list.length;
 	if (permStrip._html !== html) { permStrip.innerHTML = html; permStrip._html = html; }
@@ -456,10 +462,13 @@ document.addEventListener("click", async (e) => {
 	for (const x of b.closest(".perm")?.querySelectorAll("button") ?? []) x.disabled = true;
 	try {
 		const { permission: p } = await api(`/api/permissions/${b.dataset.perm}`, { method: "POST", body: JSON.stringify({ answer }) });
+		permAnswered.add(Number(b.dataset.perm));
 		toast(answer === "deny" ? "Denied: the agent goes on without it" : answer === "run" ? `Allowed: ${permTool(p)} for the rest of this run` : "Allowed: the agent goes on");
-	} catch (err) { toast(err.message); }
-	if (runs.info) runs.info.permissions = (runs.info.permissions ?? []).filter((x) => String(x.id) !== b.dataset.perm);
-	for (const got of runView.ev.values()) if (got.perms) got.perms = got.perms.filter((x) => String(x.id) !== b.dataset.perm);
+	} catch (err) {
+		// Not answered: it still waits, so its buttons work again.
+		for (const x of b.closest(".perm")?.querySelectorAll("button") ?? []) x.disabled = false;
+		toast(err.message);
+	}
 	permStripRender();
 	runPanelDraw();
 	runsLoad();
@@ -542,11 +551,11 @@ async function runPanelClick(e, p) {
 	if (q("[data-run-all]")) { runView.all.add(runOf(p.item)?.id); return runPanelDraw(); }
 	if (q("[data-agents-ok]")) {
 		try {
-			Object.assign(p.item, await api(`/api/items/${p.item.id}/agents-ok`, { method: "POST", body: "{}" }));
-			p.item.member_wrote = "";
+			// A copy: the item may be the very object api() keeps.
+			p.item = { ...p.item, ...(await api(`/api/items/${p.item.id}/agents-ok`, { method: "POST", body: "{}" })), member_wrote: "" };
 			toast("OK for agents");
 		} catch (err) { toast(err.message); }
-		if (typeof readerRedraw === "function") readerRedraw(p.item.id);
+		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		return runPanelDraw();
 	}
 	const copy = q("[data-run-copy]");
@@ -599,9 +608,11 @@ async function runChoiceChange(e, p) {
 	sel.blur();
 	try {
 		const i = await api(`/api/items/${p.item.id}/agent`, { method: "PUT", body: JSON.stringify({ [k]: value }) });
-		for (const key of ["agent_model", "agent_effort", "agent_mode"]) p.item[key] = i[key] ?? null;
+		// A copy, as above; the reader asks for the item again.
+		p.item = { ...p.item, ...Object.fromEntries(["agent_model", "agent_effort", "agent_mode"].map((key) => [key, i[key] ?? null])) };
 		toast(`This item's agent runs start with ${choiceText((x) => itemChoice(i, x)) || "Claude Code's defaults"}`);
 		loadItems();
+		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 	} catch (err) { toast(err.message); }
 	runPanelDraw();
 }

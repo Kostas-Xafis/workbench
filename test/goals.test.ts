@@ -439,3 +439,14 @@ describe("HTTP", () => {
 		expect(found.goals.map((g: any) => g.title)).toEqual(["Release"]);
 	});
 });
+
+describe("moving an item keeps goals in their project", () => {
+	test("a move that names the old project's goal is refused", () => {
+		const db = freshDb();
+		addProject(db, { slug: "other", name: "Other", path: "/tmp/other" });
+		const g = addGoal(db, { project: "demo", title: "Ship 1.0" });
+		const id = addItem(db, { title: "Fix crash", project: "demo", goal_id: g.id }, "agent");
+		expect(() => updateItem(db, id, { project: "other", goal_id: g.id }, "agent")).toThrow(/belongs to demo/);
+		expect(getItem(db, id)!.project).toBe("demo");
+	});
+});

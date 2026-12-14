@@ -393,6 +393,46 @@ describe("sync on and off", () => {
 		expect(readSync()).toBeNull();
 	});
 
+	test("a member's link joins too: the board is used as it is, never replaced, and sync off brings nothing down", async () => {
+		// Nina sees one organization's project, with an item in it.
+		expect((await api("/api/orgs", { method: "POST", body: JSON.stringify({ name: "Join Co" }) })).status).toBe(201);
+		expect((await api("/api/projects", { method: "POST", body: JSON.stringify({ slug: "joined", name: "Joined", path: "" }) })).status).toBe(201);
+		expect((await api("/api/projects/joined", { method: "PATCH", body: JSON.stringify({ org: "join-co" }) })).status).toBe(200);
+		const added = (await (await api("/api/items", { method: "POST", body: JSON.stringify({ project: "joined", title: "Seen from Nina's computer" }) })).json()) as { id: number };
+		const ref = ((await (await api(`/api/items/${added.id}`)).json()) as { ref: string }).ref;
+		const memberLink = async () => {
+			const made = (await (await api("/api/devices/pairing", { method: "POST", body: JSON.stringify({ person: "Nina", orgs: ["join-co"] }) })).json()) as { pairing: { code: string } };
+			return `${BASE}/pair?code=${made.pairing.code}`;
+		};
+		expect((await api("/api/people", { method: "POST", body: JSON.stringify({ name: "Nina", orgs: ["join-co"] }) })).status).toBe(201);
+
+		// --replace is the owner's: refused, and the device it got goes again.
+		const before = ((await (await api("/api/devices")).json()) as { devices: unknown[] }).devices.length;
+		await expect(syncOn(await memberLink(), { name: "Nina's laptop", replace: true })).rejects.toThrow("only the board's owner can replace");
+		expect(readSync()).toBeNull();
+		expect(((await (await api("/api/devices")).json()) as { devices: unknown[] }).devices.length).toBe(before);
+
+		const said: string[] = [];
+		const { cfg, uploaded } = await syncOn(await memberLink(), { name: "Nina's laptop", log: (l) => said.push(l) });
+		expect(uploaded).toBe(false);
+		expect(said.join("\n")).toContain("as a member's");
+		expect(readSync()?.url).toBe(BASE);
+		// The device stayed, it's hers, and her wb runs on the board in her scope.
+		const mine = (await (await api("/api/devices", {}, cfg.token)).json()) as { you: { owner: boolean }; devices: { name: string }[] };
+		expect(mine.you.owner).toBe(false);
+		expect(mine.devices.map((d) => d.name)).toContain("Nina's laptop");
+		const ls = (await (await api("/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["ls"], options: { project: "joined" }, cwd: "/", author: "kostas" }) }, cfg.token)).json()) as { code: number; lines: [string, string][] };
+		expect(ls.code).toBe(0);
+		expect(ls.lines.map((l) => l[1]).join("\n")).toContain(`wb-${ref}`);
+
+		// Sync off: nothing of the board comes down to her computer; her device goes.
+		const off: string[] = [];
+		expect(await syncOff({ log: (l) => off.push(l) })).toEqual({ kept: undefined });
+		expect(off.join("\n")).toContain("nothing comes down");
+		expect(readSync()).toBeNull();
+		expect((await api("/api/items", {}, cfg.token)).status).toBe(401);
+	});
+
 	test("a ticket for `wb open` comes from this computer's token", async () => {
 		const { cfg } = await syncOn(BASE, { key: KEY, name: "Again" });
 		const url = await cloudLogin(cfg, "Browser");

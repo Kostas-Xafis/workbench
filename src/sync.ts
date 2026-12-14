@@ -190,6 +190,16 @@ export async function cloudFetch(cfg: Pick<SyncConfig, "url" | "token">, path: s
 
 const cloudJson = async <T>(cfg: Pick<SyncConfig, "url" | "token">, path: string, init?: RequestInit) => (await cloudFetch(cfg, path, init)).json() as Promise<T>;
 
+/**
+ * Whether this computer's device on the cloud board is the owner's (people.ts), as the board itself says (GET
+ * /api/devices, `you`). Only the owner's device moves a board up or down; a member's uses it as it is. A board from
+ * before people says nothing, and has nobody but the owner.
+ */
+export async function ownsCloudBoard(cfg: Pick<SyncConfig, "url" | "token">): Promise<boolean> {
+	const info = await cloudJson<{ you?: { owner?: unknown } }>(cfg, "/api/devices");
+	return info.you?.owner !== false;
+}
+
 /** What the cloud board says about itself, checked to be one this version can sync with. */
 export async function cloudPing(url: string) {
 	let ping: { app?: string; cloud?: boolean; version?: string; sync?: number; claimed?: boolean };
@@ -355,6 +365,14 @@ export async function syncOn(input: string, o: SyncOnOptions): Promise<{ cfg: Sy
 	const cfg: SyncConfig = { url, token, device, since: new Date().toISOString() };
 	let uploaded = false;
 	try {
+		// A member's (or guest's) device: the board is used as it is. Only the owner's moves a board, and the tables
+		// it's moved by are the owner's to read (access.ts CLOUD_PATHS).
+		if (!(await ownsCloudBoard(cfg))) {
+			if (o.replace) throw new Error("This link adds a member's device, and only the board's owner can replace the cloud board. Ask for a new link (this one is used up) and join without --replace.");
+			log("This computer now uses the cloud board, as a member's: it sees what you were given. Its own board stays here, untouched.");
+			writeSync(cfg);
+			return { cfg, uploaded };
+		}
 		const cloud = await cloudJson<TableInfo[]>(cfg, "/api/sync/tables");
 		const hasItems = cloud.some((t) => (t.name === "items" || t.name === "projects") && t.rows > 0);
 		if (!hasItems || o.replace) {
@@ -398,6 +416,12 @@ export async function syncOff(o: SyncOffOptions = {}): Promise<{ kept?: string }
 	const cfg = readSync();
 	if (!cfg) throw new Error("this computer doesn't sync: the board is here");
 	let kept: string | undefined;
+	// A member's device brings nothing down: the board isn't theirs to take (only what they were given is theirs to
+	// see), so this computer goes back to its own board as it was. A board that can't be asked is tried as before.
+	if (!o.keepLocal && !(await ownsCloudBoard(cfg).catch(() => true))) {
+		log("This computer was on the cloud board as a member's device: nothing comes down, and its own board is back as it was.");
+		o = { ...o, keepLocal: true };
+	}
 	if (!o.keepLocal) {
 		const fresh = `${DB_PATH}.from-cloud-${stamp()}`;
 		log(`Bringing the cloud board down (${cfg.url}):`);

@@ -37,8 +37,10 @@ async function autopilotSet(slug, on) {
 	redraw();
 	try {
 		const res = await api(`/api/projects/${encodeURIComponent(slug)}/autopilot`, { method: "PUT", body: JSON.stringify({ on }) });
-		const p = state.allProjects.find((x) => x.slug === slug);
-		if (p) p.autopilot = on ? 1 : 0;
+		// A copy of the project with the switch moved: what api() gave is never changed in place.
+		const moved = (list) => list.map((x) => (x.slug === slug ? { ...x, autopilot: on ? 1 : 0 } : x));
+		state.allProjects = moved(state.allProjects);
+		state.projects = moved(state.projects);
 		ap.list = ap.list.filter((x) => x.slug !== slug).concat(on ? [res.autopilot] : []);
 		toast(on ? (res.autopilot?.run ? "Autopilot on: an agent is on the next item" : "Autopilot on") : "Autopilot off");
 	} catch (e) {

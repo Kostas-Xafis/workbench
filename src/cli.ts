@@ -821,7 +821,8 @@ export async function runCli(given: CliCtx): Promise<number> {
 			}
 			case "start": {
 				const id = idArg();
-				const session = o.session ?? ctx.session;
+				// Only the owner's wb sets an item's session (a member's --session is refused above; so is what their wb sends).
+				const session = o.session ?? (view ? undefined : ctx.session);
 				updateItem(db, id, { ...patchFromOptions(), status: "doing", ...(session ? { session } : {}) }, author);
 				out(row(getItem(db, id)!, true));
 				break;

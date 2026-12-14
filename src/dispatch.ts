@@ -205,8 +205,16 @@ export const costs = { of: sessionsCost };
 export async function spentToday(db: Db, now = new Date(), person?: string): Promise<number> {
 	const today = startedToday(db, now, person);
 	if (!today.length) return 0;
-	const measured = await costs.of(today.map((r) => r.session), dayStart(db, now).getTime()).catch(() => new Map<string, number>());
-	return today.reduce((sum, r) => sum + Math.max(r.cost ?? 0, measured.get(r.session) ?? 0), 0);
+	const measured = await costs.of([...new Set(today.map((r) => r.session).filter(Boolean))], dayStart(db, now).getTime()).catch(() => new Map<string, number>());
+	// A continued run goes on in its parent's session: the session's cost counts once, however many runs it had today.
+	const reported = new Map<string, number>();
+	let spent = 0;
+	for (const r of today) {
+		if (r.session) reported.set(r.session, (reported.get(r.session) ?? 0) + (r.cost ?? 0));
+		else spent += r.cost ?? 0;
+	}
+	for (const [session, cost] of reported) spent += Math.max(cost, measured.get(session) ?? 0);
+	return spent;
 }
 
 export type Limits = {
@@ -716,7 +724,8 @@ export async function startRefusal(db: Db, from: From, now = new Date()): Promis
 	if (no) return no;
 	const person = from.person ?? OWNER_ID;
 	const l = personLimits(db, person);
-	if (l.cap) {
+	// A member's own cap of 0 is "nothing", as their 0 at once or per day is; only the board's 0 means no cap.
+	if (l.cap || (person !== OWNER_ID && agentLimitsOf(db, person).cap === 0)) {
 		const spent = await spentToday(db, now, person);
 		if (spent >= l.cap)
 			return {
@@ -1105,6 +1114,11 @@ export function continuePrompt(db: Db, i: Pick<Item, "ref">, message: string, ki
 		return `${message}
 
 (${name} asks this from the workbench board, on wb-${i.ref}, after your explanation. Nobody watches this session. Reply with the answer and nothing else, in plain words: the board puts your reply on the item as a note. As before, change nothing: no file edits, no commits, and leave the item as it is.)`;
+	// A message to a merge run: the item is done, so it lands or says why, as the merge run was told.
+	if (kind === "land")
+		return `${message}
+
+(${name} sent this from the workbench board, on wb-${i.ref}, while you land its branch. Nobody watches this session: as before, add_note to wb-${i.ref} saying what landed where and leave its status as it is, or file what you need as its own item and say so in a note.)`;
 	return `${message}
 
 (${name} sent this from the workbench board, on wb-${i.ref}. Nobody watches this session: put any question on the board, and finish_item or wait on what you need as before.)`;
@@ -1142,7 +1156,8 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 		resume: r.session,
 		continues: r.id,
 		// A question on an explanation is one too: the item stays as it is when it ends.
-		...(r.kind === "explain" ? { kind: "explain" as const } : {}),
+		// So is one on a merge run: it goes on merging, and the Agents page reads it as a merge run.
+		...(r.kind === "explain" || r.kind === "land" ? { kind: r.kind } : {}),
 		// A continue command made from the start command: the computer helper allows it as that one (helper.ts); with
 		// choices in it, as the command they were put in (madeFrom).
 		...(derived ? { base: l.command, choices } : command !== l.continueCommand ? { base: l.continueCommand, choices } : {}),

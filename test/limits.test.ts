@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { addItem } from "../src/db";
 import { addPerson, agentLimitsOf, OWNER_ID, setAgentLimits } from "../src/people";
-import { personLimits, startRefusal, type From } from "../src/dispatch";
+import { costs, personLimits, spentToday, startRefusal, type From } from "../src/dispatch";
 import { updateSettings } from "../src/settings";
 import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
@@ -65,5 +65,29 @@ describe("agent limits per person", () => {
 		};
 		expect((await wb(["people", "limits", "Maria", "--per-day", "4", "--cost", "1.5"])).text).toBe("Maria: the board's at once, 4 per day, $1.5 a day");
 		expect((await wb(["people", "limits", "maria", "--per-day", "board"])).text).toBe("Maria: the board's at once, the board's per day, $1.5 a day");
+	});
+});
+
+describe("the day's dollars", () => {
+	test("a member's own cap of 0 allows nothing, even under a board cap", async () => {
+		const { db, maria } = board();
+		updateSettings(db, { "agents.day-dollars": 5 });
+		setAgentLimits(db, maria, { cap: 0 });
+		expect((await startRefusal(db, as(maria)))?.limit).toBe(true);
+	});
+	test("a continued session counts once, however many runs it had today", async () => {
+		const { db } = board();
+		const item = addItem(db, { title: "x", project: "demo", owner: "agent" });
+		const S = "11111111-2222-3333-4444-555555555555";
+		for (let n = 0; n < 3; n++)
+			db.query("INSERT INTO runs (item_id, project, session, status, ended_at) VALUES (?, 'demo', ?, 'done', datetime('now'))").run(item, S);
+		db.query("INSERT INTO runs (item_id, project, session, status, ended_at, cost) VALUES (?, 'demo', '', 'done', datetime('now'), 0.5)").run(item);
+		const real = costs.of;
+		costs.of = async (sessions) => new Map(sessions.map((s) => [s, 3]));
+		try {
+			expect(await spentToday(db)).toBe(3.5);
+		} finally {
+			costs.of = real;
+		}
 	});
 });

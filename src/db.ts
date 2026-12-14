@@ -436,6 +436,12 @@ export function itemOptions(i: Pick<Item, "options">): string[] {
 }
 
 function normalize(patch: ItemPatch): ItemPatch {
+	// An empty kind, status or owner says nothing: left as it is (or the default), never stored as ''.
+	for (const k of ["kind", "status", "owner"] as const)
+		if (typeof patch[k] === "string" && !patch[k]!.trim()) {
+			patch = { ...patch };
+			delete patch[k];
+		}
 	if (patch.options === undefined) return patch;
 	const list = Array.isArray(patch.options) ? patch.options : itemOptions({ options: patch.options });
 	const clean = list.map((o) => String(o).trim()).filter(Boolean);
@@ -443,9 +449,9 @@ function normalize(patch: ItemPatch): ItemPatch {
 }
 
 export function validate(patch: ItemPatch) {
-	if (patch.kind && !KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
-	if (patch.status && !STATUSES.includes(patch.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
-	if (patch.owner && !OWNERS.includes(patch.owner)) throw new Error(`owner must be one of ${OWNERS.join(", ")}`);
+	if (patch.kind !== undefined && !KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
+	if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
+	if (patch.owner !== undefined && !OWNERS.includes(patch.owner)) throw new Error(`owner must be one of ${OWNERS.join(", ")}`);
 	if (patch.priority !== undefined && ![1, 2, 3].includes(Number(patch.priority)))
 		throw new Error("priority must be 1, 2 or 3");
 	if (patch.title !== undefined && !patch.title.trim()) throw new Error("title can't be empty");
@@ -694,7 +700,7 @@ function lifeOf(i: Item, lastNote: string | undefined, liveRun: boolean, now = D
 }
 
 export function addItem(db: Db, item: ItemPatch & { title: string; project: string }, author = ""): number {
-	item = { ...item, ...normalize(item) };
+	item = normalize(item) as typeof item;
 	validate(item);
 	// Nobody said who acts: the board's setting for the kind (Settings → Agents).
 	item.owner ||= ownerFor(db, item.kind || "task");
@@ -730,7 +736,12 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 	// Moved to another project, an item leaves its goal behind unless it is given one there.
 	if (patch.project !== undefined && patch.project !== before.project && patch.goal_id === undefined && before.goal_id != null)
 		patch = { ...patch, goal_id: null };
-	if (patch.goal_id != null && patch.goal_id !== before.goal_id) checkItemGoal(db, patch.project ?? before.project, patch.goal_id);
+	const goal = patch.goal_id !== undefined ? patch.goal_id : before.goal_id;
+	const moved = patch.project !== undefined && patch.project !== before.project;
+	if (goal != null && (moved || (patch.goal_id !== undefined && patch.goal_id !== before.goal_id))) checkItemGoal(db, patch.project ?? before.project, goal);
+	// A decision asked again (handed back to Kostas) is open again: the answer it had no longer stands.
+	if ((patch.kind ?? before.kind) === "decision" && before.answer?.trim() && before.owner !== "kostas" && patch.owner === "kostas" && patch.answer === undefined)
+		patch = { ...patch, answer: "", picks: "" };
 	patch = cleanAsk(db, patch, before);
 	if (patch.for_person !== undefined) patch = { ...patch, for_person: forPersonValue(db, patch.for_person) };
 	const fields = EDITABLE.filter((k) => patch[k] !== undefined && patch[k] !== before[k]);

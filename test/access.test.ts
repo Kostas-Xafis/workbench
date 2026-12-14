@@ -887,3 +887,35 @@ describe("a guest", () => {
 		expect(() => setGuest(b.db, "kostas", true)).toThrow("the owner");
 	});
 });
+
+describe("what a member's writes can't do", () => {
+	const member = () => {
+		const db = freshDb();
+		const org = addOrg(db, "Acme");
+		updateProject(db, "demo", { org: org.slug } as never);
+		const maria = addPerson(db, "Maria");
+		giveOrg(db, maria.id, org.slug);
+		const phone = addDevice(db, { name: "p", person: maria.id }).device;
+		return { db, phone };
+	};
+	test("an empty status, kind or owner is ignored, never stored", async () => {
+		const { db, phone } = member();
+		const id = addItem(db, { project: "demo", title: "Real task", owner: "agent" });
+		const ref = getItem(db, id)!.ref;
+		const routes = boardRoutes(hostFor(db, () => phone) as never) as any;
+		const req = new Request(`http://x/api/items/${ref}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "", kind: "", owner: "" }) });
+		await routes["/api/items/:id"].PATCH(Object.assign(req, { params: { id: ref } }), {});
+		const i = getItem(db, id)!;
+		expect([i.status, i.kind, i.owner]).toEqual(["todo", "task", "agent"]);
+		expect(getItem(db, addItem(db, { project: "demo", title: "New", status: "", kind: "" } as never))!.status).toBe("todo");
+	});
+	test("wb start from a member's wb doesn't set the item's session", async () => {
+		const { db, phone } = member();
+		const id = addItem(db, { project: "demo", title: "Task", owner: "agent" });
+		const { values: o, positionals: args } = parseWb(["start", `wb-${getItem(db, id)!.ref}`]);
+		const code = await runCli({ db, args, o, cwd: "/", author: "Maria", session: "11111111-2222-3333-4444-555555555555", tty: false, base: "", port: 0, device: phone.id, who: askerOf(db, phone), out: () => {}, err: () => {}, read: async () => { throw new Error("x"); }, write: async () => {} });
+		expect(code).toBe(0);
+		expect(getItem(db, id)!.status).toBe("doing");
+		expect(getItem(db, id)!.session).toBe("");
+	});
+});
