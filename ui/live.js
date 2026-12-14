@@ -19,7 +19,7 @@ async function liveRefresh() {
 	live.refreshing = true;
 	try {
 		live.lastFull = Date.now();
-		await Promise.allSettled([loadSettings(), loadProjects(), loadItems(), loadReports(), loadTrackers()]);
+		await Promise.allSettled([loadSettings(), loadProjects(), loadItems(), loadLinks(), loadReports(), loadTrackers()]);
 		refreshReport();
 		hookRun(hooks.refresh);
 	} finally {

@@ -15,7 +15,15 @@ import { toBoard, useLocalFolders } from "./folders";
 import { imageBytes } from "./images";
 import { exportFileLines, exportKind, exportLines, importExport, importSummary, localTarget, toStdout } from "./export";
 
-const { values: o, positionals: args } = parseWb(Bun.argv.slice(2));
+const { values: o, positionals: args } = (() => {
+	try {
+		return parseWb(Bun.argv.slice(2));
+	} catch (e) {
+		// A mistyped option says so in a line, not with a stack trace.
+		console.error(`wb: ${(e as Error).message.split(". ")[0]} (wb help lists them)`);
+		process.exit(1);
+	}
+})();
 
 // `wb sync …`, and every command while the board is in the cloud: then this computer's database stays closed.
 if (cloudFirst(args[0])) {

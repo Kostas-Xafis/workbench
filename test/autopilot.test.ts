@@ -124,6 +124,8 @@ describe("autopilot", () => {
 		expect(await runAutopilot(db)).toEqual([]);
 		expect((await autopilotStates(db))[0].why).toContain("the most per day");
 		set({ "agents.per-day": 50, "agents.day-dollars": 3 });
+		// The sessions they ran in (a run started without WB_SESSION learns it later); each cost $5.
+		db.run("UPDATE runs SET session = 'session-' || id WHERE session = ''");
 		costs.of = async (sessions) => new Map(sessions.map((s) => [s, 5]));
 		expect(await runAutopilot(db)).toEqual([]);
 		expect((await autopilotStates(db))[0].why).toContain("the cap is $3");

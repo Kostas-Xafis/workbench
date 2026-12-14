@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Project } from "./db";
 import { toLocal } from "./folders";
@@ -25,6 +26,8 @@ function score(path: string) {
 }
 
 async function trackedFiles(cwd: string) {
+	// A folder that isn't on this computer (moved, or another computer's) has no logo: spawning in it throws.
+	if (!existsSync(cwd)) return [];
 	const p = Bun.spawn(["git", "ls-files"], { cwd, stdout: "pipe", stderr: "ignore" });
 	const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
 	return code === 0 ? out.split("\n").filter(Boolean) : [];

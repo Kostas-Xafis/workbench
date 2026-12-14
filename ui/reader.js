@@ -412,10 +412,12 @@ function createReader(host, opts = {}) {
 		if (!id) return;
 		try {
 			const item = await act.update(id, patch);
+			// Moved on to another item meanwhile: it stays there (take would show this one again).
+			if (r.item?.id !== id) return item;
 			r.err = "";
 			r.take(item);
 			return item;
-		} catch (e) { r.error(e.message); }
+		} catch (e) { if (r.item?.id === id) r.error(e.message); }
 	};
 	// An answer or the like: sent at once; the reader shows the item as it is after.
 	// One at a time: while one is on its way, the action area is disabled and further clicks and keys do nothing (a
@@ -533,7 +535,8 @@ function createReader(host, opts = {}) {
 		const text = t.value.trim();
 		const mode = r.mode || defaultMode(i);
 		if (!text && mode !== "giveback") return t.focus();
-		const done = () => { r.drafts.delete(i.id); const n = $("[data-rd-reply]", host); if (n) n.value = ""; };
+		// The box empties only while it's still this item's: moved on meanwhile, the next one's words stay.
+		const done = () => { r.drafts.delete(i.id); const n = r.item?.id === i.id && $("[data-rd-reply]", host); if (n) n.value = ""; };
 		const call = mode === "answer" ? r.answer(text) : mode === "object" ? r.object(text) : mode === "giveback" ? r.giveBack(text) : toAgentIt(i) ? r.tellAgent(text) : r.note(text);
 		return call.then((went) => { if (went !== false && !r.err) done(); });
 	}
@@ -591,7 +594,7 @@ function createReader(host, opts = {}) {
 		const un = q("[data-rd-unpend]");
 		if (un) { const [p] = r.pending.splice(Number(un.dataset.rdUnpend), 1); URL.revokeObjectURL(p.url); return r.render(); }
 		const rm = q("[data-rd-unimage]");
-		if (rm) confirmIn(rm, { text: "Remove this picture?", yes: "Remove", danger: true }).then((yes) => yes && api(`/api/images/${rm.dataset.rdUnimage}`, { method: "DELETE" }).then((it) => { r.take(it); loadItems(); })).catch((err) => r.error(err.message));
+		if (rm) confirmIn(rm, { text: "Remove this picture?", yes: "Remove", danger: true }).then((yes) => yes && api(`/api/images/${rm.dataset.rdUnimage}`, { method: "DELETE" }).then((it) => { if (r.item?.id === it.id) r.take(it); loadItems(); })).catch((err) => r.error(err.message));
 	});
 	host.addEventListener("change", (e) => {
 		const t = e.target;
@@ -607,7 +610,7 @@ function createReader(host, opts = {}) {
 			return r.render();
 		}
 		if (t.matches("[data-rd-later-date]") && t.value) return r.defer(t.value);
-		if (t.matches("[data-cap]")) return api(`/api/images/${t.dataset.cap}`, { method: "PATCH", body: JSON.stringify({ caption: t.value }) }).then((it) => r.take(it)).catch((err) => r.error(err.message));
+		if (t.matches("[data-cap]")) return api(`/api/images/${t.dataset.cap}`, { method: "PATCH", body: JSON.stringify({ caption: t.value }) }).then((it) => { if (r.item?.id === it.id) r.take(it); }).catch((err) => r.error(err.message));
 		const field = t.dataset.field;
 		if (!field || !t.closest('[data-slot="props"]') || t.closest(".rd-sec")?._sec?.wire) return;
 		const v = field === "priority" ? Number(t.value) : field === "options" ? t.value.split("\n").map((o) => o.trim()).filter(Boolean) : t.value;

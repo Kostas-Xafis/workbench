@@ -431,6 +431,10 @@ function renderSettings() {
 		: tabBody(t);
 	// On a phone the tabs scroll sideways: a redraw keeps where they were, and a newly opened tab comes into view.
 	const shell = el.querySelector(".set-body");
+	// Not while you type in one of its fields: what you typed would go (it's saved only when you leave the field). It
+	// draws when you leave it (setHeld, below).
+	if (setTyping(shell)) { settings.held = true; return; }
+	settings.held = false;
 	const scrolled = shell.querySelector(".set-tabs")?.scrollLeft ?? 0;
 	// The words are part of what's drawn: the same HTML with other words must be sifted again.
 	paint(shell, `<div class="set-layout"${q ? ` data-q="${esc(q)}"` : ""}><nav class="set-tabs" aria-label="Settings sections">${nav}</nav>
@@ -443,6 +447,10 @@ function renderSettings() {
 		tabs?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}
 }
+// A field of the panel is being typed in (a select isn't: it saves as it's picked, and what it changes shows at once).
+function setTyping(shell) { const a = document.activeElement; return !!a && shell.contains(a) && rdTyping(a) && !a.matches("select"); }
+// Leaving it: the redraw it held back.
+$("#settings-view").addEventListener("focusout", () => setTimeout(() => { if (settings.held) renderSettings(); }));
 // Picking a tab (in the side list or a result's heading) leaves the search.
 $("#settings-view").addEventListener("click", (e) => {
 	if (!settings.q || !e.target.closest('.set-tabs a, .set-hit-h a')) return;
