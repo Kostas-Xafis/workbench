@@ -16,6 +16,19 @@ export function agentOrder(db: Db, project: string): Item[] {
 }
 
 /**
+ * The same items in the order Kostas gave them, whatever their status: ranked first by rank, then the unranked ones as
+ * they are listed. agentOrder groups by status (doing, to do, waiting), so ranks rewritten from it would move a
+ * waiting item behind every to-do and lose its place for when it comes back.
+ */
+function rankOrder(db: Db, project: string): Item[] {
+	const listed = agentOrder(db, project);
+	const at = new Map(listed.map((x, n) => [x.id, n]));
+	return listed.sort(
+		(a, b) => Number(a.rank == null) - Number(b.rank == null) || (a.rank ?? 0) - (b.rank ?? 0) || at.get(a.id)! - at.get(b.id)!,
+	);
+}
+
+/**
  * Puts these items in this order. A list of items that are all ordered already (ranked) is reordered in place: they
  * swap among the places they hold in the project's order and everything else stays where it is, so the Projects page
  * filtered to a goal reorders that goal's work without moving it ahead of the rest. Otherwise (the full list, or one
@@ -71,7 +84,7 @@ export function placeInOrder(db: Db, id: number, where: "p1" | "end") {
 		.get(item.project, id);
 	if (!ordered) return;
 	// The unordered ones are ranked in their usual order first, or the new item would land ahead of them.
-	const others = agentOrder(db, item.project).filter((x) => x.id !== id);
+	const others = rankOrder(db, item.project).filter((x) => x.id !== id);
 	let at = others.length;
 	if (where === "p1") {
 		const first = others.findIndex((x) => x.priority !== 1);
@@ -86,7 +99,7 @@ export function placeInOrder(db: Db, id: number, where: "p1" | "end") {
 export function moveInOrder(db: Db, id: number, to: { top: true } | { bottom: true } | { before: number } | { after: number }): string[] {
 	const item = getItem(db, id);
 	if (!item) throw new Error("no such item");
-	const ids = agentOrder(db, item.project).map((i) => i.id);
+	const ids = rankOrder(db, item.project).map((i) => i.id);
 	if (!ids.includes(id)) throw new Error(`wb-${item.ref} is not open agent work, so it has no place in the order`);
 	const rest = ids.filter((x) => x !== id);
 	let at: number;

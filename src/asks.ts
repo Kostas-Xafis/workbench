@@ -179,8 +179,13 @@ export function cleanAsk(db: Db, patch: ItemPatch, before?: Item): ItemPatch {
 	if (out.decide_by && !DEFAULT_KINDS.includes(kind)) throw new Error(`only decisions, reviews and notices take a deadline; a ${kind} waits until it's done`);
 	// A deadline by itself, when the agent gives none.
 	const after = { kind, default_answer: out.default_answer ?? before?.default_answer ?? "" } as Item;
-	const gained = !before || (!beforeDefault && !!after.default_answer) || (kind === "notice" && before.kind !== "notice");
 	const owner = out.owner ?? before?.owner;
+	// Handed (back) to Kostas counts too: a Give back clears the deadline, and the ask must get its way out again.
+	const gained =
+		!before ||
+		(!beforeDefault && !!after.default_answer) ||
+		(kind === "notice" && before.kind !== "notice") ||
+		(before.owner !== "kostas" && owner === "kostas");
 	if (gained && goesAhead(after) && owner === "kostas" && out.decide_by === undefined && !before?.decide_by) {
 		const days = askDays(db);
 		if (days) out.decide_by = sqlTime(new Date(Date.now() + days * 86400e3));

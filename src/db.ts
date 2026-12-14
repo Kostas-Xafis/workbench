@@ -730,7 +730,12 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 	// Moved to another project, an item leaves its goal behind unless it is given one there.
 	if (patch.project !== undefined && patch.project !== before.project && patch.goal_id === undefined && before.goal_id != null)
 		patch = { ...patch, goal_id: null };
-	if (patch.goal_id != null && patch.goal_id !== before.goal_id) checkItemGoal(db, patch.project ?? before.project, patch.goal_id);
+	const goal = patch.goal_id !== undefined ? patch.goal_id : before.goal_id;
+	const moved = patch.project !== undefined && patch.project !== before.project;
+	if (goal != null && (moved || (patch.goal_id !== undefined && patch.goal_id !== before.goal_id))) checkItemGoal(db, patch.project ?? before.project, goal);
+	// A decision asked again (handed back to Kostas) is open again: the answer it had no longer stands.
+	if ((patch.kind ?? before.kind) === "decision" && before.answer?.trim() && before.owner !== "kostas" && patch.owner === "kostas" && patch.answer === undefined)
+		patch = { ...patch, answer: "", picks: "" };
 	patch = cleanAsk(db, patch, before);
 	if (patch.for_person !== undefined) patch = { ...patch, for_person: forPersonValue(db, patch.for_person) };
 	const fields = EDITABLE.filter((k) => patch[k] !== undefined && patch[k] !== before[k]);

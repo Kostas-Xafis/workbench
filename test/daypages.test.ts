@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { addItem, addProject, createSchema, DAY_PAGE_MARK, DAY_PAGE_VERSIONS, open, pruneDayVersions, publishReport, reportHtml } from "../src/db";
-import { currentDay, publishDay } from "../src/day";
+import { currentDay, dayWindow, publishDay } from "../src/day";
 import { freshDb } from "./helpers";
 
 type D = ReturnType<typeof freshDb>;
@@ -88,5 +88,23 @@ describe("day pages keep few versions", () => {
 		const n = versions(d, row.id);
 		expect(n).toHaveLength(DAY_PAGE_VERSIONS);
 		expect(n.at(-1)).toBeGreaterThan(DAY_PAGE_VERSIONS);
+	});
+});
+
+describe("the work day across a clock change", () => {
+	test("every moment falls inside the window of the day currentDay names", () => {
+		const tz = process.env.TZ;
+		process.env.TZ = "Europe/Athens";
+		try {
+			const d = freshDb();
+			for (const start of ["2026-03-28T12:00:00Z", "2026-10-24T12:00:00Z"])
+				for (let t = Date.parse(start); t < Date.parse(start) + 2 * 86400e3; t += 15 * 60e3) {
+					const now = new Date(t);
+					const { from, to } = dayWindow(currentDay(d, now), 5);
+					expect(now >= from && now < to).toBe(true);
+				}
+		} finally {
+			process.env.TZ = tz;
+		}
 	});
 });

@@ -229,3 +229,21 @@ describe("where the order is honoured", () => {
 		expect((await wb(db, ["order", ref(db, b), "--before", "wb-nope"])).code).toBe(1);
 	});
 });
+
+describe("the order keeps its places while items wait", () => {
+	test("filing new work or moving one doesn't push a waiting item behind the to-dos", () => {
+		const db = freshDb();
+		const [a, b, c] = ["A", "B", "C"].map((t) => add(db, t));
+		const ask = addItem(db, { title: "Which way?", project: "demo", kind: "decision", owner: "kostas", body: BODY, priority: 1 } as any, "agent");
+		setOrder(db, "demo", [ref(db, b), ref(db, a), ref(db, c)]);
+		updateItem(db, b, { status: "waiting" }, "agent");
+		add(db, "D");
+		updateItem(db, b, { status: "todo" }, "agent");
+		expect(titles(db)).toEqual(["B", "A", "C", "D"]);
+		updateItem(db, b, { status: "waiting" }, "agent");
+		moveInOrder(db, a, { bottom: true });
+		updateItem(db, b, { status: "todo" }, "agent");
+		expect(titles(db)).toEqual(["B", "C", "D", "A"]);
+		expect(getItem(db, ask)!.rank ?? null).toBeNull();
+	});
+});

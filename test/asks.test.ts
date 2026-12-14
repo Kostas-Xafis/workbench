@@ -7,6 +7,7 @@ import { updateSettings } from "../src/settings";
 import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
 import { fileItem } from "../src/filing";
+import { giveBack } from "../src/queue";
 import { freshDb } from "./helpers";
 
 const BRIEF = "This is what changed on the board, and why: say if you'd rather it stayed as it was before.";
@@ -397,5 +398,28 @@ describe("every ask has a way out", () => {
 		expect(ok.error).toBe(false);
 		expect(ok.data.item.default).toBe("Friday");
 		expect(ok.text).toContain("goes ahead with Friday on");
+	});
+});
+
+describe("asked again", () => {
+	test("a review given back and handed to Kostas again gets a deadline again", () => {
+		const db = freshDb();
+		const id = addItem(db, { title: "Look at the header", project: "demo", kind: "review", owner: "kostas", body: BRIEF, default_answer: "No objections" }, "agent");
+		expect(getItem(db, id)!.decide_by).toBeTruthy();
+		giveBack(db, id, "Try the logo on the right");
+		expect(getItem(db, id)!.decide_by).toBeNull();
+		updateItem(db, id, { owner: "kostas" }, "agent");
+		expect(getItem(db, id)!.decide_by).toBeTruthy();
+		expect(applyDue(db, new Date(Date.now() + 365 * 86400e3))).toHaveLength(1);
+	});
+	test("an answered decision asked again is open again", () => {
+		const db = freshDb();
+		const d = addItem(db, { title: "Which sync?", project: "demo", kind: "decision", owner: "kostas", body: BRIEF, options: ["CRDT", "LWW"], recommended: "CRDT" }, "agent");
+		answerItem(db, d, "CRDT");
+		expect(getItem(db, d)!.owner).toBe("agent");
+		updateItem(db, d, { owner: "kostas", options: ["LWW", "OT"], recommended: "LWW" }, "agent");
+		const i = getItem(db, d)!;
+		expect(i.answer).toBe("");
+		expect(notes(db, d).some((n) => n.includes("answer: CRDT"))).toBe(true);
 	});
 });

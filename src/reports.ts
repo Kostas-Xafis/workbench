@@ -131,7 +131,7 @@ export const REPORT_CSP =
 
 export function withBridge(html: string, report: Pick<Report, "id" | "project" | "name" | "title">, version: number) {
 	const meta = JSON.stringify({ ...report, version }).replace(/</g, "\\u003c");
-	const head = `<script>${CLIENT.replace("__REPORT__", meta)}</script><style>${THEME}</style>`;
+	const head = `<script>${CLIENT.replace("__REPORT__", () => meta)}</script><style>${THEME}</style>`;
 	const at = html.match(/<head\b[^>]*>/i);
 	if (at) return html.slice(0, at.index! + at[0].length) + head + html.slice(at.index! + at[0].length);
 	const doctype = html.match(/^\s*<!doctype[^>]*>/i);
