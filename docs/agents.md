@@ -81,14 +81,26 @@ Under the computers, the Agents page shows each project's GitHub Actions runs: w
 
 ## Agents the board starts
 
-Answering a decision hands it back to the agent, but nothing runs until someone opens a session and types "Do wb-xxxx". The board knows the project's folder and the item, so it can start the agent itself. **It's off until you turn it on** in Settings → Agents, and every agent it starts is a Claude Code session on your account: **it uses your plan's limits (or API credits) as any session does.** The cost the board shows for a run ("$0.42 at API prices") is what its tokens come to at Claude API list prices, as the Usage page counts. On a subscription you don't pay it: it measures how much the run took.
+Answering a decision hands it back to the agent, but nothing runs until someone opens a session and types "Do wb-xxxx". The board knows the project's folder and the item, so it can start the agent itself. **It's off until you turn it on** in Settings → Agents, which also picks **the agent the board starts**: Claude Code (the default) or DeepSeek Harness (below). A Claude Code run is a session on your account: **it uses your plan's limits (or API credits) as any session does.** The cost the board shows for a Claude Code run ("$0.42 at API prices") is what its tokens come to at Claude API list prices, as the Usage page counts. On a subscription you don't pay it: it measures how much the run took.
+
+### DeepSeek Harness
+
+Run, Run with an agent, Answer & send, Explain this, Merge it, autopilot and Continue all use the agent picked in Settings → Agents. With **DeepSeek Harness**, a run is a `dsh --profile headless` session started through the workbench's `wb dsh` runner. The limits and the board's side (the item, its history, what the agent is told) are the same. Everything below about the model, effort, mode, permission prompts on the board, messages while it runs and Claude Desktop is Claude Code's. For DeepSeek Harness:
+
+- **Sign-in and model:** `wb dsh` signs in with the DeepSeek account saved in DSH (headless mode ignores saved credentials by default; the runner restores them for that run). The model and effort come from DSH's own settings (DSH's Models page); the board's model, effort and mode don't go into a DSH run.
+- **The board's tools:** it adds the workbench MCP server to that run, as `wb`, so the agent has the same `mcp__wb__…` tools.
+- **What it may do:** DSH's workspace-write sandbox lets it change files under the folder it runs in (the project, or its worktree with `-w`). The runner grants it the repository's git folder so it can commit, and the main checkout for a merge run. Calls that need your approval can't be answered on the board: the board's permission prompts are Claude Code's.
+- **Watching it:** the board shows what it says and each tool call as DSH reports them, and records the real DSH session, so Continue starts `wb dsh --resume …` in the same folder. A message to a running DSH run waits until it ends, then continues it; it doesn't reach it mid-run.
+- **Cost:** a DSH run doesn't report a dollar cost. It counts towards the limits at once and per day, not the day's usage cap.
+- **Claude Desktop:** Open in Claude Desktop, Move to Claude Desktop and the resume command are Claude Code's; a DSH session isn't one. Its continue command for a terminal is `wb continue <run> "…"`.
+- **The command:** `wb dsh --session-id new -w`, editable in Settings → Agents, with Test the command. `--session-id new` is only a placeholder the board turns into `--resume "$WB_RESUME"` for Continue; DSH makes its own session, which the board records when it reports it. It needs DeepSeek Harness installed and signed in on that computer. From a terminal: `wb dsh "fix the tests"`, `wb dsh --resume <session> "carry on"`, and `-w` for a worktree.
 
 ### Starting one
 
 - **Run**, on an agent's to-do (on its card and in the item): the board starts `claude -p` headless in the project's folder, told to read the item with `get_item`, `start_item` it, do it by the project's own rules, and `finish_item` it or file what it needs from you and wait. Nobody watches it, so it puts questions on the board.
 - **Run with an agent**, in one of your own tasks, bugs or ideas (and an agent's idea): the item becomes the agent's to-do (an idea becomes a task), with "Handed to an agent to work on" in its history, and Run starts on it. When the agent can't start, it stays yours. A check or a setup step is yours alone, and gets no such button. From a terminal: `wb run <ref> --take`.
 - **Explain this**, in every open item, yours or an agent's, whatever its state: an agent reads the item, the items it waits on and the code it names, changes nothing, and writes what it is, where it stands and what it asks of you. What it writes goes on the item as a note, so it's there on the phone too. The item keeps its owner and status, and a failed explanation doesn't count as the item's work failing. Ask more with **Tell the agent…**: the answer is a note as well. Not while an agent runs on the item (tell that one instead). It runs in the project's folder with the start command minus `-w`: it only reads, so it gets no worktree and leaves none behind. It counts towards the limits like any run. From a terminal: `wb run <ref> --explain`.
-- **Which agent:** the item's agent box has one line, "Which agent: board defaults (Opus · Auto)", that opens the model, the effort and the mode for that item's runs ([Model, effort and mode](#model-effort-and-mode)). It's there on every open item, before the first run too.
+- **Which agent:** for Claude Code runs, the item's agent box has one line, "Which agent: board defaults (Opus · Auto)", that opens the model, the effort and the mode for that item's runs ([Model, effort and mode](#model-effort-and-mode)). It's there on every open item, before the first run too. With DeepSeek Harness picked, the line says so and there's nothing to choose: DSH's own settings decide.
 - **Answer & send:** in an item that asks you something, tick **resume the agent** next to the answer (or the objection). Your answer, by a choice, ticks or your own words, then also starts the agent. When the agent can't start (off, a limit, no folder) nothing is answered, and you get the reason.
 - **Merge it** is below.
 - **When an agent's work is unblocked** (Settings → Agents): **Tell me** (the default) is the notification "An agent can carry on" and Run on its card. **Send it** starts the agent by itself, whoever answered, within the limits. What a limit holds back goes when the limit allows, the same day.
@@ -124,7 +136,7 @@ Its buttons:
 - **Continue:** carry on in the same session with your message. See below.
 - **Restart:** a fresh session.
 
-**Continue** is in the reader's one reply box: on an item whose last run ended with a session, a **send to the agent** tick (Tell the agent… ticks it and puts you there). What you write goes to the agent, and it's in the history as yours. A new run resumes that run's Claude Code session with your message as the prompt, in the folder the session ran in (its worktree), so the agent carries on with what it knows.
+**Continue** is in the reader's one reply box: on an item whose last run ended with a session, a **send to the agent** tick (Tell the agent… ticks it and puts you there). What you write goes to the agent, and it's in the history as yours. A new run resumes that run's session (Claude Code's, or DSH's) with your message as the prompt, in the folder the session ran in (its worktree), so the agent carries on with what it knows.
 
 - Allowed on any item, a done one too (a follow-up), within the limits; refused while that session, or any run on the item, still runs. The new run's first event is what you sent. From a terminal: `wb continue <run> "message"`.
 - **The command** for it is made from the start command below, word by word as the shell splits it and never inside quotes: `--session-id <id>` becomes `--resume "$WB_RESUME"` (before `-p`), and `-w` / `--worktree` with its name (and `--tmux`) go, since the session has its worktree. A command with more than one plain command in it (a pipe, `&&`, `;`, a redirection, `$(…)`) gets none made. Then the setting `agents.continue-command` has to be set, and when set it's used anyway.
@@ -133,7 +145,7 @@ Its buttons:
 
 ### While it runs
 
-Two things reach a run before it ends. Each is a flag the board puts at the end of the run's command, word by word as for the [model, effort and mode](#model-effort-and-mode), only when the command can take it; the run's line in the API says which (`live`: `ask`, `tell`).
+Two things reach a Claude Code run before it ends (a DeepSeek Harness run has neither; its messages wait for it to end, see [DeepSeek Harness](#deepseek-harness)). Each is a flag the board puts at the end of the run's command, word by word as for the [model, effort and mode](#model-effort-and-mode), only when the command can take it; the run's line in the API says which (`live`: `ask`, `tell`).
 
 **Permissions on the board** (Settings → Agents → "Ask me on the board when an agent needs a permission", on by default). A tool call its mode would refuse (Auto's checks blocking it, Accept edits on a command, Don't ask on anything not allowed) asks you instead:
 
@@ -157,6 +169,8 @@ Two things reach a run before it ends. Each is a flag the board puts at the end 
 
 ### Model, effort and mode
 
+These are Claude Code's. A DeepSeek Harness run takes its model and effort from DSH's settings and its permissions from the flags in its command (see [DeepSeek Harness](#deepseek-harness)).
+
 What a run starts with: Claude Code's `--model` (Fable, Opus, Sonnet, Haiku), `--effort` (low, medium, high, extra high, max) and `--permission-mode` (Auto, Accept edits, Plan only, Don't ask, Bypass permissions; no Manual, since nobody is there to answer).
 
 - **Where it comes from**, first that says: `wb run <ref> --model opus --effort high --mode plan` (that run only), the item's own choice, Settings → Agents → **Agents start with**, else the command as it is. An untouched board runs its command unchanged.
@@ -178,6 +192,8 @@ A setting: `claude -p "$WB_PROMPT" --output-format stream-json --verbose --permi
 - For less, `--permission-mode dontAsk` allows only what your Claude Code settings already allow (`permissions.allow` in `~/.claude/settings.json` and the project's `.claude/settings.json`). `--max-budget-usd 5` caps one run.
 - The cloud board's computer helper asks for an OK on the computer before it runs a new command ([cloud.md](cloud.md)).
 - **Test the command** asks the program for its version and its flags only: no agent starts. Settings → Agents shows what the agent is told.
+
+**With DeepSeek Harness picked**, the setting is `wb dsh --session-id new -w` instead (Settings → Agents shows it when that agent is picked). It runs the same way from bash, with the same variables and the board's tools; `wb dsh` handles the DSH command line, the saved sign-in, the worktree and the translation of DSH's events. `--session-id new` is only what makes the Continue command (`--resume "$WB_RESUME"`); DSH reports its own session, which the board records.
 
 **It outlives the board:** a run is its own process, writing to a log the board reads every 2 s. A restarted board picks the run up again. A run whose process is gone (the computer restarted, it was killed) is closed as failed.
 

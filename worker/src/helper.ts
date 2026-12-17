@@ -31,6 +31,7 @@ import {
 	helperContinues,
 	ASK_WAIT_MS,
 	launcher,
+	limits,
 	markMoved,
 	places,
 	runsInfo,
@@ -660,7 +661,7 @@ export class Helpers {
 				if (!c.boardOnly) return refuse("Settings → Agents tests the command from the board's own page");
 				const { command } = (await req.json().catch(() => ({}))) as { command?: unknown };
 				try {
-					return json(await this.ask("test", { command: String(command || getSetting<string>(db, "agents.command")) }, { timeout: 45e3 }));
+					return json(await this.ask("test", { command: String(command || limits(db).command) }, { timeout: 45e3 }));
 				} catch (e) {
 					return refuse((e as Error).message, e instanceof NoComputer ? 503 : 504);
 				}

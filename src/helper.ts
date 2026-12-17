@@ -335,8 +335,10 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		const trackers = (await (await cloudFetch(cfg, "/api/trackers")).json()) as Tracker[];
 		for (const t of trackers) if (t.kind !== "manual") allowed.push(hashOf(trackerText(t)));
 		const settings = (await (await cloudFetch(cfg, "/api/settings")).json()) as Record<string, unknown>;
-		if (typeof settings["agents.command"] === "string") allowed.push(hashOf(agentText(settings["agents.command"])));
-		if (typeof settings["agents.continue-command"] === "string" && settings["agents.continue-command"]) allowed.push(hashOf(agentText(settings["agents.continue-command"])));
+		for (const key of ["agents.command", "agents.dsh-command"])
+			if (typeof settings[key] === "string") allowed.push(hashOf(agentText(settings[key] as string)));
+		for (const key of ["agents.continue-command", "agents.dsh-continue-command"])
+			if (typeof settings[key] === "string" && settings[key]) allowed.push(hashOf(agentText(settings[key] as string)));
 		writeAllowed({ allowed, denied: [], asked: {} });
 		log(`first start: the ${allowed.length} command${allowed.length === 1 ? "" : "s"} the board has now may run here; new ones wait for an OK`);
 	}

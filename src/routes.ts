@@ -115,7 +115,7 @@ import { exportStream } from "./export";
 import { mcpHttp } from "./mcp";
 import { agentsView, landItem } from "./agents";
 import { itemDiff } from "./landing";
-import { checkChoices, continueRun, memberWrote, okForAgents, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
+import { checkChoices, continueRun, limits, memberWrote, okForAgents, getRun, listRuns, moveRun, openInDesktop, runEvents, runPrompt, runsInfo, setItemChoice, startRun, stopRun, testCommand, type From } from "./dispatch";
 import { answerPermission, askPermission, pendingPermissions, runPermissions, tellRun, waitPermission } from "./live";
 import { endJob, getJob, jobsView, startJob, thisComputer, updateJob } from "./jobs";
 import { githubRuns } from "./ghruns";
@@ -1669,7 +1669,7 @@ export function boardRoutes(h: BoardHost) {
 			POST: jsonOnly(async (req, srv) => {
 				if (!boardOnly(req, srv)) return json({ error: SETTINGS_LOCAL }, 403);
 				const { command } = await req.json().catch(() => ({}));
-				return json(await testCommand(String(command || getSettings(db)["agents.command"])));
+				return json(await testCommand(String(command || limits(db).command)));
 			}),
 		},
 		"/api/runs/prompt/:id": (req) => {
