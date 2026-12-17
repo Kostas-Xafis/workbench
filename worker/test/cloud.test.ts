@@ -104,6 +104,7 @@ describe("getting in", () => {
 		expect(set).toMatch(/^wb_device=/);
 		expect(await first.text()).toContain('http-equiv="refresh" content="0; url=/"');
 		expect(await count()).toBe(before + 1);
+		const firstMe = ((await (await fetch(`${BASE}/api/devices`, { headers: { cookie: set.split(";")[0] } })).json()) as { me: string }).me;
 		const again = await fetch(`${BASE}${there}`, { redirect: "manual" });
 		expect(again.headers.get("location")).toBe("/pair?next=%2F");
 		// The window comes back (the app starts again) with its cookie: the same device, no new one.
@@ -112,6 +113,15 @@ describe("getting in", () => {
 		expect(back.status).toBe(200);
 		expect(back.headers.get("set-cookie")).toBeNull();
 		expect(await count()).toBe(before + 1);
+		// The app starts again after an update without its cookie: the ticket's computer and its name give the same
+		// device back, with a fresh token, instead of adding another row.
+		const lost = ((await (await api("/api/sync/ticket", { method: "POST", body: JSON.stringify({ name: "App" }) })).json()) as { url: string }).url;
+		const backWithout = await fetch(`${lost}&here=1`, { redirect: "manual" });
+		expect(backWithout.headers.get("set-cookie")).toMatch(/^wb_device=/);
+		expect(await count()).toBe(before + 1);
+		const nextMe = ((await (await fetch(`${BASE}/api/devices`, { headers: { cookie: backWithout.headers.get("set-cookie")!.split(";")[0] } })).json()) as { me: string }).me;
+		expect(nextMe).toBe(firstMe);
+		expect((await fetch(`${BASE}/api/devices`, { headers: { cookie: set.split(";")[0] } })).status).toBe(401);
 		// A page can't make one: it takes the token in a header, and no Origin.
 		expect((await api("/api/sync/ticket", { method: "POST", body: "{}", headers: { origin: BASE } })).status).toBe(403);
 	});

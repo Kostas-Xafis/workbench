@@ -19,6 +19,8 @@ export type Device = {
 	user_agent: string;
 	/** Whose it is (people.ts): a person's id, "kostas" for the owner. */
 	person: string;
+	/** The computer whose login ticket signed this browser or app window in (its device id); '' otherwise. */
+	origin: string;
 };
 
 export function createDeviceTables(db: Db) {
@@ -30,15 +32,21 @@ export function createDeviceTables(db: Db) {
 		last_seen_at TEXT,
 		last_ip TEXT NOT NULL DEFAULT '',
 		user_agent TEXT NOT NULL DEFAULT '',
-		person TEXT NOT NULL DEFAULT 'kostas'
+		person TEXT NOT NULL DEFAULT 'kostas',
+		origin TEXT NOT NULL DEFAULT ''
 	)`);
 	// Devices paired before people (people.ts) are the owner's.
 	if (!(db.query("PRAGMA table_info(devices)").all() as { name: string }[]).some((c) => c.name === "person"))
 		db.run("ALTER TABLE devices ADD COLUMN person TEXT NOT NULL DEFAULT 'kostas'");
+	// Devices signed in by a login ticket before they knew which computer made it.
+	if (!(db.query("PRAGMA table_info(devices)").all() as { name: string }[]).some((c) => c.name === "origin"))
+		db.run("ALTER TABLE devices ADD COLUMN origin TEXT NOT NULL DEFAULT ''");
 }
 
-const COLS = "id, name, paired_at, last_seen_at, last_ip, user_agent, person";
+const COLS = "id, name, paired_at, last_seen_at, last_ip, user_agent, person, origin";
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+const newToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+const cleanDeviceName = (name: string, ua: string) => name.replace(/\s+/g, " ").trim().slice(0, 60) || deviceName(ua);
 /** Uniform picks from `alphabet` (no modulo bias). */
 export function randomChars(alphabet: string, n: number) {
 	let out = "";
@@ -62,21 +70,56 @@ export function removeAllDevices(db: Db, keep = ""): number {
 }
 
 /** A new device and its token, for `person` (the owner unless said). The token is returned once, here, and never stored. */
-export function addDevice(db: Db, { name, ip = "", ua = "", person = OWNER_ID }: { name: string; ip?: string; ua?: string; person?: string }) {
-	const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+export function addDevice(db: Db, { name, ip = "", ua = "", person = OWNER_ID, origin = "" }: { name: string; ip?: string; ua?: string; person?: string; origin?: string }) {
+	const token = newToken();
 	let id = "";
 	do id = randomChars("23456789abcdefghjkmnpqrstuvwxyz", 4);
 	while (db.query("SELECT 1 FROM devices WHERE id = ?").get(id));
-	const clean = name.replace(/\s+/g, " ").trim().slice(0, 60) || deviceName(ua);
-	db.query("INSERT INTO devices (id, name, token_hash, last_seen_at, last_ip, user_agent, person) VALUES (?, ?, ?, datetime('now'), ?, ?, ?)").run(
+	const clean = cleanDeviceName(name, ua);
+	db.query("INSERT INTO devices (id, name, token_hash, last_seen_at, last_ip, user_agent, person, origin) VALUES (?, ?, ?, datetime('now'), ?, ?, ?, ?)").run(
 		id,
 		clean,
 		hash(token),
 		ip,
 		ua.slice(0, 300),
 		person,
+		origin,
 	);
 	return { device: db.query(`SELECT ${COLS} FROM devices WHERE id = ?`).get(id) as Device, token };
+}
+
+/**
+ * The browser or app window a computer's login ticket signs in: the device that ticket's computer already has for
+ * that window, or a new one. A window is known by the computer that made the ticket, its name and its user agent, so
+ * a missing browser cookie (an app update, a cleared store) gets the same device again instead of another row; older
+ * duplicates of that window are dropped. Devices made before tickets carried their computer ("Workbench app on …")
+ * are adopted by the next sign-in, and their old duplicates go too.
+ */
+export function loginDevice(
+	db: Db,
+	{ origin, name, ip = "", ua = "", person = OWNER_ID }: { origin: string; name: string; ip?: string; ua?: string; person?: string },
+) {
+	const clean = cleanDeviceName(name, ua);
+	const agent = ua.slice(0, 300);
+	const match = `origin = ? AND person = ? AND name = ? AND user_agent = ?`;
+	let row: Device | null = null;
+	if (origin) {
+		const found = db.query(`SELECT ${COLS} FROM devices WHERE ${match} ORDER BY last_seen_at DESC, rowid DESC`).all(origin, person, clean, agent) as Device[];
+		row = found[0] ?? null;
+		if (row && found.length > 1) db.query(`DELETE FROM devices WHERE ${match} AND id != ?`).run(origin, person, clean, agent, row.id);
+		if (!row && clean.startsWith("Workbench app on ")) {
+			const old = db.query(`SELECT ${COLS} FROM devices WHERE origin = '' AND person = ? AND name = ? AND user_agent = ? ORDER BY last_seen_at DESC, paired_at DESC, rowid DESC`).all(person, clean, agent) as Device[];
+			row = old[0] ?? null;
+			if (row) {
+				db.query("UPDATE devices SET origin = ? WHERE id = ?").run(origin, row.id);
+				if (old.length > 1) db.query("DELETE FROM devices WHERE origin = '' AND person = ? AND name = ? AND user_agent = ?").run(person, clean, agent);
+			}
+		}
+	}
+	if (!row) return addDevice(db, { name: clean, ip, ua, person, origin });
+	const token = newToken();
+	db.query("UPDATE devices SET token_hash = ?, last_seen_at = datetime('now'), last_ip = ?, user_agent = ? WHERE id = ?").run(hash(token), ip, agent, row.id);
+	return { device: db.query(`SELECT ${COLS} FROM devices WHERE id = ?`).get(row.id) as Device, token };
 }
 
 export function deviceByToken(db: Db, token: string): Device | null {

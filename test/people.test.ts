@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { addItem, getItem, open, updateProject } from "../src/db";
 import { addOrg } from "../src/orgs";
-import { addDevice, listDevices, Pairing, phoneGate } from "../src/devices";
+import { addDevice, deviceByToken, listDevices, loginDevice, Pairing, phoneGate } from "../src/devices";
 import {
 	addPerson,
 	askerOf,
@@ -141,6 +141,30 @@ describe("people", () => {
 			expect(authorOf(a, "web")).toBe("web");
 			expect(ownerOnly(db, a)).toBeNull();
 		}
+	});
+
+	test("the app window a ticket signs in keeps its device when the cookie is gone, and old duplicates go", () => {
+		const db = freshDb();
+		const computer = addDevice(db, { name: "Computer" }).device;
+		const ua = "Workbench app user agent";
+		const name = "Workbench app on laptop";
+		// Leftovers from before tickets knew their computer: the newest is the window's device.
+		addDevice(db, { name, ua });
+		const newest = addDevice(db, { name, ua }).device;
+		const one = loginDevice(db, { origin: computer.id, name, ua });
+		expect(one.device.id).toBe(newest.id);
+		expect(listDevices(db).filter((d) => d.name === name).map((d) => d.id)).toEqual([newest.id]);
+		expect(deviceByToken(db, one.token)?.id).toBe(newest.id);
+		// Its cookie gone again: the same device, a fresh token, and the old token stops working.
+		const two = loginDevice(db, { origin: computer.id, name, ua });
+		expect(two.device.id).toBe(newest.id);
+		expect(deviceByToken(db, one.token)).toBeNull();
+		expect(deviceByToken(db, two.token)?.id).toBe(newest.id);
+		// The same name from another computer is another window.
+		const other = addDevice(db, { name: "Other computer" }).device;
+		const theirs = loginDevice(db, { origin: other.id, name, ua });
+		expect(theirs.device.id).not.toBe(newest.id);
+		expect(listDevices(db).filter((d) => d.name === name)).toHaveLength(2);
 	});
 
 	test("a device whose person this board doesn't have is an unnamed member, never the owner", () => {
