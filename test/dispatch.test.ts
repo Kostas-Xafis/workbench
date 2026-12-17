@@ -819,7 +819,7 @@ describe("continuing a session", () => {
 		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("the most per day");
 		set({ "agents.per-day": 50 });
 		const { id } = db.query("INSERT INTO runs (item_id, project, status, ended_at) VALUES (?, 'repo', 'done', datetime('now')) RETURNING id").get(t) as { id: number };
-		expect(continueRun(db, id, "more", here)).rejects.toThrow("no Claude Code session");
+		expect(continueRun(db, id, "more", here)).rejects.toThrow("no agent session");
 		// Nothing was noted for what didn't start.
 		expect(getItem(db, t)!.notes.some((n) => n.text === "more")).toBe(false);
 		set({ "agents.at-once": null });

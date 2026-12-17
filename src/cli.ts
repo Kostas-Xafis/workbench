@@ -219,8 +219,9 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb org move <project> <org|personal>   put a project in an organization, or back in Personal
   wb serve [--lan]                 run the board on http://localhost:${port}; --lan also on your network, for
                                    phones paired in Settings → People (plain http: a trusted network only)
-  wb run <ref>                     start a Claude Code agent on an agent's to-do, in its project's folder, as the
-                                   board's Run does (Settings → Agents: off until turned on there, with its limits)
+  wb run <ref>                     start an agent (Claude Code, or DeepSeek Harness: Settings → Agents) on an
+                                   agent's to-do, in its project's folder, as Run does (off until turned on there,
+                                   with its limits)
     --model fable|opus|sonnet|haiku|default   for this run only (the item's choice and Settings' are the others)
     --effort low|medium|high|xhigh|max|default
     --mode auto|acceptEdits|plan|dontAsk|bypassPermissions
@@ -235,6 +236,9 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb continue <run> "message"      send that run's agent a message: a new run resumes its session (same folder,
                                    what it knows), as Continue on the board; a done item's too. Limits apply
   wb stop <run>                    stop one (its number from wb runs)
+  wb dsh "task"                    start a DeepSeek Harness agent (dsh --profile headless) on one task, with the
+                                   board's tools; --resume <id> "message" continues a session in this folder, -w a
+                                   git worktree of its own. What a DSH run from the board does
   wb job run "what it is" [--project P] [--item wb-xxxx] [--eta 40m] -- <command…>
                                    run a long command here (a build, a training run) as a job the board shows per
                                    computer: its output as usual, a heartbeat with its last line (and progress, 37%

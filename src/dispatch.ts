@@ -224,12 +224,15 @@ export type Limits = {
 	perDay: number;
 	cap: number;
 	unblocked: "tell" | "send";
+	/** Which agent the board starts: Claude Code, or DeepSeek Harness (dsh.ts). */
+	kind: "claude" | "dsh";
 	command: string;
 	/** The command that continues a session: Settings' own, or the one made from `command` (resumeCommand). */
 	continueCommand: string;
 };
 export const limits = (db: Db): Limits => {
-	const command = getSetting<string>(db, "agents.command");
+	const kind = getSetting<"claude" | "dsh">(db, "agents.kind");
+	const command = getSetting<string>(db, kind === "dsh" ? "agents.dsh-command" : "agents.command");
 	return {
 		on: getSetting<boolean>(db, "agents.on"),
 		phone: getSetting<boolean>(db, "agents.phone"),
@@ -237,8 +240,10 @@ export const limits = (db: Db): Limits => {
 		perDay: getSetting<number>(db, "agents.per-day"),
 		cap: getSetting<number>(db, "agents.day-dollars"),
 		unblocked: getSetting<"tell" | "send">(db, "agents.unblocked"),
+		kind,
 		command,
-		continueCommand: getSetting<string>(db, "agents.continue-command") || resumeCommand(command),
+		continueCommand:
+			getSetting<string>(db, kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command") || resumeCommand(command),
 	};
 };
 
@@ -279,8 +284,11 @@ export function resumeCommand(command: string): string {
 	if (!out.some((w) => w.plain && /^(-r|--resume)(=|$)/.test(w.text))) {
 		const resume: Word[] = [{ raw: "--resume", text: "--resume", plain: true }, { raw: '"$WB_RESUME"', text: "$WB_RESUME", plain: false }];
 		const print = out.findIndex((w) => w.plain && (w.text === "-p" || w.text === "--print"));
-		// Before -p, else after the program (and any VAR=value before it).
-		const at = print >= 0 ? print : out.findIndex((w) => !(w.plain && /^\w+=/.test(w.raw))) + 1;
+		// Before -p, else after the program (and any VAR=value before it). A launcher with its own subcommand, such as
+		// the board's `wb dsh`, takes the flags after that name: `wb dsh --resume "$WB_RESUME"`, not `wb --resume … dsh`.
+		const program = out.findIndex((w) => !(w.plain && /^\w+=/.test(w.raw)));
+		let at = print >= 0 ? print : program + 1;
+		if (print < 0 && program >= 0 && (out[program].text.split("/").pop() === "wb") && out[program + 1]?.plain && out[program + 1].text === "dsh") at = program + 2;
 		if (at <= 0) return "";
 		out.splice(at, 0, ...resume);
 	}
@@ -360,7 +368,7 @@ export function shellWords(command: string): Word[] | undefined {
 }
 /** The command a continuation runs with (limits().continueCommand): Settings' own, or one made from the start
  * command; '' when none can be made (resumeCommand). */
-export const continueCommand = (db: Db) => getSetting<string>(db, "agents.continue-command") || resumeCommand(getSetting<string>(db, "agents.command"));
+export const continueCommand = (db: Db) => limits(db).continueCommand;
 
 /* ---------- What a run starts with: model, effort, mode ---------- */
 
@@ -477,6 +485,9 @@ export const choiceLabel = (c: Choices) =>
 /** What a run on item `i` starts with: `once` (wb run --model …, for that run), else the item's own choice (NULL is
  * none), else Settings → Agents ('' is none there: the command says). Only what changes the command is in it. */
 export function runChoices(db: Db, i: Pick<Item, "agent_model" | "agent_effort" | "agent_mode">, once: Choices = {}): Choices {
+	// DeepSeek Harness chooses its model and effort in its own settings, and its permissions from its own command:
+	// the board's model, effort and mode are Claude Code's flags, so they don't go into a DSH run.
+	if (limits(db).kind === "dsh") return {};
 	const own = { model: i.agent_model, effort: i.agent_effort, mode: i.agent_mode };
 	const out: Choices = {};
 	for (const k of CHOICE_KEYS) {
@@ -588,7 +599,8 @@ export function setItemChoice(db: Db, id: number, patch: Record<string, unknown>
 	return getItem(db, id)!;
 }
 
-/** "#12 done · started 2026-11-12 09:14 UTC from this computer · 14 min · $0.42 · claude --resume <id>", for agents and wb. */
+/** "#12 done · started 2026-11-12 09:14 UTC from this computer · 14 min · $0.42 · claude --resume <id>", for agents and wb.
+ * A DeepSeek Harness session carries on with `wb continue <run> "…"`, which starts it with the board's command. */
 export function runLine(r: Run): string {
 	const end = r.ended_at ? fromSql(r.ended_at).getTime() : Date.now();
 	return [
@@ -603,7 +615,10 @@ export function runLine(r: Run): string {
 		r.cost != null && apiValue(r.cost),
 		r.error,
 		r.refused && `refused ${r.refused}`,
-		r.session && `claude --resume ${r.session}${r.cwd ? ` in ${r.cwd}` : ""}`,
+		r.session &&
+			(UUID.test(r.session)
+				? `claude --resume ${r.session}${r.cwd ? ` in ${r.cwd}` : ""}`
+				: DSH_SESSION.test(r.session) ? `wb continue ${r.id} "…"` : ""),
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -618,7 +633,7 @@ export function runsText(list: Pick<Run, keyof Run>[]): string {
 	if (!list.length) return "no agent runs yet (wb run <ref>, or Run on the board)";
 	return list
 		.map((r) => {
-			const more = r.ended_at && UUID.test(r.session) ? `\n  carry on: wb continue ${r.id} "…"${r.desktop ? ` · open in Claude Desktop: ${r.desktop}` : ""}` : "";
+			const more = r.ended_at && isSession(r.session) ? `\n  carry on: wb continue ${r.id} "…"${r.desktop ? ` · open in Claude Desktop: ${r.desktop}` : ""}` : "";
 			return `wb-${r.ref}  ${r.title}\n  ${runLine(r)}${more}`;
 		})
 		.join("\n");
@@ -873,7 +888,7 @@ const NESTED = [
 /** Whether a run's process may inherit the board's variable `name` (launchRun). */
 export const inherits = (name: string) => !NESTED.includes(name) && !/^CLAUDE_(AGENT_SDK|DESKTOP)_/.test(name);
 /** The variables a run's command gets from its Launch spec; any other name in it is dropped (launchRun). */
-export const RUN_VARS = ["WB_PROMPT", "WB_ITEM", "WB_TITLE", "WB_PROJECT", "WB_SESSION", "WB_RESUME", "WB_RUN"];
+export const RUN_VARS = ["WB_PROMPT", "WB_ITEM", "WB_TITLE", "WB_PROJECT", "WB_SESSION", "WB_RESUME", "WB_RUN", "WB_KIND"];
 
 /**
  * Starts an agent on an item, after every check (startRefusal, itemRefusal); throws the reason otherwise. With
@@ -1018,7 +1033,7 @@ async function launchNew(
 		tag,
 		command,
 		cwd: o.cwd,
-		vars: { WB_ITEM: `wb-${i.ref}`, WB_TITLE: i.title, WB_PROJECT: i.project, WB_RUN: String(id), ...o.vars },
+		vars: { WB_ITEM: `wb-${i.ref}`, WB_TITLE: i.title, WB_PROJECT: i.project, WB_RUN: String(id), WB_KIND: o.kind ?? "run", ...o.vars },
 		...(o.folder ? { folder: o.folder } : {}),
 		...(base ? { base } : {}),
 		...(base && o.choices && hasChoices(o.choices) ? { choices: o.choices } : {}),
@@ -1147,7 +1162,7 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 	if (!l.continueCommand) throw new Error("set the continue command in Settings → Agents");
 	const choices = runChoices(db, i);
 	const command = commandWith(l.continueCommand, choices);
-	const derived = !getSetting<string>(db, "agents.continue-command");
+	const derived = !getSetting<string>(db, l.kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command");
 	const id = await launchNew(db, i, from, {
 		session: r.session,
 		command,
@@ -1175,7 +1190,7 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 
 /** Why run `r`'s session can't be continued now, or undefined. */
 export function continueRefusal(db: Db, r: Run): string | undefined {
-	if (!UUID.test(r.session)) return `run #${r.id} has no Claude Code session to continue`;
+	if (!isSession(r.session)) return `run #${r.id} has no agent session to continue`;
 	const same = db.query("SELECT id FROM runs WHERE session = ? AND ended_at IS NULL ORDER BY id LIMIT 1").get(r.session) as { id: number } | null;
 	if (same) return `that session is still running (run #${same.id}): send the message once it ends, or stop it`;
 	const i = getItem(db, r.item_id);
@@ -1910,6 +1925,10 @@ export async function terminate(r: Pick<Run, "pid" | "tag" | "unit">) {
 /* ---------- In Claude Desktop ---------- */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A DeepSeek Harness session id: what its headless runner reports (`session-<uuid>`). */
+const DSH_SESSION = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Whether the board can continue a run's session: Claude Code's (a UUID) or DeepSeek Harness's. */
+export const isSession = (session: string) => UUID.test(session) || DSH_SESSION.test(session);
 const DESKTOP_SESSION = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The link that opens a session in Claude Desktop, for the page to open on whatever computer it's on: a Claude Code
  * session (a run's, a UUID) is brought into Desktop's sidebar (it imports it) by `claude://resume?session=<id>`; a
@@ -2034,9 +2053,23 @@ export async function runsInfo(db: Db, from: From | null, projects?: Set<string>
  * Runs only `<program> --version` and `--help`: nothing that starts an agent. */
 export async function testCommand(command: string) {
 	const words = command.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-	const bin = words.find((w) => !/^\w+=/.test(w))?.replace(/^["']|["']$/g, "") ?? "";
+	const at = words.findIndex((w) => !/^\w+=/.test(w));
+	const bin = at < 0 ? "" : words[at].replace(/^["']|["']$/g, "");
 	if (!bin) return { ok: false, bin: "", path: "", version: "", unknown: [] as string[], problem: "The command is empty." };
 	const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+	// A command that runs a launcher of its own: `wb dsh` (the board's DeepSeek Harness runner) or `dsh --profile …`.
+	// Its version and help are its own, not `wb`'s or the dsh launcher's alone.
+	const after = words.slice(at + 1);
+	const base = bin.split("/").pop() ?? bin;
+	const test = base === "wb" && after[0] === "dsh" ? `${q(bin)} dsh` : q(bin);
+	const helps: string[] = [];
+	if (base === "wb" && after[0] === "dsh") helps.push(`${q(bin)} dsh`);
+	else if (base === "dsh") {
+		helps.push(q(bin));
+		const p = after.findIndex((w) => w === "--profile");
+		const profile = p >= 0 ? after[p + 1] : after[0] && !after[0].startsWith("-") ? after[0] : "";
+		if (profile) helps.push(`${q(bin)} --profile ${q(profile)}`);
+	} else helps.push(q(bin));
 	let path = "";
 	try {
 		path = (await runShell(`command -v ${q(bin)}`, { cwd: process.env.HOME || "/", timeout: 10e3 })).trim();
@@ -2045,14 +2078,15 @@ export async function testCommand(command: string) {
 	}
 	let version = "";
 	try {
-		version = (await runShell(`${q(bin)} --version`, { cwd: process.env.HOME || "/", timeout: 20e3 })).trim().split("\n")[0];
+		version = (await runShell(`${test} --version`, { cwd: process.env.HOME || "/", timeout: 20e3 })).trim().split("\n")[0];
 	} catch (e) {
-		return { ok: false, bin, path, version: "", unknown: [], problem: `${bin} --version failed: ${(e as Error).message}` };
+		return { ok: false, bin, path, version: "", unknown: [], problem: `${test} --version failed: ${(e as Error).message}` };
 	}
 	let help = "";
-	try {
-		help = await runShell(`${q(bin)} --help`, { cwd: process.env.HOME || "/", timeout: 20e3 });
-	} catch {}
+	for (const h of helps)
+		try {
+			help += `${await runShell(`${h} --help`, { cwd: process.env.HOME || "/", timeout: 20e3 })}\n`;
+		} catch {}
 	const flags = [...new Set(words.filter((w) => /^--[a-zA-Z][\w-]*/.test(w)).map((w) => w.split("=")[0]))];
 	const unknown = help ? flags.filter((f) => !new RegExp(`(^|[\\s,])${f.replace(/[-]/g, "\\-")}(?![\\w-])`).test(help)) : [];
 	return {

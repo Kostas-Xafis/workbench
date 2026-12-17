@@ -15,6 +15,13 @@ import { toBoard, useLocalFolders } from "./folders";
 import { imageBytes } from "./images";
 import { exportFileLines, exportKind, exportLines, importExport, importSummary, localTarget, toStdout } from "./export";
 
+// The board's DeepSeek Harness runner: its own arguments, and never a board command (it also runs while this
+// computer syncs with the cloud board).
+if (Bun.argv[2] === "dsh") {
+	const { dshCommand } = await import("./dsh");
+	process.exit(await dshCommand(Bun.argv.slice(3)));
+}
+
 const { values: o, positionals: args } = (() => {
 	try {
 		return parseWb(Bun.argv.slice(2));

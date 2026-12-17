@@ -199,6 +199,13 @@ const SETUP: Defs = {
  * -w: in a git worktree of its own, on a new branch, so your own checkout isn't touched. */
 export const AGENT_COMMAND =
 	'claude -p "$WB_PROMPT" --output-format stream-json --verbose --permission-mode auto --allowedTools mcp__wb -w --session-id "$WB_SESSION" --name "$WB_TITLE"';
+/** The command a DeepSeek Harness (dsh) agent starts with, when Settings → Agents picks it. `wb dsh` is the
+ * workbench's runner for it (dsh.ts): it runs `dsh --profile headless --json`, signs in with the DeepSeek account
+ * saved in DSH, adds the board's MCP server, and turns DSH's events into what the board shows. -w: a git worktree of
+ * its own, as the Claude command's -w; --session-id: its value is the board's new session id (dsh reports the real
+ * one, and Continue replaces this flag with --resume "$WB_RESUME"). Its value, `new`, is only a placeholder for that
+ * replacement: DSH makes its own session, so the board doesn't use a session id until the agent reports one. */
+export const DSH_COMMAND = "wb dsh --session-id new -w";
 /** The defaults before it, which left an agent able to do next to nothing ("don't ask" allows only what your
  * settings list). A board that has one of them saved gets today's instead (createSettingsTable). */
 const FORMER_AGENT_COMMANDS = [
@@ -210,11 +217,16 @@ const FORMER_AGENT_COMMANDS = [
 export const AGENT_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const AGENT_MODES = ["auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
+export const AGENT_KINDS = ["claude", "dsh"] as const;
 const AGENTS: Defs = {
 	"agents.on": { about: "The board may start agents", default: false, check: bool },
+	// Which agent the board starts: Claude Code, or DeepSeek Harness through its own command.
+	"agents.kind": { about: "The agent the board starts: Claude Code or DeepSeek Harness", default: "claude", check: oneOf(...AGENT_KINDS) },
 	"agents.command": { about: "The command that starts an agent", default: AGENT_COMMAND, check: text(2000, { empty: false }) },
+	"agents.dsh-command": { about: "The command that starts a DeepSeek Harness agent", default: DSH_COMMAND, check: text(2000, { empty: false }) },
 	// '' = made from the command above (dispatch.ts resumeCommand): --resume "$WB_RESUME" for --session-id, no -w.
 	"agents.continue-command": { about: "The command that continues an agent's session ('' = made from the command)", default: "", check: text(2000) },
+	"agents.dsh-continue-command": { about: "The command that continues a DeepSeek Harness agent's session ('' = made from the command)", default: "", check: text(2000) },
 	"agents.at-once": { about: "Agents running at once, at most", default: 1, check: int(1, 10) },
 	"agents.per-day": { about: "Agents started per day, at most", default: 5, check: int(1, 200) },
 	// Whole dollars, as the Usage page counts them for the sessions the board started. 0 = no cap.
