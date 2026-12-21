@@ -149,7 +149,7 @@ async function ibAgentsLoad() {
 	const agents = await api(`/api/agents?since=${encodeURIComponent(new Date(ib.since).toISOString())}`).catch(() => ib.agents);
 	if (agents === ib.agents) return;
 	ib.agents = agents;
-	if (ibOn() && !ib.accepting) paint($(".ib-head", inboxEl), ibHeadHtml());
+	if (ibOn() && !ib.accepting) ibPaintHead();
 }
 // What waits on you in a project: asks to answer or do (Answer and Errands) and, quietly, the reviews and notices that
 // go ahead by themselves (Look). The one count behind the Inbox, the nav's rows, the phone's Projects sheet and the
@@ -177,6 +177,17 @@ function inboxCount() {
 /* ---------- Drawing ---------- */
 
 const ibKey = (k) => `<kbd class="ib-k">${esc(k)}</kbd>`;
+// Not while the project menu has the focus: drawing it again would close it under the pointer. It catches up when the
+// menu lets go.
+function ibPaintHead() {
+	const el = $(".ib-head", inboxEl);
+	if (document.activeElement?.matches("select") && el.contains(document.activeElement)) { ib.headLate = true; return; }
+	ib.headLate = false;
+	paint(el, ibHeadHtml());
+}
+inboxEl.addEventListener("focusout", (e) => {
+	if (ib.headLate && e.target.matches?.(".ib-head select")) requestAnimationFrame(() => { if (ibOn()) ibPaintHead(); });
+});
 function ibHeadHtml() {
 	// The projects with asks of yours, and the one picked even when it has none.
 	const counts = new Map();
@@ -184,13 +195,16 @@ function ibHeadHtml() {
 	if (ib.project && !counts.has(ib.project)) counts.set(ib.project, 0);
 	const order = state.projects.map((p) => p.slug);
 	const slugs = [...counts.keys()].sort((a, b) => ((order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) || a.localeCompare(b));
-	const chip = (slug, label, n) => `<button type="button" class="ib-chip" data-ib-project="${esc(slug)}" aria-pressed="${ib.project === slug}">${esc(label)}${n !== null ? `<i>${n}</i>` : ""}</button>`;
-	const chips = slugs.length > 1 || ib.project ? `<div class="ib-chips" role="group" aria-label="Project">${chip("", "All", null)}${slugs.map((s) => chip(s, projectName(s), counts.get(s))).join("")}</div>` : "";
-	// Yours or everyone's, on a board with more than one person.
+	// One menu with each project's count inside it: a row of pills is only for 2–4 fixed choices, and projects grow.
+	const opt = (slug, label, n) => `<option value="${esc(slug)}"${ib.project === slug ? " selected" : ""}>${esc(label)} (${n})</option>`;
+	const total = [...counts.values()].reduce((a, b) => a + b, 0);
+	const projects = slugs.length > 1 || ib.project
+		? `<select class="k-pick ib-proj" data-ib-project aria-label="Project">${opt("", "All projects", total)}${slugs.map((s) => opt(s, projectName(s), counts.get(s))).join("")}</select>` : "";
+	// Yours or everyone's, on a board with more than one person: two fixed choices, so two pills.
 	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
 	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Whose asks">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
 	// "Since you were away" in one line, or the morning plan after a while away (plan.js).
-	return `${planHtml()}${who}${chips}`;
+	return `${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
 }
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
@@ -284,7 +298,7 @@ function inboxRender() {
 	const lines = ibLines();
 	ib.shown = lines.filter((l) => l.item).map((l) => l.item);
 	ibKeepSelection();
-	paint($(".ib-head", inboxEl), ibHeadHtml());
+	ibPaintHead();
 	paint($(".ib-tabs", inboxEl), ibTabsHtml());
 	paint($(".ib-tools", inboxEl), ibToolsHtml());
 	const hadFocus = ibListEl.contains(document.activeElement);
@@ -452,8 +466,6 @@ inboxEl.addEventListener("click", (e) => {
 	const t = e.target;
 	const tab = t.closest("[data-ib-tab]");
 	if (tab) return ibSetTab(tab.dataset.ibTab);
-	const p = t.closest("[data-ib-project]");
-	if (p) return ibSetProject(p.dataset.ibProject);
 	const w = t.closest("[data-ib-who]");
 	if (w) return ibSetWho(w.dataset.ibWho);
 	if (t.closest("[data-ib-focus]")) return ibToggleFocus();
@@ -462,6 +474,12 @@ inboxEl.addEventListener("click", (e) => {
 	if (t.closest("[data-ib-hint-off]")) { localSet("inbox.hint", "off"); return inboxRender(); }
 	const r = t.closest(".k-row");
 	if (r && !ibSwiped) ibSelect(Number(r.dataset.id), { open: true, scroll: false });
+});
+
+inboxEl.addEventListener("change", (e) => {
+	if (ibPaneEl.contains(e.target)) return;
+	const p = e.target.closest("select[data-ib-project]");
+	if (p) ibSetProject(p.value);
 });
 
 const IB_FORWARD = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9", "d", "g", "x", "e", "o", "a", "m"]);

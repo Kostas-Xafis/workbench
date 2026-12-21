@@ -139,13 +139,14 @@ const WL_BODY = {
 	projects() {
 		const rows = state.projects.map((p) => wlRow(logo(p), esc(p.name), `<span title="${esc(p.path)}">${esc(p.path || "No folder")}</span>`));
 		const f = setup.folders;
-		const chips = f === null ? `<span class="hint">Looking for folders…</span>`
-			: f.length ? `<div class="chips">${f.map((x, i) => `<button type="button" class="chip" data-wl-add="${i}" title="Add ${esc(x.path)}"${setup.adding.has(x.path) ? " disabled" : ""}>${esc(x.name)}</button>`).join("")}</div>`
+		// One menu, however many it found: a row of pills is only for 2–4 fixed choices.
+		const pick = f === null ? `<span class="hint">Looking for folders…</span>`
+			: f.length ? `<select class="k-pick" data-wl-add aria-label="Add a project"><option value="" selected>Add a project: ${f.length} folder${f.length === 1 ? "" : "s"} found…</option>${f.map((x, i) => `<option value="${i}" title="${esc(x.path)}"${setup.adding.has(x.path) ? " disabled" : ""}>${esc(x.name)}${setup.adding.has(x.path) ? " (adding…)" : ""}</option>`).join("")}</select>`
 			: `<span class="hint">No other git repositories next to your projects or in ~/Projects. Pick a folder with “Another folder”.</span>`;
 		return `<p class="wl-lede">A project is a folder you work in, usually a git repository. Its items, reports and links sit under it down the left edge, with its git state on the board: uncommitted files, unpushed commits, branches. What an agent adds from inside the folder lands in it.</p>
 			<div class="wl-body">${wlRows(rows)}
-			<h4>${state.projects.length ? "Add more with one click" : "Git repositories that could be projects: one click puts one on the board"}</h4>
-			<div class="wl-suggest">${chips}</div>
+			<h4>${state.projects.length ? "Add more" : "Git repositories that could be projects: pick one to put it on the board"}</h4>
+			<div class="wl-suggest">${pick}</div>
 			<div class="row"><button type="button" class="ghost sm" data-wl="add-other">Another folder…</button><span class="hint">Names, logos and order can change later, in Settings → Projects.</span></div></div>`;
 	},
 	agents() {
@@ -303,21 +304,23 @@ $("#welcome-view").addEventListener("change", async (e) => {
 	renderWelcome();
 	renderSetupCard();
 });
+// Projects step: a folder picked from the menu goes on the board.
+$("#welcome-view").addEventListener("change", async (e) => {
+	const add = e.target.closest("select[data-wl-add]");
+	if (!add) return;
+	const f = setup.folders?.[Number(add.value)];
+	add.value = "";
+	if (!f || setup.adding.has(f.path)) return;
+	setup.adding.add(f.path);
+	renderWelcome();
+	try {
+		await api("/api/projects", { method: "POST", body: JSON.stringify({ path: f.path, name: f.name, slug: f.slug }) });
+		toast(`${f.name} is on the board`);
+		await afterProjectChange();
+	} catch (err) { toast(err.message); }
+	setup.adding.delete(f.path);
+});
 $("#welcome-view").addEventListener("click", async (e) => {
-	const add = e.target.closest("[data-wl-add]");
-	if (add) {
-		const f = setup.folders?.[Number(add.dataset.wlAdd)];
-		if (!f || setup.adding.has(f.path)) return;
-		setup.adding.add(f.path);
-		renderWelcome();
-		try {
-			await api("/api/projects", { method: "POST", body: JSON.stringify({ path: f.path, name: f.name, slug: f.slug }) });
-			toast(`${f.name} is on the board`);
-			await afterProjectChange();
-		} catch (err) { toast(err.message); }
-		setup.adding.delete(f.path);
-		return;
-	}
 	const b = e.target.closest("[data-wl]");
 	if (!b) return;
 	const what = b.dataset.wl;
@@ -354,12 +357,11 @@ function renderSetupCard() {
 	if (!el) return;
 	if (!setupCardShown()) return paint(el, "");
 	const n = WL_STEPS.filter((s) => wlStatus(s.key) !== "todo").length;
-	const chips = WL_STEPS.map((s) => {
-		const st = wlStatus(s.key);
-		return `<a href="#welcome/${s.key}" class="${st}" title="${esc(s.title)}: ${st === "done" ? "done" : st === "skipped" ? "skipped" : esc(wlCheck(s.key).text)}">${esc(s.short)}</a>`;
-	}).join("");
+	// The next step in words, not a pill per step (a row of pills is only for 2–4 fixed choices); the ring says how far.
+	const next = WL_STEPS.find((s) => wlStatus(s.key) === "todo");
+	const line = next ? `<a href="#welcome/${next.key}" class="setup-next" title="${esc(next.title)}: ${esc(wlCheck(next.key).text)}">Next: <b>${esc(next.title)}</b></a>` : "";
 	paint(el, `<div class="setup-card" role="region" aria-label="Finish setting up"><span class="setup-ring" aria-hidden="true">${ringSvg((n / WL_STEPS.length) * 100, 34, 4.5)}<span>${n}/${WL_STEPS.length}</span></span>
-		<b>Finish setting up</b><div class="setup-chips">${chips}</div>
+		<b>Finish setting up</b>${line}
 		<div class="tools"><button type="button" class="primary" data-setup="go">Continue</button><button type="button" class="icon-btn" data-setup="dismiss" title="Hide this checklist (Settings → About keeps it)" aria-label="Hide the checklist">${svg16('<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>')}</button></div></div>`);
 }
 document.addEventListener("click", (e) => {

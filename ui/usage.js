@@ -35,9 +35,9 @@ view.setAttribute("aria-label", "Usage");
 view.hidden = true;
 view.innerHTML = `<div class="us">
 	<div class="us-bar">
-		<select class="us-pick" data-us="project" aria-label="Project"></select>
-		<select class="us-pick" data-us="app" aria-label="App"></select>
-		<select class="us-pick" data-us="range" aria-label="Time range"></select>
+		<select class="k-pick us-pick" data-us="project" aria-label="Project"></select>
+		<select class="k-pick us-pick" data-us="app" aria-label="App"></select>
+		<select class="k-pick us-pick" data-us="range" aria-label="Time range"></select>
 		<span class="spacer"></span>
 		<div class="us-seg" data-us="metric" role="group" aria-label="Measure"></div>
 		<button type="button" class="icon-btn" data-us="refresh" title="Read new usage now" aria-label="Read new usage now"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round"><g stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></g></svg></button>
@@ -304,7 +304,7 @@ function render() {
 			<div class="us-card" data-us="heat"></div>
 		</section>
 		<section>
-			<div class="us-bd-head"><h2>Breakdown</h2><span class="spacer"></span><select class="us-pick" data-us="table-by" aria-label="Break down by"></select></div>
+			<div class="us-bd-head"><h2>Breakdown</h2><span class="spacer"></span><select class="k-pick us-pick" data-us="table-by" aria-label="Break down by"></select></div>
 			<div class="us-card us-table" data-us="table"></div>
 		</section>
 		<p class="us-foot">

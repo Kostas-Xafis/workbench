@@ -62,7 +62,7 @@ async function openProjectDlg(p) {
 	if (!isNew) return;
 	try { settings.folders = await api("/api/settings/folders"); } catch { settings.folders = []; }
 	if (!projDlg.open || currentProj) return;
-	$("#proj-suggest .chips").innerHTML = settings.folders.map((f, i) => `<button type="button" class="chip" data-folder="${i}" title="${esc(f.path)}">${esc(f.name)}</button>`).join("");
+	$("#proj-suggest select").innerHTML = `<option value="" selected>Pick one: ${settings.folders.length} found…</option>` + settings.folders.map((f, i) => `<option value="${i}" title="${esc(f.path)}">${esc(f.name)}</option>`).join("");
 	$("#proj-suggest").hidden = !settings.folders.length;
 }
 /* Where the project is on each computer (folders.ts): found by the computer, or set by hand here. */
@@ -95,8 +95,8 @@ async function saveProjPlaces(p) {
 		await api(`/api/projects/${encodeURIComponent(p.slug)}/folder`, { method: "PUT", body: JSON.stringify({ device: el.dataset.device, path }) });
 	}
 }
-$("#proj-suggest").addEventListener("click", (e) => {
-	const f = settings.folders[Number(e.target.closest("[data-folder]")?.dataset.folder)];
+$("#proj-suggest").addEventListener("change", (e) => {
+	const f = e.target.value === "" ? null : settings.folders[Number(e.target.value)];
 	if (!f) return;
 	projForm.path.value = f.path;
 	projForm.name.value = f.name;

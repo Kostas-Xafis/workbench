@@ -16,7 +16,7 @@ agEl.id = "agents-view";
 agEl.setAttribute("aria-label", "Agents");
 agEl.hidden = true;
 agEl.innerHTML = `<div class="ag-wrap">
-	<header class="ag-head"><span class="ag-counts" aria-live="polite"></span><nav class="ag-filters" aria-label="Project"></nav></header>
+	<header class="ag-head"><span class="ag-counts" aria-live="polite"></span><select class="k-pick ag-filters" aria-label="Project" hidden></select></header>
 	<div class="ag-limits" hidden></div>
 	<div class="ag-lanes">
 		<section class="ag-lane" data-lane="running" aria-label="Running now"><h2><span class="ag-dot" aria-hidden="true"></span>Running now <i></i></h2><div class="ag-list" role="listbox" aria-label="Running now"></div></section>
@@ -219,8 +219,9 @@ function agFilters() {
 	const d = ag.data;
 	const slugs = new Set(["running", "ready", "stuck"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
 	const list = state.projects.filter((p) => (slugs.has(p.slug) && inGroup(p.slug)) || p.slug === ag.project);
-	const one = (href, label, on) => `<a class="ag-filter" href="${href}"${on ? ' aria-current="true"' : ""}>${esc(label)}</a>`;
-	return [one("#agents", "All projects", !ag.project), ...list.map((p) => one(`#agents/${encodeURIComponent(p.slug)}`, p.name, ag.project === p.slug))].join("");
+	if (!list.length) return "";
+	const one = (slug, label) => `<option value="${esc(slug)}"${ag.project === slug ? " selected" : ""}>${esc(label)}</option>`;
+	return [one("", "All projects"), ...list.map((p) => one(p.slug, p.name))].join("");
 }
 
 function agRender() {
@@ -231,7 +232,9 @@ function agRender() {
 	const since = new Date(ag.since || Date.now() - 86400e3);
 	const sinceWords = ag.fromVisit && Date.now() - since.getTime() < 86400e3 - 60e3 ? `since ${when(since)}` : "in the last day";
 	paint(agEl.querySelector(".ag-counts"), esc([`${v.running.length} running`, `${v.ready.length} waiting to be merged`, v.lost.length ? `${v.lost.length} lost` : "", `${v.stuck.length} stuck`, `${v.finished.length} finished ${sinceWords}`, jobs ? `${jobs} job${jobs === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
-	paint(agEl.querySelector(".ag-filters"), agFilters());
+	const pick = agEl.querySelector(".ag-filters");
+	paint(pick, agFilters());
+	pick.hidden = !pick.options.length;
 	const lim = agEl.querySelector(".ag-limits");
 	lim.hidden = !d.limits.length;
 	paint(lim, d.limits.map((l) => `<p>${esc(l)}</p>`).join(""));
@@ -310,6 +313,10 @@ agEl.addEventListener("click", async (e) => {
 	}
 	const card = e.target.closest("[data-id][role=option]");
 	if (card && !e.target.closest("a")) agOpen(Number(card.dataset.id));
+});
+agEl.addEventListener("change", (e) => {
+	const pick = e.target.closest("select.ag-filters");
+	if (pick) go(pick.value ? `#agents/${encodeURIComponent(pick.value)}` : "#agents");
 });
 agEl.addEventListener("keydown", (e) => {
 	const card = e.target.closest?.("[role=option][data-id]");

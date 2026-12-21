@@ -113,7 +113,7 @@ function planHtml() {
 
 /* ---------- What it does ---------- */
 
-const planRepaint = () => { if (ibOn() && ib.loaded && !ib.accepting) paint($(".ib-head", inboxEl), ibHeadHtml()); };
+const planRepaint = () => { if (ibOn() && ib.loaded && !ib.accepting) ibPaintHead(); };
 // An item: beside the list when it's there (a wide window), else the reader sheet.
 function planOpenItem(id) {
 	if (ibPaneShows() && !ib.focus && ib.shown.some((i) => i.id === id)) return ibSelect(id);

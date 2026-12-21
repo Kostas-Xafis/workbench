@@ -30,7 +30,7 @@
 	.set-tabs a, .ritem { display: flex; }
 	.icon-btn { min-width: 40px; min-height: 40px; }
 	.nav-sheet .nav-warn { min-height: 40px; }
-	.sm, .ib-chip, .ag-filter, .setup-chips a, .ib-since a, .pj-head a:not(.ghost), .ruling-ref, .reset-btn, .ib-accept, .ag-more, .rd-link { position: relative; }
-	:is(.sm, .ib-chip, .ag-filter, .setup-chips a, .ib-since a, .pj-head a:not(.ghost), .ruling-ref, .reset-btn, .ib-accept, .ag-more, .rd-link)::after {
+	.sm, .ib-chip, .ib-since a, .pj-head a:not(.ghost), .ruling-ref, .reset-btn, .ib-accept, .ag-more, .rd-link { position: relative; }
+	:is(.sm, .ib-chip, .ib-since a, .pj-head a:not(.ghost), .ruling-ref, .reset-btn, .ib-accept, .ag-more, .rd-link)::after {
 		content: ""; position: absolute; top: calc(50% - 20px); bottom: calc(50% - 20px); left: min(0px, calc(50% - 20px)); right: min(0px, calc(50% - 20px)); }
 }

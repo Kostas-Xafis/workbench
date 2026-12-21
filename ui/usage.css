@@ -31,9 +31,8 @@
 /* The bar: project, app and range (dropdowns), then Cost / Tokens and Read again. It stays at the top. */
 .us-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
 	padding: var(--sp-3) 0; background: var(--bg); border-bottom: 1px solid var(--line); }
-select.us-pick { font-size: var(--fs-13); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md);
-	padding: var(--sp-1) var(--sp-2); max-width: 260px; min-width: 0; cursor: pointer; text-overflow: ellipsis; }
-select.us-pick:hover { background: var(--hover); }
+/* The dropdowns are the kit's (select.k-pick, kit.css), a little taller here, where they lead the page. */
+select.us-pick { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-2); max-width: 260px; }
 .us-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); }
 .us-seg button { border: 0; background: transparent; padding: 3px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .us-seg button:hover { color: var(--ink); }
