@@ -396,15 +396,8 @@ vaultView.addEventListener("click", async (e) => {
 	} catch (err) { toast(err.message); }
 });
 for (const ev of ["pointerdown", "keydown"]) vaultView.addEventListener(ev, touchVault);
-// Usage opens for the project you're looking at (all of them under "All projects"). It reads Claude Code's files on
-// the computer: on the cloud board, a computer that syncs with it reads them (its helper), and says so when none is online.
-$("#usage-btn").onclick = (e) => {
-	if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
-	e.preventDefault();
-	location.href = state.project ? `/usage?project=${encodeURIComponent(state.project)}` : "/usage";
-};
-// A member's device has neither (the board refuses both): no button for them.
-if (MEMBER) for (const b of ["#vault-btn", "#usage-btn"]) $(b).hidden = true;
+// A member's device has no vault (the board refuses it): no button for them. Nor Usage (usage.js).
+if (MEMBER) $("#vault-btn").hidden = true;
 $("#vault-btn").onclick = () => (location.hash === "#vault" ? goHome() : go("#vault"));
 defineView({
 	name: "vault",

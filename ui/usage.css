@@ -1,0 +1,147 @@
+/* Usage (usage.js): a bar of choices over the headline number and its chart, then totals, where it goes, when you work
+   and the breakdown, each in a card. The board's tokens (base.css) for everything but the chart's own colours below. */
+
+/* The chart's colours: series in a fixed order (a validated categorical palette, "other" neutral), token types in one
+   hue light→dark so a bar reads as parts of one thing, and the heatmap's scale. Dark follows the board's theme. */
+#usage-view {
+	--us-s1: #eb6834; --us-s2: #2a78d6; --us-s3: #1baf7a; --us-s4: #e87ba4; --us-s5: #6250d6; --us-s6: #eda100; --us-s7: #e34948; --us-s8: #008300; --us-so: #a8a49c;
+	--us-t1: #cde2fb; --us-t2: #86b6ef; --us-t3: #2a78d6; --us-t4: #104281;
+	--us-seq: #2a78d6;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #usage-view {
+		--us-s1: #d95926; --us-s2: #3987e5; --us-s3: #199e70; --us-s4: #d55181; --us-s5: #9085e9; --us-s6: #c98500; --us-s7: #e66767; --us-s8: #008300; --us-so: #6b6862;
+		--us-t1: #184f95; --us-t2: #2a78d6; --us-t3: #6da7ec; --us-t4: #cde2fb;
+		--us-seq: #5598e7;
+	}
+}
+:root[data-theme="dark"] #usage-view {
+	--us-s1: #d95926; --us-s2: #3987e5; --us-s3: #199e70; --us-s4: #d55181; --us-s5: #9085e9; --us-s6: #c98500; --us-s7: #e66767; --us-s8: #008300; --us-so: #6b6862;
+	--us-t1: #184f95; --us-t2: #2a78d6; --us-t3: #6da7ec; --us-t4: #cde2fb;
+	--us-seq: #5598e7;
+}
+
+#usage-view { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 56px; }
+.us { max-width: 1240px; font-variant-numeric: tabular-nums; }
+.us h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-13); font-weight: 600; }
+.us h2 small { margin-left: var(--sp-2); font-size: var(--fs-12); font-weight: 400; color: var(--muted); }
+.us section { margin-top: var(--sp-8); }
+.us-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-4); min-width: 0; }
+
+/* The bar: project, app and range (dropdowns), then Cost / Tokens and Read again. It stays at the top. */
+.us-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+	padding: var(--sp-3) 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+select.us-pick { font-size: var(--fs-13); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md);
+	padding: var(--sp-1) var(--sp-2); max-width: 260px; min-width: 0; cursor: pointer; text-overflow: ellipsis; }
+select.us-pick:hover { background: var(--hover); }
+.us-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); }
+.us-seg button { border: 0; background: transparent; padding: 3px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+.us-seg button:hover { color: var(--ink); }
+.us-seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.us-spin svg { animation: us-spin .9s linear infinite; }
+@keyframes us-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .us-spin svg { animation: none; } }
+
+.us-main { padding-top: var(--sp-6); transition: opacity .2s; }
+.us-main.is-loading { opacity: .55; }
+
+/* The headline number and what it's made of, beside the chart. */
+.us-hero { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: var(--sp-8); align-items: start; }
+/* The one number bigger than the type scale: it is the place's headline. */
+.us-big { font-size: 44px; font-weight: 700; letter-spacing: -.02em; line-height: 1.05; }
+.us-big-sub { margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-13); }
+.us-big-note { margin-top: 2px; color: var(--faint); font-size: var(--fs-12); }
+.us-legend { list-style: none; margin: var(--sp-6) 0 0; padding: 0; display: grid; gap: var(--sp-3); }
+.us-legend li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: var(--sp-1) 10px; align-items: baseline; }
+.us-dot { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+.us-name { font-size: var(--fs-14); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.us-name small { margin-left: var(--sp-2); color: var(--muted); font-weight: 400; font-size: var(--fs-12); }
+button.us-name { all: unset; cursor: pointer; font-size: var(--fs-14); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+button.us-name:hover { text-decoration: underline; }
+button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.us-val { font-weight: 600; }
+.us-meta { grid-column: 2 / 4; margin-top: -2px; color: var(--muted); font-size: var(--fs-12); }
+.us-more-note { margin: 0; }
+
+/* The chart. */
+.us-chart-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-bottom: var(--sp-2); }
+.us-chart-head h2 { margin: 0; }
+.us-chart { position: relative; }
+.us-chart svg { display: block; width: 100%; overflow: visible; }
+.us-chart .ax { fill: var(--faint); font-size: var(--fs-11); letter-spacing: .02em; }
+.us-chart .gl { stroke: var(--line); stroke-width: 1; opacity: .6; }
+.us-chart .base { stroke: var(--line); stroke-width: 1; }
+.us-chart .xh { stroke: var(--muted); stroke-width: 1; }
+.us-chart-legend { display: flex; flex-wrap: wrap; gap: 6px var(--sp-4); margin-top: 10px; font-size: var(--fs-12); color: var(--muted); }
+.us-chart-legend:empty { display: none; }
+.us-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.us-chart-legend i, .us-mix-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.us-tip { position: absolute; pointer-events: none; z-index: 3; min-width: 190px; display: none; padding: 9px var(--sp-3); font-size: var(--fs-13);
+	background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); }
+.us-tip-h { font-weight: 600; margin-bottom: 6px; }
+.us-tip-r { display: grid; grid-template-columns: 12px 1fr auto; gap: var(--sp-2); align-items: center; padding: 1px 0; color: var(--muted); }
+.us-tip-r i { width: 12px; height: 2.5px; border-radius: 2px; }
+.us-tip-r b { color: var(--ink); font-weight: 600; text-align: right; }
+.us-tip-tot { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+
+/* Totals: eight tiles in one card. */
+.us-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.us-tile { background: var(--card); padding: var(--sp-3) var(--sp-4); min-width: 0; }
+.us-k { color: var(--muted); font-size: var(--fs-12); }
+.us-v { margin-top: 2px; font-size: var(--fs-20); font-weight: 650; letter-spacing: -.01em; }
+.us-h { margin-top: 1px; color: var(--faint); font-size: var(--fs-12); }
+
+/* Where it goes: tokens and cost by type. */
+.us-mix { display: grid; gap: var(--sp-5); }
+.us-mix-lab { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-12); }
+.us-stack { display: flex; gap: 2px; height: 12px; }
+.us-stack div { min-width: 3px; border-radius: 3px; }
+.us-mix-legend { display: flex; flex-wrap: wrap; gap: 6px var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-13); }
+.us-mix-legend > span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.us-mix-legend b { color: var(--ink); font-weight: 600; }
+
+/* When you work: weekday × hour. */
+.us-heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 3px; max-width: 900px; }
+.us-hl { display: flex; align-items: center; color: var(--faint); font-size: var(--fs-11); }
+.us-hx { text-align: center; color: var(--faint); font-size: var(--fs-11); }
+.us-c { aspect-ratio: 1.25; border-radius: var(--r-sm); }
+.us-c:hover { outline: 2px solid var(--ink); outline-offset: -1px; }
+.us-heat-scale { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--faint); font-size: var(--fs-11); }
+.us-heat-scale i { width: 16px; height: 10px; border-radius: 3px; display: inline-block; }
+
+/* The breakdown. */
+.us-bd-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.us-bd-head h2 { margin: 0; }
+.us-table { padding: 0; overflow: hidden; }
+.us-table table { width: 100%; border-collapse: collapse; }
+.us-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: var(--fs-12); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.us-table td { padding: 10px var(--sp-3); border-top: 1px solid var(--line); vertical-align: middle; font-size: var(--fs-13); }
+.us-table tbody tr:first-child td { border-top: 0; }
+.us-table .r { text-align: right; }
+.us-rank { width: 34px; color: var(--faint); }
+.us-name-cell { max-width: 420px; }
+.us-nm { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.us-nm i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.us-nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.us-sub { margin-top: 2px; color: var(--muted); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.us-share { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
+.us-sbar { width: 80px; height: 6px; border-radius: 3px; background: var(--sunk); overflow: hidden; }
+.us-sbar i { display: block; height: 100%; background: var(--us-seq); border-radius: 3px; }
+tr.us-go { cursor: pointer; }
+tr.us-go:hover td { background: var(--hover); }
+.us-more { padding: var(--sp-3); border-top: 1px solid var(--line); }
+.us-foot { margin: var(--sp-8) 0 0; color: var(--faint); font-size: var(--fs-12); line-height: 1.6; }
+
+@media (max-width: 960px) {
+	.us-hero { grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); }
+	.us-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+	#usage-view { padding: 0 var(--sp-3) var(--sp-6); }
+	.us-big { font-size: 36px; }
+	.us-bar { gap: 6px; }
+	select.us-pick { max-width: 100%; flex: 1 1 140px; }
+	.us-narrow-hide, .us-sbar { display: none; }
+	.us-card { padding: var(--sp-3); }
+	.us-table { padding: 0; }
+}

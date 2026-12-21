@@ -1,7 +1,6 @@
 import type { Server, ServerWebSocket } from "bun";
 // Embedded when compiled (bun build --compile), plain file paths under `bun server.ts`. (bun's types call an .html import a bundle.)
 import pagePath from "../ui/index.html" with { type: "file" };
-import usagePath from "../ui/usage.html" with { type: "file" };
 import iconPath from "../ui/icon.svg" with { type: "file" };
 // Pairing a phone (devices.ts): its page, and the app icons a phone puts on its home screen.
 import pairPath from "../ui/pair.html" with { type: "file" };
@@ -195,7 +194,6 @@ export function serve({ lan = false } = {}) {
 
 	const files: Record<BoardFile, string> = {
 		page: pagePath as unknown as string,
-		usage: usagePath as unknown as string,
 		icon: iconPath,
 		pair: pairPath as unknown as string,
 		"icon-256.png": icon256Path,

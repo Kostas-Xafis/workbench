@@ -16,7 +16,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Server } from "bun";
 import pageHtml from "../../ui/index.html";
-import usageHtml from "../../ui/usage.html";
 import pairHtml from "../../ui/pair.html";
 import iconSvg from "../../ui/icon.svg" with { type: "text" };
 import icon256 from "../../src-tauri/icons/256x256.png";
@@ -158,7 +157,6 @@ export class Board extends DurableObject<Env> {
 		const files: Record<BoardFile, BodyInit> = {
 			// The page tells its scripts it's the cloud board (ui/core.js, CLOUD).
 			page: (pageHtml as unknown as string).replace(/<html\b/, '<html data-cloud="1"'),
-			usage: usageHtml as unknown as string,
 			pair: pairHtml as unknown as string,
 			icon: iconSvg,
 			"icon-256.png": icon256 as unknown as ArrayBuffer,

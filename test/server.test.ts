@@ -370,3 +370,22 @@ describe("live updates", () => {
 		expect((await fetch(`${BASE}/api/live`)).status).toBe(426);
 	});
 });
+
+describe("Usage, a place of the board's page", () => {
+	test("the page loads it, and serves its files", async () => {
+		const page = await (await fetch(`${BASE}/`)).text();
+		expect(page).toMatch(/\/ui\/usage\.js/);
+		expect(page).toMatch(/\/ui\/usage\.css/);
+		expect(page).toContain('href="#usage" data-nav="usage"');
+		expect((await fetch(`${BASE}/ui/usage.js`)).status).toBe(200);
+	});
+	test("the old page's address sends you to it, with the project and choices it named", async () => {
+		const go = async (path: string) => {
+			const r = await fetch(`${BASE}${path}`, { redirect: "manual" });
+			return [r.status, r.headers.get("location")];
+		};
+		expect(await go("/usage")).toEqual([302, `${BASE}/#usage`]);
+		expect(await go("/usage?project=demo&range=7d&metric=tokens&other=x")).toEqual([302, `${BASE}/#usage/demo?range=7d&metric=tokens`]);
+		expect(await go("/usage?project=~%2Fhome%2Fme%2Fscratch&table=day")).toEqual([302, `${BASE}/#usage/~%2Fhome%2Fme%2Fscratch?table=day`]);
+	});
+});

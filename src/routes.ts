@@ -160,7 +160,19 @@ export const PAIR_OPEN = ["/pair", "/api/pair", "/manifest.webmanifest", "/icons
 const defineRoutes = <R extends string>(routes: Bun.Serve.Routes<unknown, R>) => routes;
 
 type Check = (req: Request, srv: Server<unknown>) => boolean;
-export type BoardFile = "page" | "usage" | "icon" | "pair" | AppIcon;
+export type BoardFile = "page" | "icon" | "pair" | AppIcon;
+
+/** Where the old Usage page's address (/usage?project=…&range=…) is on the board's page: #usage/<project>?<the rest>. */
+export function usageHash(url: string): string {
+	const u = new URL(url);
+	const q = new URLSearchParams();
+	for (const k of ["app", "range", "metric", "split", "table"]) {
+		const v = u.searchParams.get(k);
+		if (v) q.set(k, v);
+	}
+	const project = u.searchParams.get("project");
+	return `${u.origin}/#usage${project ? `/${encodeURIComponent(project)}` : ""}${q.size ? `?${q}` : ""}`;
+}
 /** The app's icons, at /icons/<name>: the home screen's (any shape, and maskable for Android's), and the badge
  *  Android shows a notification by in the status bar (white on transparent). */
 export const APP_ICONS = ["icon-192.png", "icon-256.png", "icon-512.png", "maskable-192.png", "maskable-512.png", "badge-96.png"] as const;
@@ -335,11 +347,9 @@ export function boardRoutes(h: BoardHost) {
 		// What the desktop app asks to tell a running board from anything else on the port: cheap, no auth, no database.
 		"/api/ping": () => Response.json(h.ping(), { headers: { "cache-control": "no-store" } }),
 		// Claude usage, from Claude Code's transcripts on this computer (usage.ts). It shows which folders you work in,
-		// so like the vault it answers only this computer.
-		"/usage": (req, srv) =>
-			localRead(req, srv)
-				? new Response(h.file("usage"), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } })
-				: json({ error: "usage opens only on this computer (localhost)" }, 403),
+		// so like the vault it answers only this computer. It is a place of the board's page (#usage, ui/usage.js); the
+		// address of the page it used to be sends you there, with the project and choices it named.
+		"/usage": (req, srv) => (localRead(req, srv) ? Response.redirect(usageHash(req.url), 302) : json({ error: "usage opens only on this computer (localhost)" }, 403)),
 		"/api/usage": async (req, srv) => {
 			if (!localRead(req, srv)) return json({ error: "usage opens only on this computer (localhost)" }, 403);
 			try {

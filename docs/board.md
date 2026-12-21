@@ -178,7 +178,7 @@ A check is something you try on a device, so it runs one step at a time. **Run i
 
 ## Usage
 
-Usage, at the foot of the nav (`/usage`): what Claude has used, for the project you're on or all of them: cost at Claude API list prices, tokens by type, charts by project, model or app, and breakdowns by session and day. It reads Claude Code's transcripts in `~/.claude/projects` and opens only on this computer. A worktree counts with its project; other folders are under "Other folders".
+Usage, at the foot of the nav (`#usage`, a place like Jobs and Settings): what Claude has used, for the project you're on or all of them: cost at Claude API list prices, tokens by type, charts by project, model or app, and breakdowns by session and day. It reads Claude Code's transcripts in `~/.claude/projects` and opens only on this computer. A worktree counts with its project; other folders are under "Other folders". The address keeps the project, app, range and the rest, so Back, a reload or a link shows the same; the old `/usage` address sends you there.
 
 ## From the phone
 

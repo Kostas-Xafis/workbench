@@ -130,7 +130,7 @@ function navSheetFill(what) {
 	const body = what === "projects"
 		? `<div class="nav-label">Projects</div>${scopeSwitch()}<div class="nav-list">${navGroups(state.projects, on) || `<div class="nav-none">No projects here</div>`}</div>${navWarnings()}`
 		: what === "pages" ? navPages()
-		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${MEMBER ? "" : `${row('data-more="usage"', navSvg(NAV_IC.usage), "Usage")}
+		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${MEMBER ? "" : `${row('href="#usage"', navSvg(NAV_IC.usage), "Usage")}
 			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}`}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;
 	navSheet.dataset.what = what;
 	paint(navSheet, `<div class="nav-sheet-in">${body}</div>`);
@@ -146,6 +146,6 @@ $("#tabbar").addEventListener("click", (e) => {
 navSheet.addEventListener("click", (e) => {
 	if (e.target === navSheet) return navSheet.close();
 	const more = e.target.closest("[data-more]")?.dataset.more;
-	if (more) $(`#${more === "usage" ? "usage-btn" : more === "vault" ? "vault-btn" : "notify"}`).click();
+	if (more) $(`#${more === "vault" ? "vault-btn" : "notify"}`).click();
 	if (more || e.target.closest("a")) navSheet.close();
 });

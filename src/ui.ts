@@ -77,6 +77,8 @@ import trackersCss from "../ui/trackers.css" with { type: "file" };
 import trackersJs from "../ui/trackers.js" with { type: "file" };
 import updatesCss from "../ui/updates.css" with { type: "file" };
 import updatesJs from "../ui/updates.js" with { type: "file" };
+import usageCss from "../ui/usage.css" with { type: "file" };
+import usageJs from "../ui/usage.js" with { type: "file" };
 import vaultCss from "../ui/vault.css" with { type: "file" };
 import vaultJs from "../ui/vault.js" with { type: "file" };
 
@@ -153,6 +155,8 @@ export const UI: Record<string, string> = {
 	"trackers.js": trackersJs,
 	"updates.css": updatesCss,
 	"updates.js": updatesJs,
+	"usage.css": usageCss,
+	"usage.js": usageJs,
 	"vault.css": vaultCss,
 	"vault.js": vaultJs,
 };
