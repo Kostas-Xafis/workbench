@@ -90,6 +90,18 @@ function ckExpect(open) {
 const ckState = (r) => r.result === "pass" ? ckIc("tick") : r.result === "fail" ? ckIc("cross") : "";
 const ckWhy = (r) => [r.words, r.images.length ? `${r.images.length} photo${r.images.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
 
+// Never guess which picture belongs to a step. Only a caption naming it opens inline.
+function ckReferences(step) {
+	const images = ck.data.references || [];
+	if (!images.length) return "";
+	const here = (m) => step && Number(m.caption.match(/^step\s+(\d+)\b/i)?.[1]) === step;
+	const links = images.map((m, n) => `<a href="/api/images/${m.id}" data-view data-caption="${esc(m.caption)}">
+		<img loading="lazy" src="/api/images/${m.id}" alt="">${esc(m.caption || "Picture " + (n + 1))}</a>`);
+	const more = links.filter((_, n) => !here(images[n]));
+	return `<div class="ck-refs" data-view-group>${links.filter((_, n) => here(images[n])).join("")}
+		${more.length ? `<details class="fold"><summary>Reference pictures (${more.length})</summary>${more.join("")}</details>` : ""}</div>`;
+}
+
 function ckOverview() {
 	const d = ck.data, closed = d.item.status === "done" || d.item.status === "dropped" || d.item.status === "waiting";
 	const n = d.steps.length, answered = d.results.filter((r) => r.result).length, failed = ckFailed().length;
@@ -112,7 +124,7 @@ function ckOverview() {
 		const note = ckAllDone() ? `<p class="ck-note">${failed ? "Each failed step becomes a bug for an agent, with your words and photos. This check then waits on them." : "The check is marked done."}</p>` : "";
 		bar = `<footer class="ck-bar">${note}${go}${d.started ? `<button type="button" class="ck-link${ck.sure ? " sure" : ""}" data-ck-reset>${ck.sure ? "Tap again to clear every answer" : "Start over"}</button>` : ""}</footer>`;
 	}
-	return `<div class="ck-wrap">${ckTop()}<div class="ck-main"><p class="ck-intro">${esc(intro)}</p>${ckExpect(false)}<div class="ck-list">${rows}</div></div>${bar}</div>`;
+	return `<div class="ck-wrap">${ckTop()}<div class="ck-main"><p class="ck-intro">${esc(intro)}</p>${ckReferences()}${ckExpect(false)}<div class="ck-list">${rows}</div></div>${bar}</div>`;
 }
 
 function ckStep(at) {
@@ -125,7 +137,7 @@ function ckStep(at) {
 	const need = ck.need && !words.trim() && !r.images.length;
 	return `<div class="ck-wrap">${ckTop()}<div class="ck-main">
 		<div class="ck-eyebrow"><span>Step ${at + 1} of ${n}</span>${s.group ? `<span class="grp">${esc(s.group)}</span>` : ""}</div>
-		<div class="ck-step">${ckPlain(s.title)}</div>${detail}${ckExpect(last)}
+		<div class="ck-step">${ckPlain(s.title)}</div>${detail}${ckReferences(at + 1)}${ckExpect(last)}
 		<textarea class="ck-words${need ? " need" : ""}" data-ck-words rows="2" placeholder="A few words (needed if it fails)" aria-label="A few words about this step">${esc(words)}</textarea>
 		${need ? '<p class="ck-need">Say what went wrong, or add a photo.</p>' : ""}
 		<div class="ck-photos" data-view-group>${photos}<label class="ck-add">${ckIc("camera")}<span>Add photo</span><input type="file" accept="image/*" capture="environment" data-ck-photo></label><label class="ck-add ck-pick">${ckIc("image")}<span>From gallery</span><input type="file" accept="image/*" data-ck-photo></label></div>
@@ -260,7 +272,7 @@ defineView({
 
 /* ---------- Where it starts ---------- */
 
-// In the reader, a check for you lists its steps with how the latest run went on each, and Run it (or Continue)
+// In the reader, a check for you lists its steps with how the latest run went on each, and Start check (or Continue)
 // opens the run.
 const ckRunnable = (i) => i.kind === "check" && i.owner === "kostas" && (i.status === "todo" || i.status === "doing");
 document.addEventListener("click", (e) => {
@@ -296,7 +308,7 @@ hooks.readerDoc.push({
 		const done = d.results.filter((x) => x.result).length, failed = d.results.filter((x) => x.result === "fail").length;
 		const said = d.finished ? (d.outcome === "passed" ? "Last run: all passed." : `Last run: ${d.summary}.`)
 			: done ? `${done} of ${d.steps.length} done${failed ? `, ${failed} failed` : ""}. Saved: you can carry on at another device.` : "";
-		const go = ckRunnable(i) ? `<button type="button" class="ghost" data-ck-run="${esc(i.ref)}">${done && !d.finished ? `Continue at step ${ckFirstOpenOf(d) + 1}` : "Run it"}</button><span class="rd-muted">Step by step: Pass or Fail, a few words, photos. A failed step becomes a bug.</span>` : "";
-		return `<div class="ck-read"><span class="rd-label">Steps</span>${said ? `<p class="rd-muted ck-r-state">${esc(said)}</p>` : ""}<ol class="ck-r-list">${ckReaderList(d)}</ol>${go ? `<div class="rd-act-foot">${go}</div>` : ""}</div>`;
+		const go = ckRunnable(i) ? `<button type="button" class="primary" data-ck-run="${esc(i.ref)}">${done && !d.finished ? `Continue at step ${ckFirstOpenOf(d) + 1}` : "Start check"}</button><span class="rd-muted">Mark each step pass or fail. A failure creates a bug.</span>` : "";
+		return `<div class="ck-read"><span class="rd-label">Steps</span>${said ? `<p class="rd-muted ck-r-state">${esc(said)}</p>` : ""}${go ? `<div class="rd-act-foot">${go}</div>` : ""}<ol class="ck-r-list">${ckReaderList(d)}</ol></div>`;
 	},
 });

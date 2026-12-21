@@ -110,3 +110,9 @@ dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }
 	dialog.rd-sheet:not(.rd-act-tall) .rd-doc > [data-slot="action"]:has(.rd-act) { position: sticky; bottom: 0; z-index: 1; background: var(--card); margin-inline: -16px; padding: var(--sp-2) var(--sp-4) var(--sp-3);
 		border-top: 1px solid var(--line); box-shadow: 0 -8px 16px -12px rgb(0 0 0 / .25); }
 }
+
+.ib-list .k-title { font-weight: 550; font-size: var(--fs-14); }
+.ib-list .k-meta { margin-top: var(--sp-1); }
+.ib-list .k-meta strong { color: var(--ink); font-weight: 550; }
+.ib-list .k-right { flex-direction: column-reverse; gap: var(--sp-1); align-items: end; color: var(--muted); }
+.ib-images { display: inline-flex; gap: var(--sp-1); align-items: center; font-variant-numeric: tabular-nums; }

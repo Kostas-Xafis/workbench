@@ -1,7 +1,7 @@
 /* ---------- The Inbox: what waits on you, as a list beside the reader (#inbox) ---------- */
 
-// Where the board opens. Every project's asks of yours in three tabs, by what you do: Answer (decisions), Errands
-// (checks, setup and anything else of yours: done at a device or away from the desk) and Look (reviews and notices,
+// Where the board opens. Every project's asks of yours in three tabs, by what you do: Decide (decisions), Do
+// (checks, setup and anything else of yours: done at a device or away from the desk) and Review (reviews and notices,
 // which go ahead by themselves). Within a tab, what holds up agents comes first, then One at a time's order, which
 // GET /api/queue gives (queue.ts: priority 1, unblocks, the active goal, deadlines, P2 before P3, the oldest;
 // notices after the asks). Deferred items stay out, with a line at the end saying until when.
@@ -15,9 +15,9 @@
 //   GET /api/agents. After a while away it unfolds into the morning plan (plan.js draws both).
 // - While the setup guide isn't finished, its checklist sits at the top ("Finish setting up", #setup-card, setup.js).
 const IB_TABS = [
-	["answer", "Answer", "Decisions"],
-	["errands", "Errands", "Checks and setup: at a device or away from the desk"],
-	["look", "Look", "Reviews and notices: they go ahead by themselves"],
+	["answer", "Decide", "Decisions"],
+	["errands", "Do", "Checks and setup: at a device or away from the desk"],
+	["look", "Review", "Reviews and notices"],
 ];
 const IB_GIVE_BACK = "You decide, with your recommendation.";
 const ibTabOf = (i) => (i.kind === "decision" ? "answer" : i.kind === "review" || i.kind === "notice" ? "look" : "errands");
@@ -151,8 +151,8 @@ async function ibAgentsLoad() {
 	ib.agents = agents;
 	if (ibOn() && !ib.accepting) ibPaintHead();
 }
-// What waits on you in a project: asks to answer or do (Answer and Errands) and, quietly, the reviews and notices that
-// go ahead by themselves (Look). The one count behind the Inbox, the nav's rows, the phone's Projects sheet and the
+// What waits on you in a project: asks to answer or do (Decide and Do) and, quietly, the reviews and notices that
+// go ahead by themselves (Review). The one count behind the Inbox, the nav's rows, the phone's Projects sheet and the
 // project's page.
 const ibByProject = new Map();
 const inboxAsks = (slug) => ibByProject.get(slug) ?? { mine: 0, look: 0 };
@@ -209,7 +209,7 @@ function ibHeadHtml() {
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
 }
-// "Accept N recommendations", on Answer, when more than one decision in view has one; and the keys, once.
+// "Accept N recommendations", on Decide, when more than one decision in view has one; and the keys, once.
 const ibAcceptable = () => (ib.tab === "answer" ? ibTabItems("answer").filter((i) => ibRecOf(i).length) : []);
 function ibToolsHtml() {
 	const acc = ibAcceptable();
@@ -289,7 +289,10 @@ function ibEmptyHtml() {
 function ibRowHtml(line) {
 	if (!line.item) return line.html;
 	const i = line.item;
-	return row(i, { meta: ibMeta(i), right: `<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
+	const count = i.image_count;
+	const images = count ? `<span class="ib-images" aria-label="${count} pictures">${glyph("image")} ${count}</span>` : "";
+	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Test", setup: "Set up", notice: "For info" }[i.kind] || "To do";
+	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · "), right: `${images}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
 }
 
 function inboxRender() {
@@ -391,7 +394,7 @@ function ibForward(key) {
 function ibTakePrimary() {
 	const i = ib.shown.find((x) => x.id === ib.sel);
 	const p = ibPrimary(i);
-	if (!p) return toast(i?.kind === "decision" ? "Nothing is recommended: pick one with 1–9, or answer in your words (O)." : "Open it to do it: R, or Enter on a check's Run it.");
+	if (!p) return toast(i?.kind === "decision" ? "Nothing is recommended: pick one with 1–9, or answer in your words (O)." : "Press R to read the item. For a check, choose Start check.");
 	const r = ibPaneShows() ? ibPane : null;
 	if (r && r.item?.id === i.id) return p.ack ? r.ack() : r.answer(p.answer);
 	ibTake(i, p);
@@ -501,7 +504,7 @@ document.addEventListener("keydown", (e) => {
 	if (low === "f" || low === "q") return key(ibToggleFocus);
 	// In the reader, its own keys work as they do anywhere (J and K come back here through its nav).
 	if (inPane) {
-		if (k === "Enter" && !ibPane.later && !e.target.closest("button, a, label, input, select, textarea")) return key(ibTakePrimary);
+		if (k === "Enter" && !ibPane.later && !e.target.closest("button, a, label, input, select, textarea, summary")) return key(ibTakePrimary);
 		return;
 	}
 	// The reader beside the list is asking something of its own (Later's days, Give back's words): the keys go to it, so

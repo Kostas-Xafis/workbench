@@ -1,7 +1,7 @@
 /* ---------- The reader: one item as a document ---------- */
 
 // createReader(host) shows an item in `host` as something to read: a line of context, the title, the brief with its
-// pictures, what it asks of you (choices, No objections / Object…, a check's steps), the agent's run, the history
+// pictures, what it asks of you (choices, No objections / Request changes…, a check's steps), the agent's run, the history
 // as a thread and one reply box; its properties in a narrow column beside it, each changed in place. Nothing waits
 // for a Save: an answer goes at once, a property when it's changed, the title and brief when you leave them.
 // It doesn't care where it's shown: today the sheet below opens it over the board (openItemById), and it can sit
@@ -18,7 +18,7 @@ const RD_SYSTEM = new Set(["workbench", "board"]);
 const RD_SHOWN_NOTES = 8;
 const RD_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const rdTyping = (a = document.activeElement) => !!a && (a.isContentEditable || a.matches?.("textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=file])"));
-const rdName = () => setting("name") || "Kostas";
+const rdName = () => setting("name") || "Konstantinos";
 const rdKey = (k) => `<kbd class="rd-k">${esc(k)}</kbd>`;
 /** A property: its label above its value. */
 const readerProp = (label, value, cls = "") => `<div class="rd-prop${cls ? ` ${cls}` : ""}"><span class="rd-label">${label}</span>${value}</div>`;
@@ -39,6 +39,46 @@ const asDataUrl = (file) => new Promise((ok, no) => {
 const uploadImage = async (itemId, file, caption = "") =>
 	api(`/api/items/${itemId}/images`, { method: "POST", body: JSON.stringify({ data: await asDataUrl(file), caption }) });
 
+// Pull an explicit request forward, even in older briefs that put it after the background.
+// A preview is always a quote from the brief. The full markdown stays intact for reading and editing.
+function rdFocus(i) {
+	const body = i.body?.trim() || "";
+	const label = {
+		decision: askMany(i) ? "Choose any that apply" : optionsOf(i).length ? "Choose one" : "Give your answer",
+		review: "What to review", check: "What to test", setup: "What to do", notice: "What changed",
+	}[i.kind];
+	if (!label || !askOpen(i) || !body) return null;
+	const lines = body.split(/\r?\n/);
+	let fenced = false, first = -1, at = -1, request = "";
+	for (const [n, line] of lines.entries()) {
+		if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+		if (fenced || !line.trim() || /^(?:\s|>|[-*] |\d+[.)] |!\[)/.test(line)) continue;
+		const match = line.match(/^(?:#{1,6} +)?(\*\*)?(what (?:i need from you|to (?:judge|review|decide|check|test|do)|changed)|your (?:task|call|decision)|to judge|question|decide)([.:?]?)(\*\*)?[.:]?\s*(.*)$/i);
+		if (match && (match[3] || match[4])) {
+			if (!match[5]) continue;
+			if (/^what changed$/i.test(match[2]) && i.kind !== "notice") {
+				if (first < 0) first = n;
+				continue;
+			}
+			// “**Decide: Is it clear?**” and “**What to judge** Is it clear?”.
+			request = match[1] && !match[4] ? match[5].replace("**", "") : match[5];
+			at = n;
+			break;
+		}
+		if (first < 0 && !line.startsWith("#")) first = n;
+	}
+	if (at < 0) at = first;
+	const lead = (request || lines[at] || "").trim();
+	const text = lead.length <= 280 ? lead : lead.slice(0, 277).replace(/\s+\S*$/, "") + "…";
+	// Keep setup instructions in view. A check has its own interactive list below.
+	const fold = i.kind !== "setup" && (body.length > 420 || lines.length > 7 || i.kind === "check" && /^\d+[.)] /m.test(body));
+	if (!fold && text && text === lead) {
+		if (request || at === 0) lines.splice(at, 1);
+		else return { label, text: "", fold, rest: body };
+	}
+	return { label, text, fold, rest: lines.join("\n").trim() };
+}
+
 /* The thread: notes become entries, oldest first. A field change is a grey line, and changes in a row fold into one
    ("4 changes"); your answer, which the board writes as a field change, reads as what you said. */
 function rdThread(notes) {
@@ -57,7 +97,94 @@ function rdThread(notes) {
 	return out;
 }
 const rdTime = (at) => `<time title="${esc(at)} UTC">${esc(ago(at))}</time>`;
-function rdEntry(e) {
+// Store the position in the ordinary note so the CLI and agents can read it too.
+// The link only resolves against the current item's attachments.
+function rdSpot(text, images) {
+	const match = text.match(/^(?:Objection: )?\[Image #(\d+), (\d{1,3})% from left, (\d{1,3})% from top\] /);
+	if (!match || +match[2] > 100 || +match[3] > 100 || !images?.some((m) => m.id === +match[1])) return null;
+	return { id: +match[1], x: +match[2], y: +match[3], text: text.slice(match[0].length), objection: text.startsWith("Objection:") };
+}
+
+function rdMark(r, m, x, y) {
+	const i = r.item;
+	const read = x !== undefined;
+	const canObject = () => !GUEST && askOpen(r.item) && ["review", "notice"].includes(r.item.kind);
+	const dlg = document.createElement("dialog");
+	dlg.className = "rd-mark";
+	dlg.setAttribute("aria-label", read ? "Marked spot" : "Mark a spot");
+	dlg.innerHTML = `<header><strong>${read ? "Marked spot" : "Mark a spot"}</strong>
+		<button class="ghost" data-zoom aria-pressed="false">Zoom in</button>
+		<button class="ghost" data-close>${read ? "Close" : "Cancel"}</button></header>
+		<div class="rd-canvas"><div class="rd-photo"><img src="/api/images/${m.id}" alt="${esc(m.caption)}" draggable="false">
+			<span hidden></span></div></div>
+		${read ? `<p>${esc(m.caption)}</p>` : `<p>Tap a spot or use the arrow keys. Add a note to keep the item open.${canObject() ? " Request changes to send it back to the agent." : ""}</p>
+		<textarea rows="2" placeholder="What should change here?" aria-label="Feedback"></textarea>
+		<p class="rd-err" role="alert"></p>
+		<footer><button class="${canObject() ? "ghost" : "primary"}" data-note disabled>Add note</button>
+			${canObject() ? '<button class="primary" data-change disabled>Request changes</button>' : ""}</footer>`}`;
+	const photo = $(".rd-photo", dlg), pin = $("span", photo), img = $("img", photo);
+	const field = $("textarea", dlg), zoom = $("[data-zoom]", dlg);
+	const update = () => {
+		if (x !== undefined) {
+			pin.hidden = false;
+			pin.style.left = x + "%";
+			pin.style.top = y + "%";
+		}
+		for (const b of dlg.querySelectorAll("footer button")) b.disabled = pin.hidden || !field.value.trim();
+	};
+	const move = (a, b) => {
+		const pct = (n) => Math.max(0, Math.min(100, Math.round(n)));
+		x = pct(a); y = pct(b);
+		update();
+	};
+	if (field) {
+		photo.tabIndex = 0;
+		photo.setAttribute("aria-label", "Place marker with arrow keys");
+		photo.onclick = (e) => {
+			if (!img.naturalWidth) return;
+			const rect = img.getBoundingClientRect();
+			move(100 * (e.clientX - rect.left) / rect.width, 100 * (e.clientY - rect.top) / rect.height);
+		};
+		photo.onkeydown = (e) => {
+			const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+			if (!step) return;
+			e.preventDefault();
+			move((x ?? 50) + step[0], (y ?? 50) + step[1]);
+			pin.scrollIntoView({ block: "nearest", inline: "nearest" });
+		};
+		field.oninput = update;
+		$("footer", dlg).onclick = async (e) => {
+			const b = e.target.closest("button");
+			if (!b || b.disabled || r.busy) return;
+			const change = b.hasAttribute("data-change");
+			const err = $(".rd-err", dlg);
+			if (r.item?.id !== i.id || !r.item.images?.some((p) => p.id === m.id) || (change && !canObject())) {
+				err.textContent = "The item changed. Copy your feedback and reopen it.";
+				return;
+			}
+			const text = `[Image #${m.id}, ${x}% from left, ${y}% from top] ${field.value.trim()}`;
+			dlg.inert = true;
+			const sent = await (change ? r.object(text) : r.note(text));
+			dlg.inert = false;
+			if (!sent || r.err) { err.textContent = r.err || "Try again."; return; }
+			dlg.close();
+			if (!change) toast("Note added");
+		};
+	}
+	zoom.onclick = () => {
+		const big = dlg.classList.toggle("zoomed");
+		zoom.setAttribute("aria-pressed", String(big));
+		zoom.textContent = big ? "Fit image" : "Zoom in";
+		if (!pin.hidden) pin.scrollIntoView({ block: "center", inline: "center" });
+	};
+	$("[data-close]", dlg).onclick = () => dlg.close();
+	dlg.onclose = () => dlg.remove();
+	update();
+	document.body.append(dlg);
+	dlg.showModal();
+}
+
+function rdEntry(e, images) {
 	if (e.type === "changes") {
 		// Someone else's change says who made it.
 		const line = (n) => `<div class="rd-change">${rdPerson(n.author) ? `${esc(n.author)}: ` : ""}${esc(n.text)} <span class="rd-dot">·</span> ${rdTime(n.at)}</div>`;
@@ -65,7 +192,10 @@ function rdEntry(e) {
 		return `<details class="rd-changes"><summary>${e.notes.length} changes <span class="rd-dot">·</span> ${rdTime(e.notes.at(-1).at)}</summary>${e.notes.map(line).join("")}</details>`;
 	}
 	const n = e.note;
-	const text = n.text.includes("\n") ? `<div class="rd-md">${md(n.text)}</div>` : `<div class="rd-line">${esc(n.text)}</div>`;
+	const spot = rdSpot(n.text, images);
+	const message = spot?.text ?? n.text;
+	const link = spot ? `<button type="button" class="rd-link rd-spot" data-rd-pin="${spot.id}" data-x="${spot.x}" data-y="${spot.y}">${glyph("image")}${spot.objection ? "Change requested · " : ""}View marked spot</button>` : "";
+	const text = link + (message.includes("\n") ? `<div class="rd-md">${md(message)}</div>` : `<div class="rd-line">${esc(message)}</div>`);
 	return `<div class="rd-note${e.type === "mine" ? " mine" : ""}"><div class="rd-who"><b>${esc(rdAuthor(n.author))}</b> ${rdTime(n.at)}</div>${text}</div>`;
 }
 
@@ -117,7 +247,7 @@ const RD_PROPS = [
 function createReader(host, opts = {}) {
 	const r = {
 		host, item: null, compose: false, draft: null, full: null, pending: [], drafts: new Map(), resume: new Set(), toAgent: new Set(),
-		briefEdit: false, later: false, mode: "", allNotes: false, ownerPicked: false, err: "", propsOpen: false,
+		briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, ownerPicked: false, err: "", propsOpen: false,
 	};
 	host.classList.add("rd");
 	host.innerHTML = `<div class="rd-bar">
@@ -128,8 +258,9 @@ function createReader(host, opts = {}) {
 		<div class="rd-scroll" tabindex="-1">
 			<div class="rd-cols">
 				<article class="rd-doc">
-					<div data-part="ctx"></div><div data-part="runtop"></div><div data-part="title"></div><div data-slot="lead"></div>
-					<div data-part="brief"></div><div data-part="images"></div><div data-slot="action"></div><div data-part="quiet"></div>
+					<div data-part="ctx"></div><div data-part="runtop"></div><div data-part="title"></div>
+					<div data-part="focus"></div><div data-part="gallery"></div>
+					<div data-part="brief"></div><div data-part="images"></div><div data-slot="lead"></div><div data-slot="action"></div><div data-part="quiet"></div>
 					<div data-part="runend"></div><div data-part="thread"></div><div data-part="reply"></div><div data-part="err"></div>
 				</article>
 				<aside class="rd-side" aria-label="Properties">
@@ -188,6 +319,7 @@ function createReader(host, opts = {}) {
 		// Which item it shows, for live updates (live.js: who else has it open).
 		host.dataset.item = !r.compose && item.id ? String(item.id) : "";
 		host.classList.toggle("rd-composing", r.compose);
+		if (!item.images?.length) r.manage = false;
 		host.classList.toggle("rd-props-open", r.propsOpen);
 		const run = !r.compose && typeof runPanel === "function" ? runPanel(item) : "";
 		const live = !!run && typeof runLive === "function" && runLive(item);
@@ -196,7 +328,10 @@ function createReader(host, opts = {}) {
 		part("runtop", live ? run : "", wireRun);
 		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs doing?" aria-label="Title">${esc(item.title)}</textarea>`);
 		slot("lead", r.compose ? [] : hooks.readerDoc.filter((s) => s.slot === "lead"));
-		part("brief", briefHtml(item));
+		const focus = !r.compose && !r.briefEdit && rdFocus(item);
+		part("focus", focus ? `<section class="rd-focus"><h2>${focus.label}</h2>${focus.text ? `<div class="rd-md">${md(focus.text)}</div>` : ""}</section>` : "");
+		part("gallery", !r.compose && !r.manage ? galleryHtml(item) : "");
+		part("brief", briefHtml(item, focus));
 		part("images", imagesHtml(item));
 		slot("action", r.compose ? [] : [RD_ACTION, ...hooks.readerDoc.filter((s) => s.slot === "action")]);
 		part("quiet", quietHtml(item));
@@ -223,18 +358,49 @@ function createReader(host, opts = {}) {
 		const text = liveHere(i.id);
 		return `<span class="rd-here" data-here="${i.id}"${text ? "" : " hidden"}>${esc(text)}</span>`;
 	}
-	function briefHtml(i) {
+	function briefHtml(i, focus) {
 		if (r.compose || r.briefEdit) {
 			const hint = r.compose ? "Markdown. Paste or drop pictures anywhere here." : `${rdKey("Ctrl")} ${rdKey("Enter")} or click away to save · ${rdKey("Esc")} to put it back`;
 			return `<textarea class="rd-brief-edit" data-rd-brief data-keep="brief-${i.id ?? "new"}" placeholder="Steps, context, links (markdown)" aria-label="Details">${esc(i.body ?? "")}</textarea>
 				<div class="rd-tools"><span class="rd-muted${r.compose ? "" : " rd-keyhint"}">${hint}</span><span class="spacer"></span><button type="button" class="rd-link" data-rd-add-image>Add image</button></div>`;
 		}
 		if (i.body === undefined) return `<div class="rd-brief rd-muted">Loading the details…</div>`;
-		const body = i.body.trim() ? `<div class="rd-brief rd-md">${md(i.body)}</div>` : `<div class="rd-brief rd-muted">No details.</div>`;
-		return `${body}<div class="rd-tools"><button type="button" class="rd-link" data-rd-edit-brief>Edit ${rdKey("E")}</button><button type="button" class="rd-link" data-rd-add-image>Add image</button></div>`;
+		const source = focus ? focus.rest : i.body.trim();
+		let body = source ? `<div class="rd-brief rd-md">${md(source)}</div>` : focus ? "" : '<div class="rd-brief rd-muted">No details.</div>';
+		if (focus?.fold) body = `<details class="rd-details fold"><summary>Full brief <span>${source.split(/\s+/).length} words</span></summary>${body}</details>`;
+		return `<div class="rd-detail-row">${body}<div class="rd-tools"><button type="button" class="rd-link" data-rd-edit-brief>Edit ${rdKey("E")}</button><button type="button" class="rd-link" data-rd-add-image>Add image</button>${i.images?.length ? `<button type="button" class="rd-link" data-rd-manage>${r.manage ? "View images" : "Edit images"}</button>` : ""}</div></div>`;
+	}
+	function galleryHtml(i) {
+		const pics = i.images || [];
+		if (!pics.length) return i.image_count && i.loading ? '<p class="rd-muted">Loading pictures…</p>' : "";
+		const many = pics.length > 1;
+		const at = Math.max(0, pics.findIndex((m) => m.id === r.picture));
+		const pair = many && r.compare;
+		const shown = pair ? [at, (at + 1) % pics.length] : [at];
+		const picker = many ? `<select class="k-pick" data-rd-picture aria-label="Picture">${pics.map((m, n) =>
+			`<option value="${m.id}"${n === at ? " selected" : ""}>${n + 1} of ${pics.length}${m.caption ? " · " + esc(m.caption) : ""}</option>`).join("")}</select>` : "";
+		const figure = (n) => {
+			const m = pics[n];
+			return `<figure>
+				<a href="/api/images/${m.id}" data-rd-enlarge="${n}" target="_blank" rel="noreferrer" aria-label="Enlarge picture ${n + 1}">
+					<img src="/api/images/${m.id}" alt="${esc(m.caption || "Picture " + (n + 1))}">
+				</a>
+				<figcaption>${pair ? `<b>${n + 1}</b>` : ""}${esc(m.caption)}
+					<div class="rd-picture-tools">
+						<button type="button" class="rd-link" data-rd-enlarge="${n}">Enlarge</button>
+						<button type="button" class="rd-link" data-rd-pin="${m.id}" aria-label="Mark a spot on picture ${n + 1}">Mark a spot</button>
+					</div>
+				</figcaption></figure>`;
+		};
+		return `<section class="rd-gallery" aria-label="Pictures">
+			${many ? `<div class="rd-gallery-nav">
+				<button type="button" data-rd-step="-1" aria-label="Previous picture">‹</button>${picker}
+				<button type="button" data-rd-step="1" aria-label="Next picture">›</button>
+				<button type="button" data-rd-compare aria-pressed="${!!pair}">${pair ? "Single view" : "Compare"}</button></div>` : ""}
+			<div class="rd-frames${shown.some((n) => pics[n].width > pics[n].height) ? " wide" : ""}" aria-live="polite">${shown.map(figure).join("")}</div></section>`;
 	}
 	function imagesHtml(i) {
-		const saved = (i.images || []).map((m) => `<figure><a href="/api/images/${m.id}" target="_blank" rel="noreferrer" title="View full size" data-view><img src="/api/images/${m.id}" alt="${esc(m.caption)}"${m.width && m.height ? ` width="${m.width}" height="${m.height}"` : ""}></a>
+		const saved = (r.manage ? i.images || [] : []).map((m) => `<figure><a href="/api/images/${m.id}" target="_blank" rel="noreferrer" title="View full size" data-view><img src="/api/images/${m.id}" alt="${esc(m.caption)}"${m.width && m.height ? ` width="${m.width}" height="${m.height}"` : ""}></a>
 			<figcaption><input class="cap" data-cap="${m.id}" value="${esc(m.caption)}" placeholder="Add a caption" aria-label="Caption"><button type="button" class="rd-link" data-rd-unimage="${m.id}">Remove</button></figcaption></figure>`);
 		const pending = r.pending.map((p, n) => `<figure class="${p.busy ? "pending" : ""}"><a href="${p.url}" target="_blank" rel="noreferrer" data-view><img src="${p.url}" alt=""></a>
 			<figcaption><input class="cap" data-pending="${n}" value="${esc(p.caption)}" placeholder="Add a caption" aria-label="Caption">${p.busy ? "" : `<button type="button" class="rd-link" data-rd-unpend="${n}">Remove</button>`}</figcaption></figure>`);
@@ -249,7 +415,7 @@ function createReader(host, opts = {}) {
 			<button type="button" class="rd-q" data-rd-later="next week">Next week ${rdKey("W")}</button><label class="rd-q">Another day <input type="date" data-rd-later-date min="${rdLocalDate(new Date(Date.now() + 86400e3))}"></label>
 			<button type="button" class="rd-link" data-rd-later-off>Cancel</button></div>`;
 		const yours = i.owner === "kostas";
-		return `<div class="rd-quiet">${b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Drop it: nobody does it")}${yours ? b("later", "Later", "D", "Out of the queue until a day you pick; it still waits on you") : ""}${yours ? b("giveback", "Give back", "G", "Back to the agent: it decides") : ""}</div>`;
+		return `<div class="rd-quiet">${yours && ASK_KINDS.includes(i.kind) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Drop it: nobody does it")}${yours ? b("later", "Later", "D", "Out of the queue until a day you pick; it still waits on you") : ""}${yours ? b("giveback", "Give back", "G", "Back to the agent: it decides") : ""}</div>`;
 	}
 	function threadHtml(i) {
 		if (!i.id) return "";
@@ -257,13 +423,13 @@ function createReader(host, opts = {}) {
 		const all = rdThread(i.notes);
 		if (!all.length) return "";
 		const hidden = r.allNotes ? 0 : Math.max(0, all.length - RD_SHOWN_NOTES);
-		return `<h2 class="rd-h">History</h2><div class="rd-thread">${hidden ? `<button type="button" class="rd-link rd-earlier" data-rd-earlier>Show ${hidden} earlier</button>` : ""}${all.slice(hidden).map(rdEntry).join("")}</div>`;
+		return `<h2 class="rd-h">History</h2><div class="rd-thread">${hidden ? `<button type="button" class="rd-link rd-earlier" data-rd-earlier>Show ${hidden} earlier</button>` : ""}${all.slice(hidden).map((e) => rdEntry(e, i.images)).join("")}</div>`;
 	}
 	// The one reply box. On an ask it answers (a decision) or objects (a review, a notice); otherwise it adds a note.
 	const defaultMode = (i) => (askOpen(i) && i.kind === "decision" ? "answer" : askOpen(i) && (i.kind === "review" || i.kind === "notice") ? "object" : "note");
 	const RD_MODES = {
 		answer: { ph: "Answer in your own words…", send: "Answer" },
-		object: { ph: "Object: what you'd rather have. It goes back to the agent…", send: "Object" },
+		object: { ph: "What should the agent change?", send: "Request changes" },
 		note: { ph: "Add a note…", send: "Add note" },
 	// A note with "send to the agent" ticked: the agent's session goes on with it (ui/dispatch.js continueAgent).
 	agent: { ph: "Tell the agent… It carries on in the same session, with what it knows", send: "Send to the agent" },
@@ -279,7 +445,7 @@ function createReader(host, opts = {}) {
 		const t = $("[data-rd-reply]", host);
 		if (t) { t.placeholder = m.ph; t.setAttribute("aria-label", m.send); }
 		const swap = mode === "giveback" ? `<button type="button" class="rd-link" data-rd-mode="">Cancel</button>`
-			: def !== "note" ? `<button type="button" class="rd-link" data-rd-mode="${mode === "note" ? "" : "note"}">${mode === "note" ? (def === "answer" ? "Answer instead" : "Object instead") : "Add a note instead"}</button>` : "";
+			: def !== "note" ? `<button type="button" class="rd-link" data-rd-mode="${mode === "note" ? "" : "note"}">${mode === "note" ? (def === "answer" ? "Answer instead" : "Request changes instead") : "Add a note instead"}</button>` : "";
 		// The tick and the button go together, on the right, even when the line wraps.
 		return `<div class="rd-reply-foot"><span class="rd-muted rd-keyhint">${rdKey("Enter")} ${esc(m.send.toLowerCase())} · ${rdKey("Shift")} ${rdKey("Enter")} new line</span>${swap}
 			<span class="rd-reply-go">${mode === "answer" || mode === "object" ? resumeHtml(i) : mode === "note" ? agentTickHtml(i) : ""}<button type="button" class="${toAgent ? "primary" : "ghost"} sm" data-rd-reply-send>${esc(m.send)}</button></span></div>`;
@@ -301,7 +467,7 @@ function createReader(host, opts = {}) {
 	r.resumeHtml = resumeHtml;
 
 	/* The action area: what the item asks of you. Decisions: the choices (1–9), the recommended one marked; ticks and
-	   one Answer when several can be picked. Reviews and notices: No objections / Got it, and Object…. */
+	   one Answer when several can be picked. Reviews and notices: No objections / Got it, and Request changes…. */
 	const RD_ACTION = {
 		html(i) {
 			if (!i.id || !ASK_KINDS.includes(i.kind)) return "";
@@ -310,7 +476,7 @@ function createReader(host, opts = {}) {
 			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : "Your answer"}</span><div>${esc(i.answer)}</div>${i.kind === "decision" ? `<button type="button" class="rd-link rd-reopen" data-rd-reopen title="Open the decision again and pick another answer">Change answer</button>` : ""}</div>` : "";
 			if (i.kind !== "decision") {
 				return `<div class="rd-act"><div class="rd-acts"><button type="button" class="rd-choice rd-ok" data-rd-ack>${i.kind === "review" ? "No objections" : "Got it"} ${rdKey("A")}</button>
-					<button type="button" class="rd-choice rd-no" data-rd-object>Object… ${rdKey("O")}</button></div>${resumeHtml(i) ? `<div class="rd-act-foot">${resumeHtml(i)}</div>` : ""}</div>`;
+					<button type="button" class="rd-choice rd-no" data-rd-object>Request changes… ${rdKey("O")}</button></div>${resumeHtml(i) ? `<div class="rd-act-foot">${resumeHtml(i)}</div>` : ""}</div>`;
 			}
 			const options = optionsOf(i);
 			// The agent's pick: its recommended options, else one whose words say "(recommended)".
@@ -318,7 +484,7 @@ function createReader(host, opts = {}) {
 			if (!options.length) return `<div class="rd-act"><button type="button" class="rd-link" data-rd-own>Answer in your own words ${rdKey("O")}</button></div>`;
 			if (askMany(i)) {
 				const ticked = askTicked(i);
-				return `<div class="rd-act"><div class="rd-label">Pick any</div><div class="rd-choices">${options.map((o, n) => `<label class="rd-choice rd-pick${ticked.has(o) ? " on" : ""}${rec.includes(o) ? " rec" : ""}">
+				return `<div class="rd-act"><div class="rd-choices">${options.map((o, n) => `<label class="rd-choice rd-pick${ticked.has(o) ? " on" : ""}${rec.includes(o) ? " rec" : ""}">
 					<input type="checkbox" data-rd-tick value="${esc(o)}"${ticked.has(o) ? " checked" : ""}>${n < 9 ? rdKey(n + 1) : ""}<span>${esc(o)}</span>${rec.includes(o) && !/\(recommended\)/i.test(o) ? `<small>recommended</small>` : ""}</label>`).join("")}</div>
 					<div class="rd-act-foot"><button type="button" class="ghost" data-rd-send-picks>${ticked.size ? `Answer with ${ticked.size}` : "Answer: none of them"}</button>${resumeHtml(i)}
 					<button type="button" class="rd-link" data-rd-own>Or answer in your own words ${rdKey("O")}</button></div></div>`;
@@ -337,7 +503,7 @@ function createReader(host, opts = {}) {
 		r.item = item;
 		r.full = item.loading ? null : item;
 		if (!same) {
-			Object.assign(r, { briefEdit: false, later: false, mode: "", allNotes: false, err: "" });
+			Object.assign(r, { briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, err: "" });
 			r.render();
 			const reply = $("[data-rd-reply]", host);
 			if (reply) reply.value = r.drafts.get(item.id) ?? "";
@@ -394,7 +560,7 @@ function createReader(host, opts = {}) {
 	/** A new item: the same reader with the title and brief open, a few properties, and Create. */
 	r.composeNew = (draft) => {
 		leaveItem();
-		Object.assign(r, { item: null, full: null, compose: true, draft: { title: "", body: "", options: "[]", ...draft }, ownerPicked: false, briefEdit: false, later: false, err: "" });
+		Object.assign(r, { item: null, full: null, compose: true, draft: { title: "", body: "", options: "[]", ...draft }, ownerPicked: false, briefEdit: false, manage: false, picture: null, compare: false, later: false, err: "" });
 		r.render();
 		scroller.scrollTop = 0;
 		setTimeout(() => $("[data-rd-title]", host)?.focus(), 0);
@@ -506,7 +672,7 @@ function createReader(host, opts = {}) {
 		batch.forEach((p) => URL.revokeObjectURL(p.url));
 		if (r.item?.id !== id) return;
 		r.pending = r.pending.filter((p) => !batch.includes(p));
-		if (last) { r.take(last); loadItems(); } else r.render();
+		if (last) { r.picture = last.images.at(-1)?.id; r.manage = false; r.take(last); loadItems(); } else r.render();
 	}
 
 	/* The title and the brief, edited in place. */
@@ -590,6 +756,27 @@ function createReader(host, opts = {}) {
 		const mode = q("[data-rd-mode]");
 		if (mode) return replyIn(mode.dataset.rdMode);
 		if (q("[data-rd-reply-send]")) return sendReply();
+		if (q("[data-rd-manage]")) { r.manage = !r.manage; return r.render(); }
+		const enlarge = q("[data-rd-enlarge]");
+		if (enlarge && (!enlarge.href || !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey))) {
+			e.preventDefault();
+			return viewImages(r.item.images.map((m) => ({ src: `/api/images/${m.id}`, caption: m.caption })), Number(enlarge.dataset.rdEnlarge));
+		}
+		const step = q("[data-rd-step]");
+		if (step || q("[data-rd-compare]")) {
+			const pics = r.item.images;
+			const at = Math.max(0, pics.findIndex((m) => m.id === r.picture));
+			if (step) r.picture = pics[(at + Number(step.dataset.rdStep) + pics.length) % pics.length].id;
+			else r.compare = !r.compare;
+			r.render();
+			return $(step ? `[data-rd-step="${step.dataset.rdStep}"]` : "[data-rd-compare]", host)?.focus({ preventScroll: true });
+		}
+		const mark = q("[data-rd-pin]");
+		if (mark) {
+			const m = r.item.images.find((x) => x.id === Number(mark.dataset.rdPin));
+			if (m) rdMark(r, m, mark.dataset.x, mark.dataset.y);
+			return;
+		}
 		if (q("[data-rd-edit-brief]")) return editBrief(true);
 		if (q("[data-rd-add-image]")) return fileInput.click();
 		if (q("[data-rd-earlier]")) { r.allNotes = true; return r.render(); }
@@ -602,6 +789,12 @@ function createReader(host, opts = {}) {
 	});
 	host.addEventListener("change", (e) => {
 		const t = e.target;
+		if (t.matches("[data-rd-picture]")) {
+			r.picture = Number(t.value);
+			t.blur();
+			r.render();
+			return $("[data-rd-picture]", host)?.focus({ preventScroll: true });
+		}
 		if (t.matches("[data-rd-tick]")) { askTick(r.item, t.value, t.checked); return r.render(); }
 		if (t.matches("[data-rd-to-agent]")) {
 			const id = r.item?.id;

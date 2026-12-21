@@ -27,17 +27,17 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
   - **Unblock first:** up to three asks whose answer lets the most agent work go on, with **Accept** for the recommendation (or **No objections**), else **Open**.
   - **Start next:** the first item of each project's Next up that an agent could start, as many as the limits leave room for. **Start these N** starts them one after another, each with its own model, effort and mode, and says how many started and why the rest didn't. Only where the board starts agents from (as Run); a project on autopilot is left out.
   - **Done for now** folds it back to one line until the next time away; the arrow at the end of the line unfolds it. Kept per browser.
-- **Projects:** **All**, then a chip for each project with asks for you (`#inbox/<slug>`).
+- Choose **All projects** or a project in the dropdown (`#inbox/<slug>`).
 - **Three tabs**, each with its count:
-  - **Answer:** decisions.
-  - **Errands:** checks, setup, and anything else of yours done at a device or away from the desk.
-  - **Look:** reviews and notices, which go ahead by themselves. Each row says when ("goes ahead on Thu", "closes tomorrow"), or "waits for you" with no default and no date.
+  - **Decide** lists decisions.
+  - **Do** lists checks, setup and other tasks for you.
+  - **Review** groups reviews and notices. Each row says when ("goes ahead on Thu", "closes tomorrow"), or "waits for you" with no default and no date.
 - **The order:** first **Holds up agents** (what an agent's waiting item waits on: "unblocks N"). Then priority 1, what unblocks the most, the active goal's items, deadlines in the next three days, P2 before P3, the oldest, with similar asks together. Notices come last. Deferred items aren't listed; a quiet line says how many and until when.
-- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. Its age is on the right. Rows have no buttons: you answer in the item.
+- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. Rows have no buttons: you answer in the item.
 - **The reader beside it:** wider than 1100 px the selected item shows beside the list; narrower, a row opens it as a sheet. Whatever you do there, the selection moves on to the next item.
 - **Keys:** J/K or ↓/↑ move; 1–9 pick a choice; Enter takes the recommended answer (or No objections, Got it) when you're not typing; D later, G give back, X drop, E edit the brief, R read, O your own words, M done; `/` searches. Settings → About lists them all.
 - **Focus mode** (F or Q; `#queue`): the list goes and one item fills the width, with "12 cleared · 30 to go" and a thin bar. F again, or **Show the list**, brings the list back.
-- **Accept N recommendations:** on Answer, when more than one decision in view has a recommended choice, one quiet button answers each with it, after listing them and asking once.
+- **Accept N recommendations:** on Decide, when more than one decision in view has a recommended choice, one quiet button answers each with it, after listing them and asking once.
 - **On a phone:** a row opens the item full screen. Swipe a row right to take the recommendation (or No objections, Got it), left for later (back tomorrow).
 
 ## Agents
@@ -98,12 +98,13 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 **The reader:** a click on a row, a search result or a ref opens the item as a document, in a sheet from the right with the board dimmed behind it (full screen on a phone; beside the list in the Inbox in a wide window). Its address is `#item/wb-k3f9`. Closing it (Esc, ×, a click on the board) goes back to where you were. J/K open the next and previous item in the list you came from. From the top:
 
 - one line of context: the ref, the kind, the project, who filed it and when, its status when it isn't to do; then the title, which you click to change;
-- for an ask with a default, a quiet line: "If you say nothing, it goes ahead with X on Thu 26 Nov", with **change date** and **remove**;
-- the brief, with its pictures. **Edit** (or E) opens it as markdown; Ctrl+Enter or clicking away saves, Esc puts it back;
+- The highlighted request shows what to decide, review or try. A review can start with `**What to judge**` followed by the exact question on the same line. Older items can show the opening of the brief.
+- Browse the captioned pictures, then open **Full brief** for longer instructions. **Edit** (E) always opens the complete markdown. Ctrl+Enter or clicking away saves it. Esc cancels the edit.
+- For an ask with a default, the line above the actions says what happens if you say nothing. You can change or remove the date.
 - what it asks of you:
   - a decision: its choices as big buttons numbered 1–9, the recommended one outlined; one click answers it. When several can be picked: ticks, then one **Answer**. **Or answer in your own words** goes to the reply box;
-  - a review or notice: **No objections** / **Got it** (A) and **Object…** (O);
-  - a check: its steps and **Run it** ([Checks on the phone](#checks-on-the-phone));
+  - a review or notice: **No objections** / **Got it** (A) and **Request changes…** (O);
+  - a check: its steps and **Start check** ([Checks on the phone](#checks-on-the-phone));
   - on a phone the choices stay docked at the bottom, under your thumb;
 - **Done** (M), **Drop** (X), and for what's yours **Later** (D: tomorrow, in 3 days, next week or a day; out of the Inbox until then) and **Give back** (G: back to the agent with a line, or "You decide, with your recommendation" when empty);
 - the agent session, when there is one ([agents.md](agents.md#agents-the-board-starts));
@@ -114,7 +115,9 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 
 **A new item** (New): the same page with the title and brief open, and kind, project, who acts (it follows the kind until you pick) and priority beside them. A decision also takes its choices. **Create** (or Ctrl+Enter) files it.
 
-**Pictures:** agents attach screenshots (`attach_image`, `wb image add <ref> shot.png "What to look at"`). You add yours with **Add image** under the brief, by pasting one, or by dropping files on the item. Captions are edited in place; a click opens one full size. PNG, JPEG, WebP and GIF only, checked by their contents, at most 20 MB; over 500 KB is shrunk to 2000 px on the longer side. An agent reads one with the `image` tool or `wb image save <id> <file>`.
+**Pictures:** agents attach screenshots (`attach_image`, `wb image add <ref> shot.png "What to look at"`). You add yours with **Add image** under the brief, by pasting one, or by dropping files on the item. Choose **Edit images** to update captions or remove pictures. Click a picture for full size or choose **Compare** to see it alongside the next one. PNG, JPEG, WebP and GIF only, checked by their contents, at most 20 MB; over 500 KB is shrunk to 2000 px on the longer side. An agent reads one with the `image` tool or `wb image save <id> <file>`.
+
+**Mark a spot** opens a picture for feedback. Tap the control you mean, or focus the picture and use the arrow keys. Type your feedback and choose **Add note** to keep reviewing. On an open review or notice, **Request changes** sends it back to the agent. **View marked spot** in the history reopens that picture at the marked position. Agents see the image number and the position in the note.
 
 **Items you can follow:** every item for you has to make sense without opening anything else (the rules are in the MCP server's instructions and `wb guide`). An empty brief is refused. An item that points at a .md file or PLAN section, uses internal codes or source paths, or talks about something on screen with no picture is saved, and the agent is told what to fix. Items you file yourself are never checked.
 
@@ -145,7 +148,7 @@ An item that's blocked says what it waits on, so answering that item lets the wo
 
 Agents ask faster than anyone answers, so most of what they leave for you doesn't stop their work.
 
-- **Notices** (kind `notice`): "here's what changed, object if you want". They're yours by default but never count as waiting on you: not in the badges, the Inbox's count, the tray count, notifications or `wb ls --mine`. **Got it** closes one; **Object…** sends your line back to the agent as a to-do. `wb seen <ref>` and `wb object <ref> "why"` do the same from a terminal; a review has them too.
+- **Notices** (kind `notice`): "here's what changed, object if you want". They're yours by default but never count as waiting on you: not in the badges, the Inbox's count, the tray count, notifications or `wb ls --mine`. **Got it** closes one; **Request changes…** sends your line back to the agent as a to-do. `wb seen <ref>` and `wb object <ref> "why"` do the same from a terminal; a review has them too.
 - **A default and a deadline** on decisions, reviews and notices: what happens if you say nothing (`--default`, MCP `default`; for a decision with options, one of them), and by when (`--decide-by 2026-11-14` or `"in 3 days"`). With a default and no date, Settings → Agents' wait applies (3 days). When the time passes, the default goes ahead as if you had clicked it: a decision is answered with it and handed back, a review closes with no objections, a notice closes as seen, and the history says so. The board checks every minute, and `wb` and the MCP server before they read anything, so it happens with the board off too. Without a default nothing goes ahead by itself.
 - **Every ask from an agent has a way out.** A review filed without a default gets one (it closes with no objections at the usual wait), and so does a notice. A decision's recommendation becomes its default (pick many: the recommended list). A decision with neither is refused unless it's priority 1, and the agent is told to give a recommendation, or file it as priority 1 if it can't go ahead without you (money, accounts, something that can't be undone). The same holds when `update_item` or `wb edit` turns an item into one of these asks. Checks and setup don't change, nor do asks already on the board, nor anything you file yourself.
 - **Pick several:** a decision with `--pick many` is answered with ticks and one Answer button; the agent's recommended options start ticked.
@@ -168,7 +171,7 @@ Agents have the `goal` tool (list, add, update) and a `goal` on `add_item`, `upd
 
 ## Checks on the phone
 
-A check is something you try on a device, so it runs one step at a time. **Run it** in the item opens `#check/<ref>`.
+A check is something you try on a device, so it runs one step at a time. **Start check** in the item opens `#check/<ref>`. A picture caption starting with “Step 2” shows the picture on step 2. Open **Reference pictures** for other screenshots from the brief.
 
 - **Steps:** the brief's numbered list (nested bullets stay with their step; several lists such as "Setup" and "What to check" are all of them, under their headings; no list is one step, the whole brief). "What right looks like" and "What wrong looks like" show above the steps.
 - **Each step** has big **Pass** / **Fail** buttons, a few words (needed on Fail unless there's a photo), and **Add photo** (the phone's camera or gallery; shrunk, captioned with the step and your words, and kept on the item).

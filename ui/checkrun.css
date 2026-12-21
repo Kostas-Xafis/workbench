@@ -118,3 +118,10 @@
 	#check-view:not([hidden]) { position: fixed; inset: 0; z-index: 9; }
 	.ck-main { padding-left: 14px; padding-right: 14px; }
 }
+
+.ck-refs { margin: var(--sp-3) 0; font-size: var(--fs-14); }
+.ck-refs summary { display: flex; align-items: center; gap: var(--sp-2); color: var(--accent); }
+.ck-refs a { display: flex; align-items: center; gap: var(--sp-3); padding-block: var(--sp-2); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.ck-refs img { width: 72px; max-height: 96px; object-fit: contain; border-radius: var(--r-sm); }
+.ck-refs > a { display: block; }
+.ck-refs > a img { display: block; width: 100%; max-height: 30dvh; margin-bottom: var(--sp-2); background: var(--bg); }
