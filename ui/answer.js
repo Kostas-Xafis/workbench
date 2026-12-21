@@ -70,6 +70,8 @@ const answerRun = (id, body) => settled(id, async () => {
 const act = {
 	/** An option, your own words, or for a pick-many decision the ticked options ([] = none of them). */
 	answer: (id, answer, { send = false } = {}) => send ? answerRun(id, { answer }) : settled(id, () => itemPost(id, "answer", { answer })),
+	/** Takes a decision's answer back: open again, yours to answer (asks.ts reopenAsk). */
+	reopen: (id) => { askReopened = Number(id); return settled(id, () => itemPost(id, "reopen")); },
 	/** No objections (a review), Got it (a notice): closes it. */
 	ack: (id) => settled(id, () => itemPost(id, "ack")),
 	/** Your objection, in your words: back to the agent as a to-do. */
@@ -85,4 +87,10 @@ const act = {
 	/** Any of the item's fields: { status }, { title }, { body }, { goal_id }, { decide_by: "2026-11-30" | "none" }… */
 	update: (id, patch) => settled(id, () => api(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify(patch) })),
 };
+// The decision just taken back, so the Inbox brings its selection back to it.
+let askReopened = null;
+/** Says a decision was answered, with Undo: picking an option is one click, so it must be just as easy to take back. */
+function toastAnswered(id, said) {
+	toast(said, { action: "Undo", run: () => act.reopen(id).then(() => toast("Answer taken back: pick again")).catch((e) => toast(e.message)) });
+}
 /* ---------- end: Answering ---------- */

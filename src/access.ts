@@ -90,6 +90,7 @@ export const ACCESS: Record<string, Rule> = {
 	"PATCH /api/items/:id": S({ id: "item", body: "optional" }),
 	"POST /api/items/:id/answer": S({ id: "item" }),
 	"POST /api/items/:id/ack": S({ id: "item" }),
+	"POST /api/items/:id/reopen": S({ id: "item" }),
 	"POST /api/items/:id/object": S({ id: "item" }),
 	"POST /api/items/:id/defer": S({ id: "item" }),
 	"POST /api/items/:id/take": S({ id: "item", body: "optional" }),

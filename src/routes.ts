@@ -74,7 +74,7 @@ import { archivedDay, currentDay } from "./day";
 import { todayData } from "./today";
 import { nextUp } from "./plan";
 import { buildQueue, deferItem, giveBack } from "./queue";
-import { resolveAsk } from "./asks";
+import { reopenAsk, resolveAsk } from "./asks";
 import { fileItem } from "./filing";
 import { setOrder } from "./order";
 import { autopilotStates, runAutopilot, setAutopilot } from "./autopilot";
@@ -1519,6 +1519,16 @@ export function boardRoutes(h: BoardHost) {
 					const { answer } = await req.json();
 					answerItem(db, itemId(req.params.id), Array.isArray(answer) ? answer.map(String) : String(answer ?? ""), by(req, srv));
 					return json(getItem(db, itemId(req.params.id)));
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
+		// An answer taken back: the decision is open again (asks.ts reopenAsk).
+		"/api/items/:id/reopen": {
+			POST: jsonOnly((req, srv) => {
+				try {
+					return json(reopenAsk(db, itemId(req.params.id), by(req, srv)));
 				} catch (e) {
 					return fail(e);
 				}

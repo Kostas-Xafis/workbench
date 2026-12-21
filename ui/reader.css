@@ -89,6 +89,7 @@
 .rd-resume { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); cursor: pointer; }
 .rd-resume input { margin: 0; accent-color: var(--run, var(--accent)); }
 .rd-resume:has(input:checked) { color: var(--run, var(--accent)); }
+.rd-answered .rd-reopen { display: block; margin-top: 6px; }
 .rd-answered { padding: 10px 14px; border-left: 3px solid var(--check); background: var(--rd-soft); border-radius: 0 8px 8px 0; font-size: var(--fs-15); }
 
 /* Done, Drop, Later, Give back: quiet, in one row. */

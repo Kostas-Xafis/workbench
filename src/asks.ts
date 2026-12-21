@@ -360,6 +360,32 @@ export function resolveAsk(db: Db, id: number, how: How, author = "kostas") {
 }
 
 /**
+ * Takes an answer back: the decision is open again, Kostas's to answer, as if it had never been answered. Picking an
+ * option is one click, so it has to be undoable: from the reader's "Change answer" and the toast's Undo after an
+ * answer. The ruling its answer drafted is retired and forgets that answer, so answering again (the same or another)
+ * drafts it afresh. What waited on the decision and was freed by the answer stays freed; an agent already started
+ * on it hears nothing from here (the note says what happened).
+ */
+export function reopenAsk(db: Db, id: number, author = "kostas") {
+	return db
+		.transaction(() => {
+			const i = getItem(db, id);
+			if (!i) throw new Error(`no item #${id}`);
+			if (i.kind !== "decision") throw new Error(`only a decision's answer can be taken back; this is a ${i.kind}`);
+			if (i.owner === "kostas" && OPEN.includes(i.status)) return i;
+			if (!i.answer.trim()) throw new Error("it has no answer to take back");
+			addNote(db, id, `Answer taken back: ${i.answer}`, author);
+			// updateItem empties the answer and picks of a decision handed back to Kostas (db.ts).
+			updateItem(db, id, { owner: "kostas", status: "todo" }, author);
+			db.query(
+				"UPDATE rulings SET retired_at = COALESCE(retired_at, datetime('now')), from_answer = '', updated_at = datetime('now') WHERE item_id = ? AND origin = 'answer'",
+			).run(id);
+			return getItem(db, id)!;
+		})
+		.immediate();
+}
+
+/**
  * Lets every default whose deadline has passed go ahead. The board runs it every minute; `wb` and the MCP server
  * run it before they read or change items, so it happens even with the board off. Returns the refs it resolved.
  */

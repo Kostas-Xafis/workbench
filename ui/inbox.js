@@ -355,7 +355,10 @@ hooks.settled.push((item) => {
 	const was = ib.shown.some((i) => i.id === item.id);
 	const stays = OPEN.includes(item.status) && item.owner === "kostas" && !(item.deferred_until && parseTime(item.deferred_until) > Date.now());
 	if (was && !stays) ib.cleared++;
+	const back = askReopened === item.id && stays;
+	if (back) askReopened = null;
 	inboxLoad().then(() => {
+		if (back && ib.shown.some((i) => i.id === item.id)) ibSelect(item.id, { open: true });
 		// The sheet, opened from here on a narrow window, goes on to the next one too (and closes after the last).
 		if (!ibOn() || stays || !readerOpen() || sheet.item?.id !== item.id || ibPaneShows()) return;
 		if (ib.sel != null && ib.sel !== item.id) ibOpenSheet(ib.sel);
@@ -385,7 +388,7 @@ const ibSending = new Set();
 const ibSend = (id, call, said) => {
 	if (ibSending.has(id)) return;
 	ibSending.add(id);
-	call().then(() => toast(said)).catch((e) => toast(e.message)).then(() => inboxLoad()).finally(() => ibSending.delete(id));
+	call().then((item) => (item?.kind === "decision" && item.answer ? toastAnswered(id, said) : toast(said))).catch((e) => toast(e.message)).then(() => inboxLoad()).finally(() => ibSending.delete(id));
 };
 const ibTake = (i, p) => ibSend(i.id, () => (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer)), p.label);
 async function ibAcceptAll(btn) {

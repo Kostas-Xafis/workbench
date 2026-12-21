@@ -1,7 +1,8 @@
 // Asks that don't block (asks.ts): notices, defaults with a deadline, several picks, the cap on open asks.
 import { describe, expect, test } from "bun:test";
 import { addItem, answerItem, getItem, open, projectsWithCounts, resolveItem, updateItem } from "../src/db";
-import { applyDue, capRefusal, deadlineText, needsKostas, parseDecideBy, resolveAsk, sqlTime } from "../src/asks";
+import { applyDue, capRefusal, deadlineText, needsKostas, parseDecideBy, reopenAsk, resolveAsk, sqlTime } from "../src/asks";
+import { answerRuling } from "../src/rulings";
 import { mcpHttp } from "../src/mcp";
 import { updateSettings } from "../src/settings";
 import { parseWb } from "../src/cliargs";
@@ -424,5 +425,56 @@ describe("asked again", () => {
 		const i = getItem(db, d)!;
 		expect(i.answer).toBe("");
 		expect(notes(db, d).some((n) => n.includes("answer: CRDT"))).toBe(true);
+	});
+});
+
+describe("an answer taken back", () => {
+	const decision = (db: ReturnType<typeof freshDb>) =>
+		addItem(db, { title: "Which sync?", project: "demo", kind: "decision", owner: "kostas", body: BRIEF, options: ["CRDT", "LWW"], recommended: "CRDT" }, "agent");
+	test("the decision is open again, Kostas's, with no answer, and its ruling retired", () => {
+		const db = freshDb();
+		const d = decision(db);
+		answerItem(db, d, "CRDT");
+		expect(answerRuling(db, d)!.retired_at).toBeNull();
+		const i = reopenAsk(db, d);
+		expect(i.owner).toBe("kostas");
+		expect(i.status).toBe("todo");
+		expect(i.answer).toBe("");
+		expect(needsKostas(i)).toBe(true);
+		expect(notes(db, d)).toContain("Answer taken back: CRDT");
+		expect(answerRuling(db, d)!.retired_at).toBeTruthy();
+	});
+	test("answering again, the same or another, drafts the ruling afresh", () => {
+		const db = freshDb();
+		const d = decision(db);
+		answerItem(db, d, "CRDT");
+		reopenAsk(db, d);
+		answerItem(db, d, "CRDT");
+		expect(answerRuling(db, d)!.retired_at).toBeNull();
+		reopenAsk(db, d);
+		answerItem(db, d, "LWW");
+		const r = answerRuling(db, d)!;
+		expect(r.retired_at).toBeNull();
+		expect(r.from_answer).toBe("LWW");
+		expect(getItem(db, d)!.answer).toBe("LWW");
+	});
+	test("a pick-many answer and one an agent already started on come back too", () => {
+		const db = freshDb();
+		const d = addItem(db, { title: "Which?", project: "demo", kind: "decision", owner: "kostas", body: BRIEF, options: ["A", "B", "C"], pick: "many" }, "agent");
+		answerItem(db, d, ["A", "C"]);
+		updateItem(db, d, { status: "doing" }, "agent");
+		const i = reopenAsk(db, d);
+		expect(i.status).toBe("todo");
+		expect(i.owner).toBe("kostas");
+		expect(i.picks).toBe("");
+	});
+	test("only an answered decision; an open one stays as it is", () => {
+		const db = freshDb();
+		const d = decision(db);
+		expect(reopenAsk(db, d).owner).toBe("kostas");
+		expect(notes(db, d).some((n) => n.startsWith("Answer taken back"))).toBe(false);
+		const n = addItem(db, { title: "Seen", project: "demo", kind: "notice", body: BRIEF }, "agent");
+		resolveAsk(db, n, { ack: true });
+		expect(() => reopenAsk(db, n)).toThrow("only a decision");
 	});
 });

@@ -307,7 +307,7 @@ function createReader(host, opts = {}) {
 			if (!i.id || !ASK_KINDS.includes(i.kind)) return "";
 			// Sent, and on its way: say so at once; nothing here can be clicked again meanwhile.
 			if (r.busy?.id === i.id && r.busy.shows) return `<div class="rd-answered"><span class="rd-label">Your answer</span><div>${esc(r.busy.shows)}</div></div>`;
-			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : "Your answer"}</span><div>${esc(i.answer)}</div></div>` : "";
+			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : "Your answer"}</span><div>${esc(i.answer)}</div>${i.kind === "decision" ? `<button type="button" class="rd-link rd-reopen" data-rd-reopen title="Open the decision again and pick another answer">Change answer</button>` : ""}</div>` : "";
 			if (i.kind !== "decision") {
 				return `<div class="rd-act"><div class="rd-acts"><button type="button" class="rd-choice rd-ok" data-rd-ack>${i.kind === "review" ? "No objections" : "Got it"} ${rdKey("A")}</button>
 					<button type="button" class="rd-choice rd-no" data-rd-object>Object… ${rdKey("O")}</button></div>${resumeHtml(i) ? `<div class="rd-act-foot">${resumeHtml(i)}</div>` : ""}</div>`;
@@ -371,6 +371,8 @@ function createReader(host, opts = {}) {
 			r.take(full);
 		} catch (e) { if (r.item?.id === id) r.error(e.message); }
 	};
+	// An answer taken back elsewhere (a toast's Undo): this reader shows the decision open again.
+	hooks.settled.push((item) => { if (item && !r.busy && !r.compose && r.item?.id === item.id) r.take(item); });
 	r.take = (item) => {
 		if (!item || r.compose) return;
 		if (r.item?.id !== item.id) return r.show(item);
@@ -423,7 +425,7 @@ function createReader(host, opts = {}) {
 	// One at a time: while one is on its way, the action area is disabled and further clicks and keys do nothing (a
 	// second answer would replace the first, a second ack write it twice). `shows`: what the action area says at once
 	// (your answer), before the server has answered. Gives false when another was still on its way.
-	async function settle(call, said, shows = "") {
+	async function settle(call, said, shows = "", { undo = false } = {}) {
 		const id = r.item?.id;
 		if (!id || r.busy) return false;
 		r.busy = { id, shows };
@@ -434,7 +436,7 @@ function createReader(host, opts = {}) {
 			r.resume.delete(id);
 			r.err = "";
 			if (r.item?.id === id) { r.mode = ""; r.later = false; r.item = item; r.full = item; }
-			if (said) toast(said);
+			if (said) undo && item?.kind === "decision" && item.answer ? toastAnswered(id, said) : toast(said);
 		} catch (e) { r.err = e.message; }
 		finally {
 			r.busy = null;
@@ -445,7 +447,8 @@ function createReader(host, opts = {}) {
 	}
 	const picksWord = (a) => Array.isArray(a) ? (a.length ? a.join("; ") : "none of them") : a;
 	const sentWord = (i) => (sending(i) ? ". The agent is on it" : "");
-	r.answer = (answer) => { const i = r.item; const send = sending(i); return settle((id) => act.answer(id, answer, { send }), `Answered${sentWord(i)}`, picksWord(answer)); };
+	r.answer = (answer) => { const i = r.item; const send = sending(i); return settle((id) => act.answer(id, answer, { send }), `Answered${sentWord(i)}`, picksWord(answer), { undo: true }); };
+	r.reopen = () => settle((id) => act.reopen(id), "Answer taken back: pick again");
 	r.ack = () => { const said = r.item.kind === "review" ? "No objections" : "Got it"; return settle((id) => act.ack(id), said, said); };
 	r.object = (text) => { const i = r.item; const send = sending(i); return settle((id) => act.object(id, text, { send }), `Sent back to the agent${sentWord(i)}`, `Objection: ${text}`); };
 	r.done = () => settle((id) => act.done(id), "Done");
@@ -576,6 +579,7 @@ function createReader(host, opts = {}) {
 		if (choice) { choice.classList.add("picked"); return choose(Number(choice.dataset.rdChoice)); }
 		if (q("[data-rd-send-picks]")) return r.answer([...askTicked(r.item)]);
 		if (q("[data-rd-own]")) return replyIn("answer");
+		if (q("[data-rd-reopen]")) return r.reopen();
 		if (q("[data-rd-ack]")) return r.ack();
 		if (q("[data-rd-object]")) return replyIn("object");
 		const a = q("[data-rd-act]");

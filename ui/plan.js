@@ -153,7 +153,7 @@ $(".ib-head", inboxEl).addEventListener("click", (e) => {
 		const p = ibPrimary(i);
 		if (!p) return planOpenItem(Number(ans.dataset.plAnswer));
 		ans.disabled = true;
-		return (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer)).then(() => toast(p.label)).catch((err) => { ans.disabled = false; toast(err.message); });
+		return (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer)).then((item) => (item?.kind === "decision" && item.answer ? toastAnswered(i.id, p.label) : toast(p.label))).catch((err) => { ans.disabled = false; toast(err.message); });
 	}
 	const open = t.closest("[data-pl-open]");
 	if (open) planOpenItem(Number(open.dataset.plOpen));

@@ -214,15 +214,26 @@ function showSecret(id, value) {
 	renderVault();
 }
 let toastTimer;
-function toast(text) {
+// With { action, run }: a button after the words (Undo), and it stays long enough to reach.
+function toast(text, { action = "", run = null } = {}) {
 	const t = $("#toast");
 	// Over an open dialog (the reader), inside it: the page behind a modal dialog can't show anything above it.
 	const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
 	if (t.parentElement !== top) top.append(t);
+	// The dialog closing (the reader sheet moving on after an answer) doesn't take the toast, or its Undo, with it.
+	if (top !== document.body) top.addEventListener("close", () => { if (t.parentElement === top) document.body.append(t); }, { once: true });
 	t.textContent = text;
+	if (action && run) {
+		const b = document.createElement("button");
+		b.type = "button";
+		b.className = "toast-act";
+		b.textContent = action;
+		b.addEventListener("click", () => { t.hidden = true; clearTimeout(toastTimer); run(); }, { once: true });
+		t.append(" ", b);
+	}
 	t.hidden = false;
 	clearTimeout(toastTimer);
-	toastTimer = setTimeout(() => (t.hidden = true), 1800);
+	toastTimer = setTimeout(() => (t.hidden = true), action && run ? 8000 : 1800);
 }
 
 const secretDlg = $("#secret-dlg");
