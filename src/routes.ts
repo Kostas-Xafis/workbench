@@ -1477,8 +1477,14 @@ export function boardRoutes(h: BoardHost) {
 					goal: u.get("goal") === "none" ? "none" : u.get("goal") ? Number(u.get("goal")) : undefined,
 				};
 				const items = listItems(db, f);
-				// bodies=open: the details of open items only, as the board's page asks. Closed ones are most of a board,
-				// and their details load when one is opened.
+				// The board needs closed items for counts, area suggestions and the reader's first paint.
+				// Agents and Done have their own feeds. The reader fetches the complete item by id.
+				if (u.get("view") === "board") return json(items.map((item) => {
+					if (item.status !== "done" && item.status !== "dropped") return item;
+					const { id, ref, project, title, kind, owner, status, area, goal_id, created_at, done_at } = item;
+					return { id, ref, project, title, kind, owner, status, area, goal_id, created_at, done_at };
+				}));
+				// Older pages request just the omission of closed bodies.
 				if (u.get("bodies") === "open") for (const i of items) if (!["todo", "doing", "waiting"].includes(i.status)) delete (i as { body?: string }).body;
 				return json(items);
 			},

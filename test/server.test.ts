@@ -96,6 +96,32 @@ describe("server", () => {
 		expect(((await (await fetch(`${BASE}/api/items/${b.id}`)).json()) as { body: string }).body).toBe("closed details");
 	});
 
+	test("the board keeps open items intact and fetches closed details only on demand", async () => {
+		const project = "summaries";
+		const created = await post("/api/projects", JSON.stringify({ slug: project, name: "Summaries", path: mkdtempSync(join(dir, "summaries-")) }), "application/json");
+		expect(created.status).toBe(201);
+		for (const status of ["todo", "done", "dropped"]) {
+			const made = await post("/api/items", JSON.stringify({ project, title: status, body: "details", area: "Library", sources: "source" }), "application/json");
+			expect(made.status).toBe(201);
+			const { id } = await made.json() as { id: number };
+			if (status !== "todo") expect((await fetch(BASE + "/api/items/" + id, {
+				method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status }),
+			})).ok).toBe(true);
+		}
+		const read = async (query: string) => (await (await fetch(BASE + "/api/items?project=" + project + query)).json()) as Record<string, unknown>[];
+		const full = await read("");
+		const board = await read("&view=board");
+		expect(board).toHaveLength(3);
+		expect(board.map((i) => i.id)).toEqual(full.map((i) => i.id));
+		expect(board[0]).toEqual(full[0]);
+		for (const item of board.slice(1)) {
+			expect(item).toMatchObject({ title: item.status, area: "Library", project, goal_id: null, owner: "agent" });
+			for (const key of ["body", "session", "desktop", "sources", "options", "answer"]) expect(item).not.toHaveProperty(key);
+			const detail = await fetch(BASE + "/api/items/" + item.ref);
+			expect(await detail.json()).toMatchObject({ body: "details", sources: "source", status: item.status });
+		}
+	});
+
 	test("the page names its files by version, and a versioned file is kept for good", async () => {
 		const page = await fetch(`${BASE}/`);
 		expect(page.headers.get("cache-control")).toBe("no-cache");
