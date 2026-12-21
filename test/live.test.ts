@@ -242,7 +242,7 @@ describe("messages to a running agent", () => {
 		const t = task("Deaf");
 		const run = await startRun(db, t, here);
 		expect(run.live).not.toContain("tell");
-		expect(tellRun(db, run.id, "  ", here)).rejects.toThrow("write the message");
+		await expect(tellRun(db, run.id, "  ", here)).rejects.toThrow("write the message");
 		expect((await tellRun(db, run.id, "hello", here)).queued).toBe(true);
 		await stopRun(db, run.id);
 		await Bun.sleep(100);

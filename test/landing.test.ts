@@ -100,7 +100,7 @@ describe("the pass on the computer", () => {
 	test("a branch name that would be an option is never handed to git", async () => {
 		const f = await landingFacts({ slug: "repo", path: repo }, [{ ref: "zzzz", branch: "--output=/tmp/x" }]);
 		expect(f.items[0]).toMatchObject({ where: "gone", landed: null });
-		expect(diffstat({ slug: "repo", path: repo }, "--output=/tmp/x")).rejects.toThrow("isn't on this computer");
+		await expect(diffstat({ slug: "repo", path: repo }, "--output=/tmp/x")).rejects.toThrow("isn't on this computer");
 	});
 
 	test("what a branch changes: its commits and every file", async () => {
@@ -110,7 +110,7 @@ describe("the pass on the computer", () => {
 		expect(d.commits.map((c) => c.subject)).toEqual([`clean work (wb-${ref("clean")})`]);
 		const viaItem = await itemDiff(db, ids.clean);
 		expect(viaItem.files).toHaveLength(1);
-		expect(itemDiff(db, ids.lost)).rejects.toThrow("isn't on this computer");
+		await expect(itemDiff(db, ids.lost)).rejects.toThrow("isn't on this computer");
 	});
 });
 

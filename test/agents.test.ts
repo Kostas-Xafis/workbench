@@ -400,8 +400,8 @@ describe("GET /api/agents", () => {
 		const all = await agentsView(db, { project: "*", since: new Date(Date.now() - 80 * 86400e3).toISOString() }, here);
 		expect(all.finished.map((f) => f.item.id)).toContain(old);
 		expect(all.ready.map((r) => r.item.id)).not.toContain(old);
-		expect(agentsView(db, { since: "yesterday-ish" })).rejects.toThrow("since must be");
-		expect(agentsView(db, { project: "nope" })).rejects.toThrow('no project "nope"');
+		await expect(agentsView(db, { since: "yesterday-ish" })).rejects.toThrow("since must be");
+		await expect(agentsView(db, { project: "nope" })).rejects.toThrow('no project "nope"');
 		// Without someone who may start agents, nothing can be started from it.
 		expect((await agentsView(db, { project: "repo" }, null)).start.allowed).toBe(false);
 	});
@@ -483,14 +483,14 @@ describe("Merge it: a run that lands a done item's branch", () => {
 	test("refused unless it's a done agent item with a branch that isn't merged", async () => {
 		fakeGit([{ unmerged: [{ name: "feature-x", date: "", ahead: 2 }] }]);
 		const open = addItem(db, { title: "Open", project: "repo", owner: "agent", branch: "feature-x" });
-		expect(landItem(db, open, here)).rejects.toThrow("isn't done");
+		await expect(landItem(db, open, here)).rejects.toThrow("isn't done");
 		const nob = doneTask("");
-		expect(landItem(db, nob, here)).rejects.toThrow("names no branch");
+		await expect(landItem(db, nob, here)).rejects.toThrow("names no branch");
 		const merged = doneTask("feature-merged");
-		expect(landItem(db, merged, here)).rejects.toThrow("is merged into master already");
+		await expect(landItem(db, merged, here)).rejects.toThrow("is merged into master already");
 		expect(latestRun(db, merged)).toBeUndefined();
 		updateSettings(db, { "agents.on": false });
-		expect(landItem(db, doneTask(), here)).rejects.toThrow("doesn't start agents");
+		await expect(landItem(db, doneTask(), here)).rejects.toThrow("doesn't start agents");
 		updateSettings(db, { "agents.on": true });
 	});
 
@@ -502,7 +502,7 @@ describe("Merge it: a run that lands a done item's branch", () => {
 		expect(run.kind).toBe("land");
 		expect(getItem(db, id)!.notes.at(-1)!.text).toBe(`Agent merging feature-x into master (run #${run.id}, from this computer)`);
 		// While it runs, a second one (or a Run) is refused, and the Agents place shows it running.
-		expect(landItem(db, id, here)).rejects.toThrow("already");
+		await expect(landItem(db, id, here)).rejects.toThrow("already");
 		const during = await agentsView(db, { project: "repo" }, here);
 		expect(during.running.find((r) => r.item.id === id)?.run?.kind).toBe("land");
 		const r = await ended(db, run.id);

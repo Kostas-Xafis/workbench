@@ -391,7 +391,7 @@ describe("sync on and off", () => {
 		expect(linkCode(BASE)).toBe("");
 		expect(linkCode(`${BASE}/items?code=XXXX-XXXX`)).toBe("");
 		// With no link, code or key there's nothing to join with.
-		expect(syncOn(BASE, { name: "No way in" })).rejects.toThrow("give a pairing link");
+		await expect(syncOn(BASE, { name: "No way in" })).rejects.toThrow("give a pairing link");
 		const { cfg, uploaded } = await syncOn(link, { name: "Joined by link" });
 		expect(uploaded).toBe(false);
 		expect(readSync()?.url).toBe(BASE);
@@ -399,7 +399,7 @@ describe("sync on and off", () => {
 		expect(devices.devices.some((d) => d.name === "Joined by link")).toBe(true);
 		// Once: the code is used up.
 		await syncOff({ keepLocal: true });
-		expect(syncOn(link, { name: "Again" })).rejects.toThrow();
+		await expect(syncOn(link, { name: "Again" })).rejects.toThrow();
 		expect(readSync()).toBeNull();
 	});
 

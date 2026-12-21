@@ -164,9 +164,9 @@ describe("where the choice comes from", () => {
 	test("a command the board can't put them in: refused, and an ask isn't answered on the way", async () => {
 		await clear();
 		set({ "agents.command": `${cmd()} | cat`, "agents.effort": "low" });
-		expect(startRun(db, task("Piped"), here)).rejects.toThrow("can't take a model, effort or mode");
+		await expect(startRun(db, task("Piped"), here)).rejects.toThrow("can't take a model, effort or mode");
 		const d = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		expect(startRun(db, d, here, { answer: "A" })).rejects.toThrow("can't take a model");
+		await expect(startRun(db, d, here, { answer: "A" })).rejects.toThrow("can't take a model");
 		expect(getItem(db, d)!.answer).toBe("");
 		set({ "agents.effort": null });
 		expect((await ended((await startRun(db, task("Piped, as it is"), here)).id)).status).toBe("done");

@@ -133,9 +133,9 @@ afterAll(clear);
 describe("dispatch", () => {
 	test("off by default: nothing starts, and an ask isn't answered on the way", async () => {
 		const t = task();
-		expect(startRun(db, t, here)).rejects.toThrow("doesn't start agents");
+		await expect(startRun(db, t, here)).rejects.toThrow("doesn't start agents");
 		const d = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		expect(startRun(db, d, here, { answer: "A" })).rejects.toThrow("Settings → Agents");
+		await expect(startRun(db, d, here, { answer: "A" })).rejects.toThrow("Settings → Agents");
 		expect(getItem(db, d)!.answer).toBe("");
 		expect(latestRun(db, t)).toBeUndefined();
 	});
@@ -200,7 +200,7 @@ describe("dispatch", () => {
 		await clear();
 		set({ "agents.command": cmd("FAKE_SLEEP=20"), "agents.at-once": 1 });
 		const a = await startRun(db, task(), here);
-		expect(startRun(db, task(), here)).rejects.toThrow("the most at once");
+		await expect(startRun(db, task(), here)).rejects.toThrow("the most at once");
 		// The same item can't get a second one either way.
 		expect(itemRefusal(db, getItem(db, a.item_id)!)).toBeDefined();
 		set({ "agents.at-once": 2 });
@@ -263,7 +263,7 @@ describe("dispatch", () => {
 		set({ "agents.phone": false });
 		expect((await startRefusal(db, phone))?.why).toContain("only from this computer");
 		const d = addItem(db, { title: "Pick", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		expect(startRun(db, d, phone, { answer: "B" })).rejects.toThrow("only from this computer");
+		await expect(startRun(db, d, phone, { answer: "B" })).rejects.toThrow("only from this computer");
 		expect(getItem(db, d)!.answer).toBe("");
 		resolveAsk(db, d, { answer: "B" }); // answering alone is fine
 		expect(getItem(db, d)!.answer).toBe("B");
@@ -732,7 +732,7 @@ describe("continuing a session", () => {
 		set({ "agents.command": `${cmd()} | cat` });
 		const first = await ended((await startRun(db, task("Piped"), here)).id);
 		expect(first.status).toBe("done");
-		expect(continueRun(db, first.id, "more", here)).rejects.toThrow("set the continue command there");
+		await expect(continueRun(db, first.id, "more", here)).rejects.toThrow("set the continue command there");
 		set({ "agents.continue-command": `${fake} -p "$WB_PROMPT" --resume "$WB_RESUME" --output-format stream-json --verbose` });
 		expect((await ended((await continueRun(db, first.id, "more", here)).id)).status).toBe("done");
 		set({ "agents.continue-command": null, "agents.command": cmd() });
@@ -753,7 +753,7 @@ describe("continuing a session", () => {
 		const real = places.continueWhy;
 		places.continueWhy = () => "Update the Workbench app on Laptop to continue sessions from the board.";
 		try {
-			expect(continueRun(db, first.id, "more", here)).rejects.toThrow("Update the Workbench app on Laptop to continue sessions from the board.");
+			await expect(continueRun(db, first.id, "more", here)).rejects.toThrow("Update the Workbench app on Laptop to continue sessions from the board.");
 			expect(latestRun(db, t)!.id).toBe(first.id);
 			expect(getItem(db, t)!.notes.some((n) => n.text === "more")).toBe(false);
 		} finally {
@@ -806,20 +806,20 @@ describe("continuing a session", () => {
 		const t = task("Busy");
 		const r = await startRun(db, t, here);
 		await Bun.sleep(200);
-		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("that session is still running");
+		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("that session is still running");
 		await stopRun(db, r.id);
-		expect(continueRun(db, r.id, "   ", here)).rejects.toThrow("write the message");
+		await expect(continueRun(db, r.id, "   ", here)).rejects.toThrow("write the message");
 		set({ "agents.on": false });
-		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("doesn't start agents");
+		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("doesn't start agents");
 		set({ "agents.on": true });
 		set({ "agents.phone": false });
-		expect(continueRun(db, r.id, "more", phone)).rejects.toThrow("only from this computer");
+		await expect(continueRun(db, r.id, "more", phone)).rejects.toThrow("only from this computer");
 		set({ "agents.phone": null });
 		set({ "agents.per-day": 1 });
-		expect(continueRun(db, r.id, "more", here)).rejects.toThrow("the most per day");
+		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("the most per day");
 		set({ "agents.per-day": 50 });
 		const { id } = db.query("INSERT INTO runs (item_id, project, status, ended_at) VALUES (?, 'repo', 'done', datetime('now')) RETURNING id").get(t) as { id: number };
-		expect(continueRun(db, id, "more", here)).rejects.toThrow("no agent session");
+		await expect(continueRun(db, id, "more", here)).rejects.toThrow("no agent session");
 		// Nothing was noted for what didn't start.
 		expect(getItem(db, t)!.notes.some((n) => n.text === "more")).toBe(false);
 		set({ "agents.at-once": null });
@@ -909,7 +909,7 @@ describe("one of your own items, handed to an agent", () => {
 		set({ "agents.command": cmd(`FAKE_OUT=${join(dir, "take.txt")}`), "agents.at-once": 5 });
 		const mine = addItem(db, { title: "Tidy the logs", project: "repo", owner: "kostas", status: "doing" });
 		// Plain Run still says why not, and what does it.
-		expect(startRun(db, mine, here)).rejects.toThrow("Run with an agent hands it over first");
+		await expect(startRun(db, mine, here)).rejects.toThrow("Run with an agent hands it over first");
 		expect(getItem(db, mine)!.owner).toBe("kostas");
 		const r = await startRun(db, mine, here, { take: true });
 		const i = getItem(db, mine)!;
@@ -923,7 +923,7 @@ describe("one of your own items, handed to an agent", () => {
 		await ended((await startRun(db, idea, here, { take: true })).id);
 		expect([getItem(db, idea)!.owner, getItem(db, idea)!.kind]).toEqual(["agent", "task"]);
 		const theirs = task("An agent's idea", { kind: "idea" });
-		expect(startRun(db, theirs, here)).rejects.toThrow("is an idea");
+		await expect(startRun(db, theirs, here)).rejects.toThrow("is an idea");
 		await ended((await startRun(db, theirs, here, { take: true })).id);
 		expect(getItem(db, theirs)!.kind).toBe("task");
 	});
@@ -931,11 +931,11 @@ describe("one of your own items, handed to an agent", () => {
 	test("not what only you can do, not with an answer, and nothing changes when the run can't start", async () => {
 		await clear();
 		const check = addItem(db, { title: "Try it on the phone", project: "repo", owner: "kostas", kind: "check" });
-		expect(startRun(db, check, here, { take: true })).rejects.toThrow("only");
+		await expect(startRun(db, check, here, { take: true })).rejects.toThrow("only");
 		expect(getItem(db, check)!.owner).toBe("kostas");
 		const ask = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		expect(startRun(db, ask, here, { take: true })).rejects.toThrow("answer it first");
-		expect(startRun(db, ask, here, { take: true, answer: "A" })).rejects.toThrow("not both");
+		await expect(startRun(db, ask, here, { take: true })).rejects.toThrow("answer it first");
+		await expect(startRun(db, ask, here, { take: true, answer: "A" })).rejects.toThrow("not both");
 		expect(getItem(db, ask)!.answer).toBe("");
 		// An agent's own to-do takes no handing over: the flag is ignored there.
 		const t = task("Theirs already");
@@ -946,7 +946,7 @@ describe("one of your own items, handed to an agent", () => {
 		set({ "agents.at-once": 1, "agents.command": cmd("FAKE_SLEEP=20") });
 		const going = await startRun(db, task("Busy"), here);
 		const mine = addItem(db, { title: "Later", project: "repo", owner: "kostas" });
-		expect(startRun(db, mine, here, { take: true })).rejects.toThrow("the most at once");
+		await expect(startRun(db, mine, here, { take: true })).rejects.toThrow("the most at once");
 		expect(getItem(db, mine)!.owner).toBe("kostas");
 		await stopRun(db, going.id);
 		set({ "agents.at-once": null, "agents.command": cmd() });
@@ -1033,13 +1033,13 @@ describe("Explain this", () => {
 		expect(explainRefusal(db, getItem(db, done)!)).toContain("is done");
 		const t = task("Running");
 		const going = await startRun(db, t, here);
-		expect(startRun(db, t, here, { explain: true })).rejects.toThrow("ask it, or wait");
+		await expect(startRun(db, t, here, { explain: true })).rejects.toThrow("ask it, or wait");
 		const ask = addItem(db, { title: "Pick", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		expect(startRun(db, ask, here, { explain: true, answer: "A" })).rejects.toThrow("changes nothing");
+		await expect(startRun(db, ask, here, { explain: true, answer: "A" })).rejects.toThrow("changes nothing");
 		expect(getItem(db, ask)!.answer).toBe("");
 		// It counts as a run: at-once holds for it too.
 		const one = await startRun(db, ask, here, { explain: true });
-		expect(startRun(db, task("Third"), here, { explain: true })).rejects.toThrow("the most at once");
+		await expect(startRun(db, task("Third"), here, { explain: true })).rejects.toThrow("the most at once");
 		await stopRun(db, going.id);
 		await stopRun(db, one.id);
 		set({ "agents.at-once": null, "agents.command": cmd() });
