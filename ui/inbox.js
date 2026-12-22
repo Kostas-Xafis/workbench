@@ -293,6 +293,13 @@ function ibDeferredText(def) {
 // What an empty tab says: nothing waits on you (or nothing of this kind), what's deferred and when it comes back,
 // and the tabs that do have something.
 const IB_NONE = { answer: "Nothing to answer", errands: "No errands", look: "Nothing to look at" };
+// Nothing in view, but folded groups still hold some: what they are, and the way into the old ones.
+function ibFoldedText() {
+	const left = ibTabItems();
+	if (!left.length || ib.tab !== "errands") return null;
+	const old = left.filter(ibOld).length;
+	return { title: "Nothing else in view", text: old === left.length ? `${old} ${old === 1 ? "has" : "have"} waited over a month.` : `${left.length} in the folded groups.`, go: old ? '<button type="button" class="ghost" data-ib-sweep>Go through the old ones</button>' : "" };
+}
 function ibEmptyText() {
 	const def = ibDeferred();
 	const others = IB_TABS.filter(([k]) => k !== ib.tab && ibCount(k));
@@ -346,7 +353,7 @@ function ibRenderPane() {
 	ibPaneEl.hidden = !i;
 	empty.hidden = !!i;
 	if (!i) {
-		const { title, text, go } = ibEmptyText();
+		const { title, text, go } = ibFoldedText() ?? ibEmptyText();
 		paint(empty, ib.shown.length ? "" : `<div class="ib-calm">${glyph("check")}</div>${emptyState(ib.cleared ? `${ib.cleared} cleared. ${title}.` : title, text, go)}`);
 	}
 	const left = ib.shown.length, all = left + ib.cleared;
