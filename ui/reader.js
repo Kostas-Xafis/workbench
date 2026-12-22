@@ -200,7 +200,12 @@ function rdEntry(e, images) {
 }
 
 /* The core properties, in order; features add theirs with hooks.readerProps. In compose mode only those that make
-   sense for a new item show. */
+   sense for a new item show. The ones with nothing in them, and a decision's choices (they're in the item itself), wait
+   behind one line that names them (rdMore), so the column says only what's known. */
+const rdRun = (i) => !i.session && typeof runsOf === "function" ? runsOf(i).find((x) => x.session) : null;
+const rdMore = (i, r) => r.compose || r.propsAll ? [] : [!i.area && "area", !i.branch && "branch", !i.session && !i.desktop && !rdRun(i) && "session", i.kind === "decision" && "choices"].filter(Boolean);
+// A member only reads the branch and the session: nothing of theirs to edit there.
+const rdMoreEdit = (i, r) => rdMore(i, r).filter((k) => !MEMBER || (k !== "branch" && k !== "session"));
 const RD_PROPS = [
 	{ order: 10, html: (i, r) => r.compose ? "" : readerProp("Status", rdSelect("status", STATUSES.map((s) => [s, s]), i.status, "Status")) },
 	{ order: 20, html: (i) => readerProp("Who acts", rdSelect("owner", [["kostas", rdName()], ["agent", "Agent"]], i.owner, "Who acts")) },
@@ -217,21 +222,21 @@ const RD_PROPS = [
 	{ order: 30, html: (i) => readerProp("Kind", rdSelect("kind", KINDS.map((k) => [k, k]), i.kind, "Kind")) },
 	{ order: 40, html: (i) => readerProp("Priority", rdSelect("priority", RD_PRIORITY, i.priority, "Priority")) },
 	{ order: 50, html: (i) => readerProp("Project", rdSelect("project", state.allProjects.filter((p) => !p.archived_at || p.slug === i.project).map((p) => [p.slug, p.name]), i.project, "Project")) },
-	{ order: 60, html: (i, r) => r.compose ? "" : readerProp("Area", rdInput("area", i.area, "Area", ' list="areas"')) },
+	{ order: 60, html: (i, r) => r.compose || rdMore(i, r).includes("area") ? "" : readerProp("Area", rdInput("area", i.area, "Area", ' list="areas"')) },
 	// The branch is what Merge it merges, the session what an agent resumes: a member reads them (access.ts).
-	{ order: 70, html: (i, r) => r.compose ? "" : readerProp("Branch", MEMBER ? esc(i.branch || "—") : rdInput("branch", i.branch, "Branch")) },
+	{ order: 70, html: (i, r) => r.compose || rdMore(i, r).includes("branch") ? "" : readerProp("Branch", MEMBER ? esc(i.branch || "—") : rdInput("branch", i.branch, "Branch")) },
 	{ order: 80, html: (i, r) => {
-		if (r.compose) return "";
+		if (r.compose || rdMore(i, r).includes("session")) return "";
 		// The server's link (a Claude Code or a Desktop session, dispatch.ts desktopLink), opened by the page itself.
 		// The field is the session an agent recorded on the item (start_item); the board's own runs keep theirs on the
 		// run, so with none recorded it shows the newest run's, greyed (dispatch.js runsOf), and that run's link.
-		const run = !i.session && typeof runsOf === "function" ? runsOf(i).find((x) => x.session) : null;
+		const run = rdRun(i);
 		const href = i.desktop || sessionHref(i.session || "") || run?.desktop || "";
 		const more = run ? ` title="${esc(`From its run of ${ago(run.started_at)}`)}"` : "";
 		return readerProp("Session", (MEMBER ? esc(i.session || "—") : rdInput("session", i.session, "Session", more, run?.session)) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
 	} },
 	// A decision's choices, one per line.
-	{ order: 85, html: (i) => i.kind !== "decision" ? "" : readerProp("Choices", `<textarea class="rd-val" data-field="options" rows="${Math.max(2, optionsOf(i).length)}" placeholder="One per line" aria-label="Choices, one per line">${esc(optionsOf(i).join("\n"))}</textarea>`) },
+	{ order: 85, html: (i, r) => i.kind !== "decision" || rdMore(i, r).includes("choices") ? "" : readerProp("Choices", `<textarea class="rd-val" data-field="options" rows="${Math.max(2, optionsOf(i).length)}" placeholder="One per line" aria-label="Choices, one per line">${esc(optionsOf(i).join("\n"))}</textarea>`) },
 	{ order: 110, html: (i, r) => {
 		const code = !r.compose && state.code[i.ref];
 		if (!code || (!code.prs.length && !code.commits.length)) return "";
@@ -241,13 +246,14 @@ const RD_PROPS = [
 		return readerProp("Code", `<ul class="rd-code">${[...prs, ...commits].join("")}${more}</ul>`);
 	} },
 	{ order: 130, html: (i, r) => !r.compose && i.sources ? readerProp("From", `<span class="rd-text">${esc(i.sources)}</span>`) : "" },
+	{ order: 190, html: (i, r) => { const more = rdMoreEdit(i, r); return more.length ? `<div class="rd-prop"><button type="button" class="rd-link rd-small" data-rd-more>Edit ${more.length > 1 ? `${more.slice(0, -1).join(", ")} or ` : ""}${more.at(-1)}</button></div>` : ""; } },
 	{ order: 200, html: (i, r) => r.compose || !i.updated_at ? "" : `<div class="rd-prop rd-muted rd-small">Updated ${esc(ago(i.updated_at))}</div>` },
 ];
 
 function createReader(host, opts = {}) {
 	const r = {
 		host, item: null, compose: false, draft: null, full: null, pending: [], drafts: new Map(), resume: new Set(), toAgent: new Set(),
-		briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, ownerPicked: false, err: "", propsOpen: false,
+		briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, ownerPicked: false, err: "", propsOpen: false, propsAll: false,
 	};
 	host.classList.add("rd");
 	host.innerHTML = `<div class="rd-bar">
@@ -503,7 +509,7 @@ function createReader(host, opts = {}) {
 		r.item = item;
 		r.full = item.loading ? null : item;
 		if (!same) {
-			Object.assign(r, { briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, err: "" });
+			Object.assign(r, { briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, propsAll: false, err: "" });
 			r.render();
 			const reply = $("[data-rd-reply]", host);
 			if (reply) reply.value = r.drafts.get(item.id) ?? "";
@@ -741,6 +747,12 @@ function createReader(host, opts = {}) {
 		const nav = q("[data-rd-nav]");
 		if (nav) return opts.nav?.(Number(nav.dataset.rdNav));
 		if (q("[data-rd-props]")) { r.propsOpen = !r.propsOpen; return r.render(); }
+		if (q("[data-rd-more]")) {
+			const first = rdMoreEdit(r.item, r)[0];
+			r.propsAll = true;
+			r.render();
+			return $(`[data-slot="props"] [data-field="${first === "choices" ? "options" : first}"]`, host)?.focus();
+		}
 		const choice = q("[data-rd-choice]");
 		if (choice) { choice.classList.add("picked"); return choose(Number(choice.dataset.rdChoice)); }
 		if (q("[data-rd-send-picks]")) return r.answer([...askTicked(r.item)]);
