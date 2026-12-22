@@ -1,7 +1,7 @@
-/* ---------- Usage: what Claude has used, a place of its own (#usage) ---------- */
+/* ---------- Usage: Claude Code and ChatGPT (Codex), a place of its own (#usage) ---------- */
 
-// From GET /api/usage (usage.ts), which reads Claude Code's transcripts on this computer (on the cloud board, a computer
-// that syncs with it reads them): cost at Claude API list prices and tokens by type, for every project or one, over a
+// From GET /api/usage (usage.ts), which reads Claude Code and Codex transcripts on this computer (on the cloud board, a computer
+// that syncs with it reads them): cost at API list prices and tokens by type, for every project or one, over a
 // time range, charted by project, model or app, and broken down by project, session, model, day or app. It opens from
 // the foot of the nav, for the project you're on; members don't have it (the board refuses them).
 //
@@ -16,11 +16,11 @@
 "use strict";
 
 // Row columns from /api/usage
-const H = 0, MODEL = 1, PROJ = 2, SESS = 3, APP = 4, SIDE = 5, REQ = 6, IN = 7, W5 = 8, W1 = 9, CR = 10, OUT = 11, COST = 12;
+const H = 0, MODEL = 1, PROJ = 2, SESS = 3, APP = 4, SIDE = 5, REQ = 6, IN = 7, W5 = 8, W1 = 9, CR = 10, OUT = 11, COST = 12, OTHER = 13, LONG = 14, FAST = 15;
 const HOUR = 3600e3, DAY = 864e5;
 const RANGES = [["24h", "Past 24 hours"], ["7d", "Past 7 days"], ["30d", "Past 30 days"], ["90d", "Past 90 days"], ["all", "All time"]];
 const METRICS = [["cost", "Cost"], ["tokens", "Tokens"]];
-const APP_NAMES = { "claude-desktop": "Desktop app", cli: "CLI", "sdk-cli": "Agent SDK", "sdk-ts": "Agent SDK", "sdk-py": "Agent SDK", unknown: "Unknown" };
+const APP_NAMES = { codex: "ChatGPT (Codex)", "claude-desktop": "Claude Desktop", cli: "Claude CLI", "sdk-cli": "Claude Agent SDK", "sdk-ts": "Claude Agent SDK", "sdk-py": "Claude Agent SDK", unknown: "Unknown" };
 const SLOTS = 8;
 // New usage at most once a minute while the place shows (the board's poll asks every 10 s).
 const EVERY = 60e3;
@@ -64,7 +64,10 @@ const fmtInt = (n) => Math.round(n).toLocaleString("en-US");
 const fmtPct = (x) => (x >= 0.995 ? "100" : x >= 0.1 ? (x * 100).toFixed(1) : x > 0 && x < 0.001 ? "<0.1" : (x * 100).toFixed(1)) + "%";
 const fmtVal = (n) => (ui.metric === "cost" ? fmtCost(n) : fmtTok(n));
 const fmtAxis = (n) => (ui.metric === "cost" ? fmtCostShort(n) : fmtTok(n));
-const tokens = (r) => r[IN] + r[W5] + r[W1] + r[CR] + r[OUT];
+const tokens = (r) => r[IN] + r[W5] + r[W1] + r[CR] + r[OUT] + (r[OTHER] || 0);
+const noPrice = (t) => t.tokens > 0 && t.unpriced === t.tokens;
+const costLabel = (t) => noPrice(t) ? "—" : fmtCost(t.cost);
+const requests = (t) => t.other ? (t.req ? fmtInt(t.req) + "+ requests" : "Requests unknown") : plural(t.req, "request");
 const metricOf = (r) => (ui.metric === "cost" ? r[COST] : tokens(r));
 // Days and times as the rest of the board writes them (time.js): "3 Nov", "Tue 3 Nov", "14:05".
 const fDay = (t) => day(t);
@@ -81,6 +84,7 @@ const dur = (ms) => {
 const plural = (n, w) => `${fmtInt(n)} ${w}${n === 1 ? "" : "s"}`;
 const appName = (a) => APP_NAMES[a] ?? a;
 const modelName = (m) => {
+	if (m.startsWith("gpt-")) return m.replace(/^gpt-/, "GPT-").replace(/-([a-z])/g, (_, c) => " " + c.toUpperCase());
 	const x = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(m);
 	return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}` : m.replace(/^claude-/, "");
 };
@@ -152,15 +156,21 @@ function filtered() {
 	return { start, rows: data.rows.filter((r) => r[H] + HOUR > start && (!ps || ps.has(r[PROJ])) && (ai < 0 || r[APP] === ai)) };
 }
 function sum(rows) {
-	const t = { req: 0, in: 0, w5: 0, w1: 0, cr: 0, out: 0, cost: 0, sessions: new Set(), savings: 0, sub: 0 };
+	const t = { req: 0, in: 0, w5: 0, w1: 0, cr: 0, out: 0, cost: 0, other: 0, unpriced: 0, sessions: new Set(), savings: 0, sub: 0, subTokens: 0, subPriced: false };
 	for (const r of rows) {
 		t.req += r[REQ]; t.in += r[IN]; t.w5 += r[W5]; t.w1 += r[W1]; t.cr += r[CR]; t.out += r[OUT]; t.cost += r[COST];
+		t.other += r[OTHER] || 0;
 		t.sessions.add(r[SESS]);
-		if (r[SIDE]) t.sub += r[COST];
 		const p = data.models[r[MODEL]].price;
-		if (p) t.savings += (r[CR] * (p[0] - p[2])) / 1e6;
+		if (r[SIDE]) {
+			t.sub += r[COST];
+			t.subTokens += tokens(r);
+			if (p) t.subPriced = true;
+		}
+		if (p) t.savings += (r[CR] * (p[0] - p[2]) * (r[LONG] || r[FAST] ? 2 : 1)) / 1e6;
+		else t.unpriced += tokens(r);
 	}
-	t.tokens = t.in + t.w5 + t.w1 + t.cr + t.out;
+	t.tokens = t.in + t.w5 + t.w1 + t.cr + t.out + t.other;
 	t.value = ui.metric === "cost" ? t.cost : t.tokens;
 	return t;
 }
@@ -265,21 +275,23 @@ function render() {
 	main.classList.toggle("is-loading", loading && !!data);
 	if (!data) {
 		paint(main, loadErr ? emptyState("Couldn't read usage", loadErr, `<button type="button" class="ghost" data-us-retry>Try again</button>`)
-			: emptyState("Reading Claude's transcripts…", "The first time can take a while: every session on this computer is read once."));
+			: emptyState("Reading usage…", "The first scan reads local Claude Code and Codex sessions."));
 		return;
 	}
 	fillPicks();
 	const { start, rows } = filtered();
 	const t = sum(rows);
+	const missing = [...new Set(rows.filter((r) => !data.models[r[MODEL]].price).map((r) => data.models[r[MODEL]].id))];
 	const isGlobal = !ui.project || ui.project === "~other";
 	const split = ui.split || (isGlobal ? "project" : "model");
 	const unitWord = ui.metric === "cost" ? "cost" : "processed tokens";
 	main.innerHTML = `
 		<div class="us-hero">
 			<div>
-				<div class="us-big">${ui.metric === "cost" ? fmtCost(t.cost) : fmtTok(t.tokens)}</div>
-				<div class="us-big-sub">${plural(t.sessions.size, "session")} · ${plural(t.req, "request")}${ui.metric === "cost" ? ` · ${fmtTok(t.tokens)} tokens` : ` · ${fmtCost(t.cost)}`}</div>
-				<div class="us-big-note">${esc(scopeName())}${ui.metric === "cost" ? " · at Claude API list prices" : ""}</div>
+				<div class="us-big">${ui.metric === "cost" ? costLabel(t) : fmtTok(t.tokens)}</div>
+				<div class="us-big-sub">${plural(t.sessions.size, "session")} · ${requests(t)}${ui.metric === "cost" ? ` · ${fmtTok(t.tokens)} tokens` : ` · ${costLabel(t)}`}</div>
+				<div class="us-big-note">${esc(scopeName())} · API list prices</div>
+				${t.unpriced ? `<div class="us-big-note">${fmtTok(t.unpriced)} tokens excluded from cost estimates</div>` : ""}
 				<ul class="us-legend" data-us="hero"></ul>
 			</div>
 			<div class="us-card">
@@ -308,9 +320,10 @@ function render() {
 			<div class="us-card us-table" data-us="table"></div>
 		</section>
 		<p class="us-foot">
-			Read from Claude Code's transcripts in <code>${esc(data.source)}</code> (${fmtInt(data.files)} files; every app writes there: the desktop app, the CLI and the Agent SDK), each response counted once.
-			Cost is what these tokens would cost on the Claude API at list prices (cache writes at 1.25× input for 5 minutes and 2× for an hour); on a subscription plan you don't pay it, but it shows where the work goes.
-			${data.unpriced.length ? `No price known for ${esc(data.unpriced.join(", "))}, counted as $0.` : ""}
+			${data.codexFiles != null ? `Scanned ${plural(data.files - data.codexFiles, "Claude Code file")} and ${plural(data.codexFiles, "Codex file")}, including archives. ChatGPT web and mobile chats are outside this report.` : "Includes local Claude Code sessions."}
+			Cost estimates use API list prices. Subscription charges and plan limits are separate.
+			${t.other ? `Codex reports ${fmtTok(t.other)} tokens without a breakdown or request count.` : ""}
+			${missing.length ? `Cost estimates exclude ${esc(missing.join(", "))}.` : ""}
 			Updated ${esc(ago(new Date(data.generated)))}.
 		</p>`;
 
@@ -323,17 +336,21 @@ function render() {
 		const share = t.value ? g.value / t.value : 0;
 		const name = heroDim === "project"
 			? `<button type="button" class="us-name" data-project="${esc(data.projects[g.id].key)}" title="This project's usage">${esc(d.name(g.id))}<small>${plural(g.sessions.size, "session")}</small></button>`
-			: `<span class="us-name">${esc(d.name(g.id))}<small>${plural(g.req, "request")}</small></span>`;
-		return `<li><span class="us-dot" style="background:${d.color(g.id)}"></span>${name}<span class="us-val">${fmtVal(g.value)}</span>
-			<span class="us-meta">${fmtPct(share)} of ${ui.metric === "cost" ? "cost" : "tokens"} · ${ui.metric === "cost" ? fmtTok(g.tokens) + " tokens" : fmtCost(g.cost)}</span></li>`;
+			: `<span class="us-name">${esc(d.name(g.id))}<small>${requests(g)}</small></span>`;
+		return `<li><span class="us-dot" style="background:${d.color(g.id)}"></span>${name}<span class="us-val">${ui.metric === "cost" ? costLabel(g) : fmtTok(g.tokens)}</span>
+			<span class="us-meta">${fmtPct(share)} of ${ui.metric === "cost" ? "cost" : "tokens"} · ${ui.metric === "cost" ? fmtTok(g.tokens) + " tokens" : costLabel(g)}</span></li>`;
 	}).join("") + (heroGroups.length > heroShown.length ? `<li><span></span><span class="us-meta us-more-note">and ${heroGroups.length - heroShown.length} more in the breakdown below</span></li>` : "");
 
 	const splits = [["project", "Projects"], ["model", "Models"], ["app", "Apps"]].filter(([k]) => k !== "project" || isGlobal);
 	seg(el("split"), splits, "split", split);
-	drawChart(rows, start, split);
+	if (ui.metric === "cost" && noPrice(t)) {
+		el("chart-title").textContent = "Cost";
+		el("chart").innerHTML = emptyState("No prices available", "Select Tokens to see activity over time.");
+	} else drawChart(rows, start, split);
 	drawTiles(t);
 	drawMix(rows, t);
-	drawHeat(rows);
+	if (ui.metric === "cost" && noPrice(t)) el("heat").closest("section").hidden = true;
+	else drawHeat(rows);
 	drawTable(rows, t, isGlobal);
 }
 
@@ -452,14 +469,16 @@ function drawTiles(t) {
 	const uncachedCost = t.cost && t.cost + t.savings;
 	const tile = (k, v, h = "") => `<div class="us-tile"><div class="us-k">${esc(k)}</div><div class="us-v">${v}</div>${h ? `<div class="us-h">${h}</div>` : ""}</div>`;
 	el("tiles").innerHTML = [
-		tile("Cost", esc(fmtCost(t.cost)), t.sessions.size ? `${esc(fmtCost(t.cost / t.sessions.size))} per session` : ""),
-		tile("Processed tokens", esc(fmtTok(t.tokens)), `${esc(fmtInt(t.req))} requests`),
+		tile("Estimated cost", esc(costLabel(t)), t.unpriced ? "Some prices unavailable" : t.sessions.size ? `${esc(fmtCost(t.cost / t.sessions.size))} per session` : ""),
+		tile("Processed tokens", esc(fmtTok(t.tokens)), requests(t)),
 		tile("Cached input", esc(fmtTok(t.cr)), t.tokens ? `${fmtPct(t.cr / t.tokens)} of tokens` : ""),
 		tile("Cache writes", esc(fmtTok(t.w5 + t.w1)), t.w1 ? `${fmtPct(t.w1 / (t.w5 + t.w1))} kept for 1 hour` : ""),
 		tile("Uncached input", esc(fmtTok(t.in))),
 		tile("Output", esc(fmtTok(t.out)), t.req ? `${esc(fmtTok(t.out / t.req))} per request` : ""),
-		tile("Cache savings", esc(fmtCost(t.savings)), uncachedCost ? `${fmtPct(t.savings / uncachedCost)} less than uncached` : ""),
-		tile("Subagents", esc(fmtCost(t.sub)), t.cost ? `${fmtPct(t.sub / t.cost)} of cost` : ""),
+		tile("Cache savings", noPrice(t) ? "—" : esc(fmtCost(t.savings)), uncachedCost ? `${fmtPct(t.savings / uncachedCost)} less than uncached` : ""),
+		ui.metric === "tokens" || (t.subTokens && !t.subPriced)
+			? tile("Subagents", fmtTok(t.subTokens), t.tokens ? `${fmtPct(t.subTokens / t.tokens)} of tokens` : "")
+			: tile("Subagents", esc(fmtCost(t.sub)), t.cost ? `${fmtPct(t.sub / t.cost)} of cost` : ""),
 	].join("");
 }
 
@@ -470,7 +489,11 @@ function drawMix(rows, t) {
 	for (const r of rows) {
 		const p = data.models[r[MODEL]].price;
 		if (!p) continue;
-		c.in += (r[IN] * p[0]) / 1e6; c.out += (r[OUT] * p[1]) / 1e6; c.cr += (r[CR] * p[2]) / 1e6; c.w += (r[W5] * p[3] + r[W1] * p[4]) / 1e6;
+		const inputRate = (r[LONG] || r[FAST] ? 2 : 1) / 1e6;
+		c.in += r[IN] * p[0] * inputRate;
+		c.out += r[OUT] * p[1] * (r[LONG] ? 1.5 : r[FAST] ? 2 : 1) / 1e6;
+		c.cr += r[CR] * p[2] * inputRate;
+		c.w += (r[W5] * p[3] + r[W1] * p[4]) * inputRate;
 	}
 	const types = [
 		["Input", "var(--us-t1)", t.in, c.in],
@@ -478,11 +501,14 @@ function drawMix(rows, t) {
 		["Cache read", "var(--us-t3)", t.cr, c.cr],
 		["Output", "var(--us-t4)", t.out, c.out],
 	];
-	const bar = (idx, total, fmt, label) => `<div class="us-mix-row"><div class="us-mix-lab"><span>${label}</span><span>${esc(fmt(total))}</span></div>
-		<div class="us-stack" role="img" aria-label="${esc(label)}: ${types.map((ty) => `${ty[0]} ${fmt(ty[idx])}`).join(", ")}">${types.filter((ty) => ty[idx] > 0).map((ty) => `<div style="flex:${ty[idx] / (total || 1)};background:${ty[1]}" title="${esc(ty[0])}: ${esc(fmt(ty[idx]))} (${fmtPct(ty[idx] / (total || 1))})"></div>`).join("")}</div>
-		<div class="us-mix-legend">${types.map((ty) => `<span><i style="background:${ty[1]}"></i>${esc(ty[0])} <b>${esc(fmt(ty[idx]))}</b> <span>${fmtPct(total ? ty[idx] / total : 0)}</span></span>`).join("")}</div></div>`;
+	const bar = (idx, total, fmt, label) => {
+		const parts = idx === 2 && t.other ? [...types, ["Unclassified", "var(--us-so)", t.other]] : types;
+		return `<div class="us-mix-row"><div class="us-mix-lab"><span>${label}</span><span>${esc(fmt(total))}</span></div>
+		<div class="us-stack" role="img" aria-label="${esc(label)}: ${parts.map((ty) => `${ty[0]} ${fmt(ty[idx])}`).join(", ")}">${parts.filter((ty) => ty[idx] > 0).map((ty) => `<div style="flex:${ty[idx] / (total || 1)};background:${ty[1]}" title="${esc(ty[0])}: ${esc(fmt(ty[idx]))} (${fmtPct(ty[idx] / (total || 1))})"></div>`).join("")}</div>
+		<div class="us-mix-legend">${parts.map((ty) => `<span><i style="background:${ty[1]}"></i>${esc(ty[0])} <b>${esc(fmt(ty[idx]))}</b> <span>${fmtPct(total ? ty[idx] / total : 0)}</span></span>`).join("")}</div></div>`;
+	};
 	const ctot = c.in + c.w + c.cr + c.out;
-	el("mix").innerHTML = bar(2, t.tokens, fmtTok, "Tokens by type") + bar(3, ctot, fmtCost, "Cost by type");
+	el("mix").innerHTML = bar(2, t.tokens, fmtTok, "Tokens by type") + (noPrice(t) ? "" : bar(3, ctot, fmtCost, "Cost by type"));
 }
 
 // ---------- heatmap: weekday × hour ----------
@@ -518,7 +544,7 @@ function drawTable(rows, t, isGlobal) {
 	paint(by, options(tabs, which));
 	by.value = which;
 	const share = (v) => `<div class="us-share"><span>${fmtPct(t.value ? v / t.value : 0)}</span><span class="us-sbar"><i style="width:${Math.max(0.5, (t.value ? v / t.value : 0) * 100)}%"></i></span></div>`;
-	const numCols = (g) => `<td class="r us-narrow-hide">${fmtInt(g.req)}</td><td class="r">${esc(fmtCost(g.cost))}</td><td class="r">${share(g.value)}</td><td class="r">${esc(fmtTok(g.tokens))}</td>`;
+	const numCols = (g) => `<td class="r us-narrow-hide">${g.other ? g.req ? fmtInt(g.req) + "+" : "—" : fmtInt(g.req)}</td><td class="r">${esc(costLabel(g))}</td><td class="r">${share(g.value)}</td><td class="r">${esc(fmtTok(g.tokens))}</td>`;
 	const head = (first) => `<thead><tr><th>#</th><th>${first}</th><th class="r us-narrow-hide">Requests</th><th class="r">Cost</th><th class="r">Share</th><th class="r">Tokens</th></tr></thead>`;
 	let body = "", list;
 	const LIMIT = 25;
@@ -541,7 +567,7 @@ function drawTable(rows, t, isGlobal) {
 		body = (ui.tableAll ? list : list.slice(0, LIMIT)).map((g, i) => {
 			let sub = plural(g.sessions.size, "session");
 			if (which === "project") { const p = data.projects[g.id]; sub += p.board ? "" : " · not on the board"; }
-			if (which === "model") { const p = data.models[g.id].price; if (p) sub += ` · $${p[0]} in / $${p[1]} out per M`; }
+			if (which === "model") { const p = data.models[g.id].price; if (p) sub += ` · from $${p[0]} in / $${p[1]} out per M`; }
 			const goTo = which === "project" ? ` class="us-go" data-project="${esc(data.projects[g.id].key)}" title="This project's usage"` : "";
 			return `<tr${goTo}><td class="us-rank">${i + 1}</td><td class="us-name-cell"><div class="us-nm"><i style="background:${d.color(g.id)}"></i><span>${esc(d.name(g.id))}</span></div><div class="us-sub">${esc(sub)}</div></td>${numCols(g)}</tr>`;
 		}).join("");
@@ -561,6 +587,7 @@ async function load(fresh = false) {
 	if (data) el("main").classList.add("is-loading");
 	try {
 		const d = await api("/api/usage" + (fresh ? "?fresh=1" : ""));
+		if (d.error) throw new Error(d.error);
 		loadedAt = Date.now();
 		loadErr = "";
 		// The same answer (api() gives back the very object on a 304): nothing to draw again.

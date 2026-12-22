@@ -346,7 +346,7 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// What the desktop app asks to tell a running board from anything else on the port: cheap, no auth, no database.
 		"/api/ping": () => Response.json(h.ping(), { headers: { "cache-control": "no-store" } }),
-		// Claude usage, from Claude Code's transcripts on this computer (usage.ts). It shows which folders you work in,
+		// Usage from Claude Code and Codex transcripts on this computer (usage.ts). It shows which folders you work in,
 		// so like the vault it answers only this computer. It is a place of the board's page (#usage, ui/usage.js); the
 		// address of the page it used to be sends you there, with the project and choices it named.
 		"/usage": (req, srv) => (localRead(req, srv) ? Response.redirect(usageHash(req.url), 302) : json({ error: "usage opens only on this computer (localhost)" }, 403)),

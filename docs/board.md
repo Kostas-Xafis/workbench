@@ -187,7 +187,11 @@ A check is something you try on a device, so it runs one step at a time. **Start
 
 ## Usage
 
-Usage, at the foot of the nav (`#usage`, a place like Jobs and Settings): what Claude has used, for the project you're on or all of them: cost at Claude API list prices, tokens by type, charts by project, model or app, and breakdowns by session and day. It reads Claude Code's transcripts in `~/.claude/projects` and opens only on this computer. A worktree counts with its project; other folders are under "Other folders". The address keeps the project, app, range and the rest, so Back, a reload or a link shows the same; the old `/usage` address sends you there.
+Open **Usage** at the foot of the navigation to see tokens and estimated cost for the current project or all projects. Choose **ChatGPT (Codex)** in **All apps** to isolate Codex work. Compare projects, models or apps on the chart, or break the figures down by session or day. The address keeps those choices.
+
+The board reads Claude Code transcripts in `~/.claude/projects` and Codex session files in `~/.codex/sessions` and `~/.codex/archived_sessions`. It respects `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. Codex session names come from `session_index.jsonl`. Ordinary ChatGPT web and mobile chats are outside this report. On a cloud board, a connected computer supplies the report, including session titles and project labels. Members cannot open Usage.
+
+Costs estimate the API value of the work using list prices, including [OpenAI's standard token rates](https://developers.openai.com/api/docs/pricing/). Subscription charges and remaining plan limits are separate. Sessions that only report a token total count toward tokens. Their request count and cost are unknown. Models without a known price also contribute tokens only.
 
 ## From the phone
 

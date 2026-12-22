@@ -1,7 +1,7 @@
 // The board's HTTP side, on a real server: a subprocess on port 4401 with its own throwaway database and home folder
-// (so it never reads the real board or Claude's transcripts), stopped when the tests end.
+// (so it never reads the real board or real usage transcripts), stopped when the tests end.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const PORT = Number(process.env.WB_PORT); // from the preload (WB_TEST_PORT, default 4401)
@@ -20,6 +20,8 @@ beforeAll(async () => {
 			WB_BACKUPS: join(dir, "backups"),
 			WB_PORT: String(PORT),
 			HOME: join(dir, "home"),
+			CODEX_HOME: join(dir, "codex"),
+			CLAUDE_CONFIG_DIR: join(dir, "claude"),
 			XDG_RUNTIME_DIR: join(dir, "run"),
 			XDG_CONFIG_HOME: join(dir, "config"),
 		},
@@ -56,6 +58,73 @@ describe("server", () => {
 		expect(res.status).toBe(201);
 		const items = (await (await fetch(`${BASE}/api/items?project=demo`)).json()) as { title: string }[];
 		expect(items.map((i) => i.title)).toEqual(["From a test"]);
+	});
+
+	test("Usage combines Claude and Codex, including archived subagents, indexed titles and incremental reads", async () => {
+		const usage = async () => {
+			const res = await fetch(BASE + "/api/usage?fresh=1");
+			expect(res.status).toBe(200);
+			return await res.json() as Awaited<ReturnType<typeof import("../src/usage").usageData>>;
+		};
+		const project = { slug: "usage", name: "Usage test", path: join(dir, "src") };
+		mkdirSync(project.path);
+		expect((await post("/api/projects", JSON.stringify(project), "application/json")).status).toBe(201);
+		const timestamp = "2026-10-12T10:00:00Z";
+		const line = (type: string, payload: object, time = timestamp) => JSON.stringify({ type, timestamp: time, payload }) + "\n";
+		const meta = line("session_meta", { id: "main", cwd: dir, git: { branch: "feature" } });
+		const turn = line("turn_context", { model: "gpt-6.3-astra", cwd: join(project.path, "lib") });
+		const counts = { input_tokens: 1000, cached_input_tokens: 800, output_tokens: 100, reasoning_output_tokens: 50, total_tokens: 1100 };
+		const tokens = (info: object | null, time = timestamp) => line("event_msg", { type: "token_count", info }, time);
+		const first = tokens({ total_token_usage: counts, last_token_usage: counts });
+		const sessions = join(dir, "codex/sessions/2026/10/12");
+		const archive = join(dir, "codex/archived_sessions");
+		const file = join(sessions, "rollout-main.jsonl");
+		mkdirSync(sessions, { recursive: true });
+		mkdirSync(archive);
+		mkdirSync(join(dir, "claude/projects"), { recursive: true });
+		writeFileSync(join(dir, "claude/projects/chat.jsonl"), JSON.stringify({
+			type: "assistant", cwd: dir, timestamp, sessionId: "chat", entrypoint: "cli",
+			message: { id: "one", model: "claude-sonnet-4", usage: { input_tokens: 100, output_tokens: 20 } },
+		}) + "\n");
+		writeFileSync(join(dir, "codex/session_index.jsonl"), JSON.stringify({ id: "main", thread_name: "Release prep" }) + "\n");
+		writeFileSync(file, meta + turn + line("response_item", { text: "private message" }) + tokens(null) + first + first);
+		writeFileSync(join(archive, "copy.jsonl"), meta + turn + first);
+		writeFileSync(join(archive, "child.jsonl"),
+			line("session_meta", { id: "child", parent_thread_id: "main", cwd: dir }) + meta + turn +
+			tokens({ total_token_usage: counts }, "2026-10-12T09:00:00Z") +
+			tokens({ total_token_usage: { input_tokens: 1100, cached_input_tokens: 800, output_tokens: 110 } }));
+		const d = await usage();
+		expect(d.codexFiles).toBe(3);
+		expect(d.rows).toHaveLength(3);
+		expect(d.sessions).toHaveLength(2);
+		expect(JSON.stringify(d)).not.toContain("private message");
+		const main = d.rows.find((r) => d.apps[r[4]] === "codex" && !r[5])!;
+		expect(d.sessions[main[3]]).toMatchObject({ id: "main", title: "Release prep", branch: "feature" });
+		expect(d.projects[main[2]].key).toBe(project.slug);
+		expect(main.slice(6, 13)).toEqual([1, 200, 0, 0, 800, 100, 0.00592]);
+		expect(d.rows.find((r) => r[5])!.slice(3, 12)).toEqual([main[3], main[4], 1, 1, 100, 0, 0, 0, 10]);
+		expect(d.rows.find((r) => d.apps[r[4]] === "cli")!.slice(6, 13)).toEqual([1, 100, 0, 0, 0, 20, 0.0006]);
+
+		// Incomplete lines wait for the next scan. A repeated cumulative count isn't another request.
+		const second = tokens({ total_token_usage: { total_tokens: 2200 }, last_token_usage: counts });
+		appendFileSync(file, first + "{bad token_count}\n" + line("turn_context", { model: "gpt-6-luna" }) + second.trimEnd());
+		expect((await usage()).rows).toEqual(d.rows);
+		appendFileSync(file, "\n");
+		const changed = await usage();
+		expect(changed.rows).toHaveLength(4);
+		expect(changed.rows.find((r) => changed.models[r[1]].id === "gpt-6-luna")!.slice(6, 13)).toEqual([1, 200, 0, 0, 800, 100, 0.000078]);
+
+		// Long-context prices apply per response, before grouping the hour. The starting total includes earlier work.
+		const large = { input_tokens: 300000, cached_input_tokens: 200000, output_tokens: 1000 };
+		writeFileSync(file, meta + turn + tokens({ total_token_usage: { total_tokens: 501000 }, last_token_usage: large }));
+		const long = (await usage()).rows.find((r) => r[14])!;
+		expect(long.slice(6, 13)).toEqual([1, 100000, 0, 0, 200000, 1000, 1.82]);
+
+		writeFileSync(file, meta + tokens({ total_token_usage: { total_tokens: 321 } }));
+		const summary = await usage();
+		expect(summary.unpriced).toContain("Codex total only");
+		expect(summary.rows.find((r) => r[13])!.slice(6, 14)).toEqual([0, 0, 0, 0, 0, 0, 0, 321]);
+		expect(summary.models.some((m) => m.id === "gpt-6-luna")).toBe(false);
 	});
 
 	test("Export downloads the board as JSON Lines, streamed, not held for an ETag", async () => {

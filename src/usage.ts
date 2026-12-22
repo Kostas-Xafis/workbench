@@ -1,8 +1,7 @@
 /**
- * Claude usage, read from Claude Code's own transcripts in ~/.claude/projects (every app writes there: the desktop
- * app, the CLI, the SDK). Each assistant line carries the request's token usage; one response is written as several
- * lines with the same message id, and a resumed or forked session copies earlier lines into its new file, so usage is
- * counted once per message id.
+ * Usage from Claude Code transcripts and Codex rollouts (codex-usage.ts). Each Claude assistant line carries the
+ * request's token usage. One response can span several lines, and forks can copy earlier lines, so Claude usage
+ * is counted once per message id.
  *
  * Files are append-only, so each one is read from where the last look stopped; a file that shrank is read again.
  * The page gets hourly rows (hour × model × project × session × app × subagent) and slices them itself.
@@ -10,13 +9,28 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { CodexUsage } from "./codex-usage";
 import { toBoard } from "./folders";
 
 export const CLAUDE_PROJECTS = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 
-/** $ per million tokens: input, output, cache read, cache write (5 min), cache write (1 h). Claude API list prices. */
+const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), ".codex");
+const CODEX_INDEX = join(CODEX_HOME, "session_index.jsonl");
+
+/** Standard API prices per million tokens: input, output, cache read, short write, long write. */
 type Price = [number, number, number, number, number];
 const PRICES: [RegExp, Price][] = [
+	// https://developers.openai.com/api/docs/pricing and the individual model pages. Short context.
+	[/^gpt-6\.[23]-astra$/, [8, 40, 0.4, 10, 20]],
+	[/^gpt-6-astra$/, [10, 50, 1, 12.5, 25]],
+	[/^gpt-6\.2-sol$/, [2, 10, 0.1, 2.5, 5]],
+	[/^gpt-6-sol$/, [2, 10, 0.2, 2.5, 5]],
+	[/^gpt-6\.1-terra$/, [1, 5, 0.05, 1.25, 2.5]],
+	[/^gpt-6-luna$/, [0.1, 0.5, 0.01, 0.125, 0.25]],
+	[/^gpt-5\.5$/, [5, 30, 0.5, 0, 0]],
+	[/^gpt-5\.4$/, [2.5, 15, 0.25, 0, 0]],
+	[/^gpt-5\.(2(-codex)?|3-codex)$/, [1.75, 14, 0.175, 0, 0]],
+	[/^gpt-5(\.1)?(-codex)?$/, [1.25, 10, 0.125, 0, 0]],
 	[/fable-5-2|mythos-5-2/, [8, 40, 0.2, 10, 16]],
 	[/fable-5-1|mythos-5-1/, [10, 50, 0.25, 12.5, 20]],
 	[/fable-5|mythos-5/, [10, 50, 1, 12.5, 20]],
@@ -36,9 +50,9 @@ export function priceOf(model: string): Price | null {
 	return priceCache.get(model)!;
 }
 
-/** One API response: [time ms, model, cwd, session, app, subagent, input, write 5m, write 1h, cache read, output, fast]. */
-type Msg = [number, string, string, string, string, 0 | 1, number, number, number, number, number, 0 | 1];
-type FileState = { size: number; offset: number; msgs: Map<string, Msg>; titles: Map<string, string>; branches: Map<string, string> };
+/** One API response: [time ms, model, cwd, session, app, subagent, input, short write, long write, cache read, output, fast, unclassified tokens]. */
+export type Msg = [number, string, string, string, string, 0 | 1, number, number, number, number, number, 0 | 1, number?];
+type FileState = { codex?: CodexUsage; size: number; offset: number; msgs: Map<string, Msg>; titles: Map<string, string>; branches: Map<string, string> };
 
 const files = new Map<string, FileState>();
 let scanning: Promise<void> | null = null;
@@ -54,19 +68,30 @@ function walk(dir: string, out: string[]) {
 	for (const e of entries) {
 		const p = join(dir, e.name);
 		if (e.isDirectory()) walk(p, out);
-		else if (e.name.endsWith(".jsonl")) out.push(p);
+		else if (e.isFile() && e.name.endsWith(".jsonl")) out.push(p);
 	}
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-function readLines(st: FileState, text: string, sidechainFile: boolean) {
+function readLines(st: FileState, text: string, sidechainFile: boolean, index: boolean) {
 	let start = 0;
 	while (start < text.length) {
 		let end = text.indexOf("\n", start);
 		if (end < 0) end = text.length;
 		const line = text.slice(start, end);
 		start = end + 1;
+		if (st.codex) {
+			st.codex.read(line, st.msgs, st.branches);
+			continue;
+		}
+		if (index) {
+			try {
+				const { id, thread_name } = JSON.parse(line);
+				if (typeof id === "string" && typeof thread_name === "string" && thread_name.trim()) st.titles.set(id, thread_name.trim());
+			} catch {}
+			continue;
+		}
 		if (line.includes('"usage"') && line.includes('"type":"assistant"')) {
 			let d;
 			try {
@@ -118,9 +143,13 @@ function readLines(st: FileState, text: string, sidechainFile: boolean) {
 async function scan() {
 	const paths: string[] = [];
 	walk(CLAUDE_PROJECTS, paths);
+	const claudeFiles = paths.length;
+	walk(join(CODEX_HOME, "sessions"), paths);
+	walk(join(CODEX_HOME, "archived_sessions"), paths);
+	if (existsSync(CODEX_INDEX)) paths.push(CODEX_INDEX);
 	const seen = new Set(paths);
 	for (const p of files.keys()) if (!seen.has(p)) files.delete(p);
-	for (const p of paths) {
+	for (const [i, p] of paths.entries()) {
 		let size;
 		try {
 			size = statSync(p).size;
@@ -129,12 +158,19 @@ async function scan() {
 		}
 		let st = files.get(p);
 		if (st && st.size === size) continue;
-		if (!st || size < st.offset) {
+		if (!st || size < st.size) {
 			st = { size: 0, offset: 0, msgs: new Map(), titles: new Map(), branches: new Map() };
+			if (i >= claudeFiles && p !== CODEX_INDEX) st.codex = new CodexUsage();
 			files.set(p, st);
 		}
-		st.offset += await readFrom(p, st, size);
-		st.size = size;
+		try {
+			st.offset += await readFrom(p, st, size);
+			st.size = size;
+		} catch (e) {
+			// A session may move to the archive between the directory scan and the read.
+			if (!["ENOENT", "EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+			files.delete(p);
+		}
 	}
 	lastScan = Date.now();
 }
@@ -159,7 +195,7 @@ async function readFrom(path: string, st: FileState, size: number) {
 		}
 		const head = chunk.subarray(0, nl);
 		const block = pending.length ? Buffer.concat([...pending, head]) : head;
-		readLines(st, decoder.decode(block), side);
+		readLines(st, decoder.decode(block), side, path === CODEX_INDEX);
 		done += pendingBytes + nl + 1;
 		const rest = chunk.subarray(nl + 1);
 		pending = rest.length ? [rest.slice()] : [];
@@ -181,11 +217,17 @@ export async function refreshUsage(force = false) {
 	return scanning;
 }
 
+/** OpenAI applies long-context rates to the whole request, including cached input. */
+function longContext(m: Msg) {
+	return /^gpt-(6|5\.[45])/.test(m[1]) && m[6] + m[7] + m[8] + m[9] > 272_000;
+}
+
 /** What one response cost at list prices ($); 0 for a model without a price. */
 function msgCost(m: Msg) {
 	const [, model, , , , , inp, w5, w1, cr, out, fast] = m;
 	const [pi, po, pr, pw5, pw1] = priceOf(model) ?? [0, 0, 0, 0, 0];
-	return ((inp * pi + out * po + cr * pr + w5 * pw5 + w1 * pw1) / 1e6) * (fast ? 2 : 1);
+	const input = inp * pi + cr * pr + w5 * pw5 + w1 * pw1;
+	return (longContext(m) ? input * 2 + out * po * 1.5 : (input + out * po) * (fast ? 2 : 1)) / 1e6;
 }
 
 /**
@@ -237,7 +279,7 @@ function repoRoot(dir: string, home: string) {
 
 /**
  * Everything the usage page needs, dictionary-coded: rows are
- * [hour (ms), model, project, session, app, subagent, requests, input, write 5m, write 1h, cache read, output, cost $].
+ * [hour (ms), model, project, session, app, subagent, requests, input, short write, long write, cache read, output, cost $, unclassified, long context, fast].
  */
 export async function usageData(list: Project[]) {
 	await refreshUsage();
@@ -292,16 +334,18 @@ export async function usageData(list: Project[]) {
 		const cost = msgCost(m);
 		const hour = Math.floor(ts / HOUR) * HOUR;
 		const mi = models.id(model), pj = projectOf(cwd), si = sessions.id(session), ai = apps.id(app);
-		const key = `${hour}|${mi}|${pj}|${si}|${ai}|${side}`;
+		const long = Number(longContext(m));
+		const key = `${hour}|${mi}|${pj}|${si}|${ai}|${side}|${long}|${m[11]}`;
 		let r = rows.get(key);
-		if (!r) rows.set(key, (r = [hour, mi, pj, si, ai, side, 0, 0, 0, 0, 0, 0, 0]));
-		r[6]++;
+		if (!r) rows.set(key, (r = [hour, mi, pj, si, ai, side, 0, 0, 0, 0, 0, 0, 0, 0, long, m[11]]));
+		if (!m[12]) r[6]++;
 		r[7] += inp;
 		r[8] += w5;
 		r[9] += w1;
 		r[10] += cr;
 		r[11] += out;
 		r[12] += cost;
+		r[13] += m[12] ?? 0;
 		const info = sessionInfo.get(si);
 		if (!info) sessionInfo.set(si, { first: ts, last: ts, project: pj, app: ai });
 		else {
@@ -313,7 +357,8 @@ export async function usageData(list: Project[]) {
 	return {
 		generated: Date.now(),
 		source: CLAUDE_PROJECTS,
-		files: files.size,
+		codexFiles: [...files.values()].filter((st) => st.codex).length,
+		files: files.size - Number(files.has(CODEX_INDEX)),
 		models: models.values.map((id) => ({ id, price: priceOf(id) })),
 		apps: apps.values,
 		projects: projectsOut,

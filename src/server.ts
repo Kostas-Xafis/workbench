@@ -40,7 +40,7 @@ export function serve({ lan = false } = {}) {
 	// This computer's folders for the board's projects (folders.ts): the board's, or where they are here.
 	useLocalFolders(db);
 	checkUi().catch(() => {});
-	// The first read of Claude's transcripts takes seconds, so it starts now rather than when the page is opened.
+	// The first read of local transcripts takes seconds, so it starts now rather than when the page is opened.
 	refreshUsage().catch(() => {});
 	const loopback = (req: Request, srv: Server<unknown>) =>
 		["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(srv.requestIP(req)?.address ?? "");
