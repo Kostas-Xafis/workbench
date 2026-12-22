@@ -209,7 +209,8 @@ async function run(cwd: string, opts: Args, prompt: string, gitInfo: Git | ""): 
 	const started = Date.now();
 	const child = spawn(dshBin(), dshArgs, {
 		cwd,
-		env: { ...process.env, WB_AUTHOR: process.env.WB_AUTHOR || "agent" },
+		// What it writes with `wb` is an agent's, whoever started it: a script of the owner's may say WB_AUTHOR=kostas.
+		env: { ...process.env, WB_AUTHOR: "agent" },
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const finish = (code: number) => {
