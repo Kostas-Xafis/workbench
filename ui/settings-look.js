@@ -64,7 +64,7 @@ function setLookRender() {
 		control: ctlToggle({ pref: "look.keys", def: false }, { label: "Show key hints" }),
 	});
 	const keys = `<div class="so-wide"><dl class="lk-keys">${SHORTCUTS().map(([k, what]) => `<dt>${kbdKeys(k)}</dt><dd>${esc(what)}</dd>`).join("")}</dl></div>`;
-	return optGroup("Look", [theme, hints, zoom].filter(Boolean)) + (narrow() ? "" : optFold("Keyboard shortcuts", [keys], { key: "set-about-keys" }));
+	return optGroup("Look", [theme, hints, zoom].filter(Boolean)) + optGroup("Opening", [keptRow()]) + (narrow() ? "" : optFold("Keyboard shortcuts", [keys], { key: "set-about-keys" }));
 }
 async function setLookLoad() {
 	if (app?.core) zoomLevel = await app.core.invoke("zoom_level").catch(() => zoomLevel);

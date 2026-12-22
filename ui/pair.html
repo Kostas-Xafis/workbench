@@ -65,6 +65,8 @@ a { color: var(--accent); }
 </main>
 <script>
 (() => {
+	// A device that isn't paired (any more) keeps nothing of the board (ui/kept.js).
+	try { localStorage.removeItem("wb.kept"); indexedDB.deleteDatabase("workbench"); } catch {}
 	const $ = (s) => document.querySelector(s);
 	// Over https (the cloud board) nothing is in the clear; a keyboard and a mouse are more likely a computer's browser.
 	$("#plain").hidden = location.protocol === "https:";

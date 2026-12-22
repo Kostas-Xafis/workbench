@@ -88,8 +88,8 @@ function scopeChanged() {
 }
 
 async function loadOrgs() {
-	// An older cloud board has no organizations: then there are none.
-	const orgs = await api("/api/orgs").catch(() => []);
+	// An older cloud board has no organizations: then there are none. A board that can't be reached still has its own.
+	const orgs = await api("/api/orgs").catch(() => state.orgs);
 	if (orgs === state.orgs) return false;
 	const before = JSON.stringify(state.orgs);
 	state.orgs = orgs;
