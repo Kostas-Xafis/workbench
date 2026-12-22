@@ -31,6 +31,7 @@ import inboxCss from "../ui/inbox.css" with { type: "file" };
 import inboxJs from "../ui/inbox.js" with { type: "file" };
 import jobsCss from "../ui/jobs.css" with { type: "file" };
 import jobsJs from "../ui/jobs.js" with { type: "file" };
+import keptJs from "../ui/kept.js" with { type: "file" };
 import kitCss from "../ui/kit.css" with { type: "file" };
 import kitJs from "../ui/kit.js" with { type: "file" };
 import linksCss from "../ui/links.css" with { type: "file" };
@@ -111,6 +112,7 @@ export const UI: Record<string, string> = {
 	"inbox.js": inboxJs,
 	"jobs.css": jobsCss,
 	"jobs.js": jobsJs,
+	"kept.js": keptJs,
 	"kit.css": kitCss,
 	"kit.js": kitJs,
 	"links.css": linksCss,

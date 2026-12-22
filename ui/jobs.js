@@ -35,8 +35,9 @@ async function jobsLoad() {
 	try {
 		jobs.data = await api("/api/jobs");
 	} catch {
-		// No route (an older board) or no answer: nothing to show, and no error on the page.
-		jobs.data = null;
+		// No route (an older board): nothing to show, and no error on the page. While the board can't be reached
+		// (kept.js), what it said last.
+		if (!keep.lost) jobs.data = null;
 	}
 	// Drawn on every poll even when the answer is the same: "12 min left" ticks with the clock.
 	const before = jobs.running;

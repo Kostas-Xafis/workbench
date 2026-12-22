@@ -8,15 +8,25 @@ async function start() {
 	const named = location.hash.match(/^#project\/([^/]+)$/);
 	if (named) state.project = decodeURIComponent(named[1]);
 	else if (!location.hash || /^#item\//.test(location.hash)) state.project = "";
-	await Promise.all([loadProjects(), loadSettings()]);
-	await Promise.all([loadItems(), loadLinks(), loadReports(), loadSources(), loadTrackers()]);
+	const load = async () => {
+		await Promise.all([loadProjects(), loadSettings()]);
+		await Promise.all([loadItems(), loadLinks(), loadReports(), loadTrackers()]);
+	};
+	// At once from what the board showed last, when this browser kept it (kept.js). Anything wrong with that, and it's
+	// dropped and the board is asked, as on a first visit.
+	if (await keptOpen()) await load().catch(() => { keptForget(); return load(); });
+	else await load();
 	route();
 	renderNotify();
 	loadRepos();
+	hookRun(hooks.start);
+	// From here on everything comes from the board, starting with what was just drawn. Notifications compare with what
+	// the board has now, never with what was kept.
+	await keptDrawn();
+	loadSources().catch(() => {});
 	notifyCheck().catch(() => {});
 	updLoad().catch(() => {});
 	maybeWelcome();
-	hookRun(hooks.start);
 }
 start();
 // Agents write through the `wb` CLI, so the page polls; it pauses while a form dialog is open (not the reader, which
@@ -37,7 +47,7 @@ setInterval(() => {
 	loadLinks();
 	loadRepos();
 	loadReports();
-	loadSources();
+	loadSources().catch(() => {});
 	loadTrackers();
 	refreshReport();
 	// The setup guide's checks, while something shows them (the guide polls faster by itself on the steps that wait).
