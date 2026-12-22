@@ -697,7 +697,7 @@ export class Helpers {
 				}
 				try {
 					if (url.searchParams.has("fresh")) return json(await this.ask("usage", { projects: projects(db), fresh: true }, { cache: "usage", timeout: 120e3 }));
-					return json(await this.cached("usage", 60e3, "usage", { projects: projects(db) }, null, 60e3) ?? { error: "the computer is still reading Claude Code's files: try again in a moment" });
+					return json(await this.cached("usage", 60e3, "usage", { projects: projects(db) }, null, 60e3) ?? { error: "The computer is still reading usage. Try again in a moment." });
 				} catch (e) {
 					return refuse((e as Error).message, 504);
 				}
