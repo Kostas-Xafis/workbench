@@ -1367,6 +1367,32 @@ describe("wb over the network", () => {
 		const run = await api("/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["run", "x"], options: {} }) }, cfgToken);
 		expect(((await run.json()) as { code: number; lines: string[][] }).code).toBe(1);
 	});
+
+	test("wb run by Codex signs as the agent, wb tidy --authors re-signs what one wrote as the owner, and a job says which agent", async () => {
+		// Codex: nothing says WB_AUTHOR there, only its own variable.
+		const codex = { env: { WB_AUTHOR: "", CODEX_THREAD_ID: "01a2" } };
+		const signed = async (ref: string) => {
+			const { notes } = (await (await api(`/api/items/${ref.slice(3)}`)).json()) as { notes: { author: string }[] };
+			return notes.map((n) => n.author);
+		};
+		const now = (await wb(["add", "By Codex, known"], codex)).out.trim();
+		expect(await signed(now)).toEqual(["agent"]);
+		expect((await wb(["run", now], codex)).err).toContain("agents don't start agents");
+		// As it was before: the same agent, taken for the owner.
+		const then = (await wb(["add", "By Codex, taken for the owner"])).out.trim();
+		await wb(["start", then, "--branch", "codex/old-work"]);
+		expect(await signed(then)).toEqual(["kostas", "kostas"]);
+		expect((await wb(["tidy", "--authors"])).out).toContain(`${then}  status: todo → doing · branch: — → codex/old-work`);
+		expect(await signed(then)).toEqual(["kostas", "kostas"]);
+		expect((await wb(["tidy", "--authors", "--yes"])).out).toContain('Now signed "agent"');
+		expect(await signed(then)).toEqual(["agent", "agent"]);
+
+		expect((await wb(["job", "run", "Codex builds", "--", "true"], codex)).code).toBe(0);
+		expect((await wb(["job", "start", "Codex watches"], codex)).code).toBe(0);
+		const { devices } = (await (await api("/api/jobs")).json()) as { devices: { running: { title: string; by: string }[]; recent: { title: string; by: string }[] }[] };
+		const by = Object.fromEntries(devices.flatMap((d) => [...d.running, ...d.recent]).map((j) => [j.title, j.by]));
+		expect(by).toMatchObject({ "Codex builds": "Codex", "Codex watches": "Codex" });
+	});
 });
 
 describe("data sources (live data in reports)", () => {

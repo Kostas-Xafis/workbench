@@ -13,19 +13,20 @@ export const BRIEF_RULES = `{{name}} reads items on the board, often on a phone,
 - Put the content in the item. Never point at a file or section to explain it (docs/x.md, PLAN §3): copy in the wording, the choices, the numbers that matter. A path may follow at the end, for the next agent.
 - Break it up: numbered lists for steps or anything in order, bullets for the rest (indent to nest). No walls of text.
 - Say where things are as a user finds them (Settings → Reader → Toolbar), not by source file.
-- Anything visible on screen gets a screenshot, with a caption saying what to look at; two for before and after.
-- check: numbered steps to run on the phone, what right and wrong look like.
+- Anything visible on screen gets a screenshot. Name the control and what to look for in its caption. Show before and after in order for a change, or one captioned picture per visual option.
+- check: numbered steps to run on the phone, what right and wrong look like. Start a screenshot caption with “Step 2” to show it during step 2.
+- check and setup: begin with where it's done and how long it takes, each on its own line: “**Where:** phone” (or computer, or someone else, when {{name}} has to find or ask somebody) and “**Takes:** 10 minutes”. The Inbox groups by it.
 - decision: open with your recommendation and why; then what's being decided and why now; for each option, what changes for the user.
 - notice: what changed and where to see it. Use one instead of a wording or layout review.
-- review: show what to judge (a picture, or quoted lines starting with >).
+- review: start with “What to judge” in bold followed by the specific question on the same line. Show a picture or quote the lines starting with >.
 - setup: the exact address, each click, what to copy back and where it goes, why it's needed.
 - bug: what happens, what should happen, how to make it happen.
 Test: could {{name}} act on this from their phone without opening anything else?`;
 
 /** The same in fewer words, for add_item's description: every agent session loads it (the MCP size is tested). */
 export const BRIEF_RULES_SHORT = `{{name}} reads on a phone with no repo: the item stands alone.
-- Plain title, no codes. First lines: what this is, why, what you need from {{name}}, and the larger work it belongs to (assume it's forgotten). Short: what's needed to act, not how you got there. The content goes in the item, never "see docs/x.md". Numbered steps. Places as a user finds them (Settings → Data), not files. Anything on screen: a screenshot with caption.
-- check: phone steps, what right and wrong look like. decision: recommendation first, what each option changes. notice: what changed, where to see it. review: what to judge. setup: exact address, each click, what to copy back. bug: what happens, what should, how to reproduce.`;
+- Plain title, no codes. First lines: what this is, why, what you need from {{name}}, the larger work it belongs to (assume it's forgotten). Short: what's needed to act, not how you got there. The content goes in the item, never "see docs/x.md". Numbered steps. Places as a user finds them (Settings → Data), not files. Show the screen. Caption the control and what to look for. Pair before and after, label options.
+- check, setup: begin **Where:** phone/computer/someone else, **Takes:** 10 minutes. check: what right and wrong look like, pictures captioned Step 1, Step 2. decision: recommendation first, what each option changes. notice: what changed, where to see it. review: first line **What to judge** and the question. setup: exact address, each click, what to copy back. bug: what happens, what should, how to reproduce.`;
 
 /** The longer form, for `wb guide`: how to get a picture, and how the rules look in practice. */
 export const WRITING_GUIDE = `Writing items for {{name}}
@@ -106,7 +107,7 @@ export function checkBrief(d: Draft, { name, images, attach }: { name: string; i
 		warnings.push(`It's long (${words} words). ${name} has many of these to read: keep what's needed to ${d.kind === "decision" ? "decide" : d.kind === "review" ? "judge it" : "know what changed"}, and move how you got there to a note.`);
 	if (d.kind === "check" && !/^\s*1[.)]\s/m.test(body)) warnings.push(`A check needs numbered steps (${name} runs them on the phone): where to go, what to do, what right and wrong look like.`);
 	if (d.kind === "decision" && !/recommend/i.test(body)) warnings.push("A decision needs your recommendation and why.");
-	if (!images && (forThem || d.kind === "bug") && ["check", "review", "notice", "bug"].includes(d.kind)) {
+	if (!images && (forThem || d.kind === "bug") && ["check", "review", "notice", "bug", "decision", "setup"].includes(d.kind)) {
 		const hint = `${d.title}\n${body}`.match(ON_SCREEN);
 		if (hint) warnings.push(`This seems to be about something on screen ("${hint[0]}"). Show it: ${attach}.`);
 	}

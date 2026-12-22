@@ -3,14 +3,17 @@
 // A view at #agents (#agents/<slug> for one project), from GET /api/agents (agents.ts; docs/agents.md, "The Agents
 // place"). It asks for every project and filters here, so the nav's count stays the whole board's whichever project
 // shows. While it shows it asks every 5 s; hidden, with the board's own poll (for the nav's count). Each lane is a
-// keyedList, so a card that didn't change isn't drawn again. "Finished" runs from your last visit here (kept per
+// keyedList, so a card that didn't change isn't drawn again. Waiting to be merged has one card per branch, with every
+// item on it. What waits on your answer is the Inbox's: a line under Stuck, not cards. "Finished" runs from your last visit here (kept per
 // browser: a new visit starts after an hour away), 24 hours the first time.
 const AG_POLL = 5000, AG_GAP = 3600e3, AG_MAX = 7 * 86400e3;
-const ag = { data: null, project: "", since: 0, timer: 0, busy: new Set(), loading: null, all: new Set() };
+const ag = { data: null, project: "", since: 0, timer: 0, busy: new Set(), loading: null, all: new Set(), unfolded: new Set() };
 // A lane shows this many cards until "Show all".
 const AG_SHOWN = 6;
-// Stuck, worst first: what broke, then what waits on you, then what went quiet.
-const AG_STUCK_ORDER = ["failed", "land-failed", "stopped", "land-stopped", "waits-on-you", "no-sign-of-life", "waiting"];
+// A card lists this many of the other items on its branch until "and N more".
+const AG_ALSO = 3;
+// Stuck, worst first: what broke, then what went quiet.
+const AG_STUCK_ORDER = ["failed", "land-failed", "stopped", "land-stopped", "no-sign-of-life", "waiting"];
 const agEl = document.createElement("section");
 agEl.id = "agents-view";
 agEl.setAttribute("aria-label", "Agents");
@@ -22,7 +25,7 @@ agEl.innerHTML = `<div class="ag-wrap">
 		<section class="ag-lane" data-lane="running" aria-label="Running now"><h2><span class="ag-dot" aria-hidden="true"></span>Running now <i></i></h2><div class="ag-list" role="listbox" aria-label="Running now"></div></section>
 		<section class="ag-lane" data-lane="ready" aria-label="Waiting to be merged"><h2>Waiting to be merged <i></i><span class="ag-h-act"></span></h2><div class="ag-list" role="listbox" aria-label="Waiting to be merged"></div>
 			<div class="ag-lost" hidden><h3>Lost <i></i></h3><p class="ag-lost-why">The branch is gone and the main branch has no commit naming the item.</p><div class="ag-list" role="listbox" aria-label="Lost"></div></div></section>
-		<section class="ag-lane" data-lane="stuck" aria-label="Stuck"><h2>Stuck <i></i></h2><div class="ag-list" role="listbox" aria-label="Stuck"></div></section>
+		<section class="ag-lane" data-lane="stuck" aria-label="Stuck"><h2>Stuck <i></i></h2><p class="ag-waits" hidden></p><div class="ag-list" role="listbox" aria-label="Stuck"></div></section>
 	</div>
 	<section class="ag-log" aria-label="Finished"><h2><span>Finished</span> <i></i></h2><div class="ag-list" role="listbox" aria-label="Finished"></div></section>
 </div>`;
@@ -99,24 +102,14 @@ function agView() {
 	const d = ag.data;
 	const pick = (list) => (list ?? []).filter(agIn);
 	const stuck = pick(d?.stuck).sort((a, b) => AG_STUCK_ORDER.indexOf(a.reason) - AG_STUCK_ORDER.indexOf(b.reason));
-	return { running: pick(d?.running), ready: pick(d?.ready), lost: pick(d?.lost), stuck, finished: pick(d?.finished) };
+	return { running: pick(d?.running), ready: pick(d?.ready), lost: pick(d?.lost), stuck, waits: pick(d?.waits_on_you), finished: pick(d?.finished) };
 }
-// Waiting to be merged (finished) that merges into the main branch without conflicts, and may get a merge run now: one per branch
-// (several items can name the same one).
-function agClean(v = agView()) {
-	// A branch a merge run is on already isn't started again for another item that names it.
-	const seen = new Set((ag.data?.running ?? []).filter((x) => x.run?.kind === "land").map((x) => `${x.item.project}:${x.branch}`));
-	return v.ready.filter((x) => {
-		const key = `${x.item.project}:${x.branch}`;
-		if (x.diff?.clean !== true || !x.land.allowed || seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
-}
+// Branches that merge into the main branch without conflicts, and may get a merge run now.
+const agClean = (v = agView()) => v.ready.filter((x) => x.diff?.clean === true && x.land.allowed);
 // The order J and K follow in the reader: the lanes left to right (as many as they show), then Finished.
 // Fewer on a phone, where the lanes stack.
 const agShown = (lane, list) => (ag.all.has(lane) ? list : list.slice(0, matchMedia("(max-width: 760px)").matches ? 3 : AG_SHOWN));
-const agOrder = () => { const v = agView(); return [...agShown("running", v.running), ...agShown("ready", v.ready), ...agShown("lost", v.lost), ...agShown("stuck", v.stuck), ...v.finished].map((x) => x.item.id); };
+const agOrder = () => { const v = agView(); return [...agShown("running", v.running), ...agShown("ready", v.ready), ...agShown("lost", v.lost), ...agShown("stuck", v.stuck), ...v.finished].flatMap((x) => [x.item.id, ...(x.also ?? []).map((i) => i.id)]); };
 
 const agRef = (i) => `<span class="ag-ref">wb-${esc(i.ref)}</span>`;
 // Each bit carries the dot before it, so a line that wraps starts with a bit, not a dot (agents.css clips it).
@@ -161,39 +154,54 @@ function agDiffLine(d) {
 	const text = `${d.files} file${d.files === 1 ? "" : "s"} ${lines}${d.last ? ` · ${esc(d.last)}` : ""}`;
 	return `<div class="ag-diff" title="${esc(`${d.files} files changed, ${d.added} lines added, ${d.removed} removed${d.last ? `. Last commit: ${d.last}` : ""}`)}">${text}</div>`;
 }
-// An open item whose work is on a branch nobody is on (agents.js: `open`): what there is of it, and Mark finished,
-// which makes it an ordinary card (Merge it), or simply done when it's in the main branch already.
+// How an item that's still open reads; one an agent is on says that instead.
 const AG_STILL = { todo: "still in to-do", doing: "still marked doing", waiting: "still marked waiting" };
-function agOpenWorkCard(x) {
-	const i = x.item, inMain = x.open.state === "in-main";
-	const busy = ag.busy.has(`finish:${i.id}`);
-	const what = inMain ? `in ${esc(x.base || "main")} already` : `${x.ahead} commit${x.ahead === 1 ? "" : "s"} not merged`;
-	const conflicts = x.diff?.clean === false ? chip(`conflicts with ${x.base || "main"}`, "failed") : "";
-	return agCard(x, "is-ready is-open", `${agTitle(i)}
-		${agMeta(esc(projectName(i.project)), agBranch(x.branch), what, chip(AG_STILL[x.open.status] ?? x.open.status, "stuck"), conflicts, agPr(x.pr))}
-		${inMain ? `<div class="ag-diff" title="${esc(x.open.found)}">${esc(x.open.found)}</div>` : agDiffLine(x.diff)}
-		<div class="ag-acts">${agBtn("finish", i.id, busy ? "Saving…" : inMain ? "Mark done" : "Mark finished", { primary: true, why: busy ? "Saving…" : "", title: inMain ? "The item is done: its work is in the main branch" : `The work on ${x.branch} is complete: the item is done, and waits here to be merged` })}${agBtn("open", i.id, "Open")}</div>`);
+const agStill = (i) => (i.alive ? chip("an agent is on it", "running") : i.status === "done" ? "" : chip(AG_STILL[i.status] ?? i.status, "stuck"));
+const agBranchKey = (x) => `${x.item.project}:${x.branch}`;
+// The other items on a card's branch, a line each that opens the item: the open ones first, since the branch waits for them.
+function agAlso(x) {
+	const list = [...(x.also ?? [])].sort((a, b) => Number(!!agStill(b)) - Number(!!agStill(a)));
+	if (!list.length) return "";
+	const shown = list.length > AG_ALSO && !ag.unfolded.has(agBranchKey(x)) ? list.slice(0, AG_ALSO) : list;
+	const more = list.length - shown.length;
+	return `<div class="ag-also">${shown.map((i) => `<button type="button" class="ag-also-i" data-act="open" data-id="${i.id}" title="${esc(i.title)}"><span>${esc(i.title)}</span>${agStill(i)}</button>`).join("")}${more ? `<button type="button" class="ag-more" data-act="also" data-id="${x.item.id}">and ${more} more</button>` : ""}</div>`;
 }
+// What Mark finished closes on a card: its open items whose work is on the branch, with nobody on them (agents.ts: `open`).
+const agLeft = (x) => [...(x.open ? [{ ...x.item, open: x.open }] : []), ...(x.also ?? []).filter((i) => i.open)];
+// A branch: every item on it, what it changes, and one Merge it. With work still marked open, Mark finished comes first:
+// closed, the card is an ordinary one, or gone when the work is in the main branch already.
 function agReadyCard(x) {
-	if (x.open) return agOpenWorkCard(x);
-	const i = x.item;
-	const busy = ag.busy.has(`land:${i.id}`);
+	const i = x.item, left = agLeft(x), main = x.base || "main";
+	const merging = ag.busy.has(`land:${i.id}`), saving = ag.busy.has(`finish:${i.id}`);
+	const landed = left.every((l) => l.open.state === "in-main");
+	const n = `${x.ahead} commit${x.ahead === 1 ? "" : "s"}`;
 	// A branch git can't find on this computer is "not known", never merged (agents.ts: unknown).
-	const ahead = x.unknown ? x.unknown : x.ahead == null ? "not merged" : `${x.ahead} commit${x.ahead === 1 ? "" : "s"} ahead`;
-	const conflicts = x.diff?.clean === false ? chip(`conflicts with ${x.base || "main"}`, "failed") : "";
-	return agCard(x, "is-ready", `${agTitle(i)}
-		${agMeta(esc(projectName(i.project)), agBranch(x.branch), esc(ahead), conflicts, agPr(x.pr))}
-		${agDiffLine(x.diff)}
-		${x.note && !x.diff ? `<div class="ag-said" title="${esc(x.note)}">${esc(x.note)}</div>` : ""}
-		<div class="ag-acts">${agBtn("land", i.id, busy ? "Starting…" : "Merge it", { primary: true, why: busy ? "Starting…" : x.land.why, title: `An agent merges ${x.branch} into ${x.base || "the main branch"} by the project's own rules` })}${agBtn("open", i.id, "See the note")}</div>`);
+	const what = x.open ? (x.open.state === "in-main" ? `in ${main} already` : `${n} not merged`) : x.unknown || (x.ahead == null ? "not merged" : `${n} ahead`);
+	const conflicts = x.diff?.clean === false ? chip(`conflicts with ${main}`, "failed") : "";
+	const held = !x.open && x.also.some((o) => agStill(o));
+	const acts = [
+		left.length ? agBtn("finish", i.id, saving ? "Saving…" : `Mark ${left.length > 1 ? `${left.length} ` : ""}${landed ? "done" : "finished"}`, {
+			primary: true, why: saving ? "Saving…" : "",
+			title: landed ? `${left.length > 1 ? "These items are" : "The item is"} done: the work is in the main branch` : `The work on ${x.branch} is complete: ${left.length > 1 ? "its open items are" : "the item is"} done, and the branch waits here to be merged`,
+		}) : "",
+		x.open ? "" : agBtn("land", i.id, merging ? "Starting…" : "Merge it", { primary: !left.length, why: merging ? "Starting…" : x.land.why, title: `An agent merges ${x.branch} into ${x.base || "the main branch"} by the project's own rules` }),
+		agBtn("open", i.id, x.open ? "Open" : "See the note"),
+	].join("");
+	return agCard(x, `is-ready${x.open ? " is-open" : ""}`, `${agTitle(i)}${agAlso(x)}
+		${agMeta(esc(projectName(i.project)), agBranch(x.branch), esc(what), x.open ? agStill(i) : "", conflicts, agPr(x.pr))}
+		${x.open?.state === "in-main" ? `<div class="ag-diff" title="${esc(x.open.found)}">${esc(x.open.found)}</div>` : agDiffLine(x.diff)}
+		${x.outcome && !x.diff && !x.open ? `<div class="ag-said" title="${esc(x.outcome)}">${esc(x.outcome)}</div>` : ""}
+		${held ? `<div class="ag-held">${esc(x.land.why)}</div>` : ""}
+		<div class="ag-acts">${acts}</div>`);
 }
 // Lost: the branch is gone and nothing in the main branch names it. The agent says where it is or does it again.
 function agLostCard(x) {
 	const i = x.item;
 	const busy = ag.busy.has(`ask:${i.id}`) || ag.busy.has(`drop:${i.id}`);
-	return agCard(x, "is-lost", `${agTitle(i)}
+	const it = x.also.length ? "they go" : "it goes";
+	return agCard(x, "is-lost", `${agTitle(i)}${agAlso(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch))}
-		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Asking…" : "Ask the agent", { why: busy ? "…" : "", title: "A note asks the agent where the work is, or to do it again, and it goes back on its to-do" })}${agBtn("drop", i.id, "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
+		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Asking…" : "Ask the agent", { why: busy ? "…" : "", title: `A note asks the agent where the work is, or to do it again, and ${it} back on its to-do` })}${agBtn("drop", i.id, x.also.length ? `Drop ${x.also.length + 1}` : "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
 }
 const AG_FAILED = new Set(["failed", "land-failed"]);
 function agStuckCard(x) {
@@ -202,22 +210,22 @@ function agStuckCard(x) {
 	const label = x.again.kind === "land" ? "Merge it again" : "Run again";
 	const act = x.again.allowed
 		? agBtn(x.again.kind === "land" ? "land" : "run", i.id, busy ? "Starting…" : label, { why: busy ? "Starting…" : "" })
-		: x.again.why && x.reason !== "waits-on-you" ? `<span class="ag-why-not" title="${esc(x.again.why)}">${esc(x.again.why)}</span>` : "";
-	return agCard(x, `is-${st}`, `${agTitle(i)}
+		: x.again.why ? `<span class="ag-why-not" title="${esc(x.again.why)}">${esc(x.again.why)}</span>` : "";
+	return agCard(x, `is-${st}`, `${agTitle(i)}${agAlso(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), `<span class="ag-why st-${st}">${esc(x.why)}</span>`)}
 		<div class="ag-acts">${act}${agBtn("open", i.id, "Open")}</div>`);
 }
 function agLogRow(x) {
 	const i = x.item;
 	const merged = x.merged === true ? chip("merged", "done") : x.merged === false ? chip("not merged") : x.branch ? chip("not known") : "";
-	return `<div class="ag-logrow" role="option" tabindex="0" aria-selected="false" data-id="${i.id}" data-ref="${esc(i.ref)}">
+	return `<div class="ag-logrow${x.pics?.length ? " has-pics" : ""}" role="option" tabindex="0" aria-selected="false" data-id="${i.id}" data-ref="${esc(i.ref)}">
 		<span class="ag-when" title="${esc(when(x.done_at))}">${esc(when(x.done_at))}</span><span class="ag-proj">${esc(projectName(i.project))}</span>
-		<span class="ag-what"><span class="ag-t">${esc(i.title)}</span>${x.note ? `<span class="ag-note">${esc(x.note)}</span>` : ""}</span><span class="ag-m">${merged}</span></div>`;
+		<span class="ag-what"><span class="ag-t">${esc(i.title)}</span>${x.outcome ? `<span class="ag-note" title="${esc(x.outcome)}">${esc(x.outcome)}</span>` : ""}</span>${picThumb(x.pics)}<span class="ag-m">${merged}</span></div>`;
 }
 
 function agFilters() {
 	const d = ag.data;
-	const slugs = new Set(["running", "ready", "stuck"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
+	const slugs = new Set(["running", "ready", "stuck", "waits_on_you"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
 	const list = state.projects.filter((p) => (slugs.has(p.slug) && inGroup(p.slug)) || p.slug === ag.project);
 	if (!list.length) return "";
 	const one = (slug, label) => `<option value="${esc(slug)}"${ag.project === slug ? " selected" : ""}>${esc(label)}</option>`;
@@ -245,6 +253,9 @@ function agRender() {
 		h.textContent = list.length || "";
 	}
 	agEl.querySelector(".ag-log h2 i").textContent = v.finished.length || "";
+	const waits = agEl.querySelector(".ag-waits"), n = v.waits.length;
+	waits.hidden = !n;
+	paint(waits, n ? `<a href="#inbox${ag.project ? `/${encodeURIComponent(ag.project)}` : ""}">${n}${v.stuck.length ? " more" : ""} ${n === 1 ? "waits on your answer" : "wait on your answers"}</a>` : "");
 	// Land the clean ones: a merge run each (the limits apply; agAct says how many started).
 	const clean = agClean(v);
 	paint(agEl.querySelector('[data-lane="ready"] .ag-h-act'), clean.length
@@ -295,6 +306,11 @@ agEl.addEventListener("click", async (e) => {
 		if (act === "desktop" || act === "link") return; // the link opens by itself
 		e.stopPropagation();
 		if (act === "open") return agOpen(id);
+		if (act === "also") {
+			const x = ["ready", "lost", "stuck"].flatMap((k) => ag.data?.[k] ?? []).find((c) => c.also?.length && c.item.id === id);
+			if (x) ag.unfolded.add(agBranchKey(x));
+			return agRender();
+		}
 		if (act === "more") { ag.all.add(b.dataset.lane); return agRender(); }
 		if (act === "stop") {
 			if (!(await confirmIn(b, { text: "Stop this agent, and everything it started?", yes: "Stop", danger: true }))) return;
@@ -308,7 +324,7 @@ agEl.addEventListener("click", async (e) => {
 		if (act === "landclean") return agLandClean(b);
 		if (act === "ask") return agAsk(id);
 		if (act === "drop") return agDrop(b, id);
-		if (act === "finish") return agFinish(id);
+		if (act === "finish") return agFinish(b, id);
 		return;
 	}
 	const card = e.target.closest("[data-id][role=option]");
@@ -325,26 +341,36 @@ agEl.addEventListener("keydown", (e) => {
 });
 const agOpen = (id) => openItemById(id, { list: agOrder }).catch((err) => toast(err.message));
 
-// Lost: Ask the agent (a note, and back on its to-do: the board's own note and status writes), or Drop. Outside the
-// click handler, whose `act` is the button's.
+// Lost: Ask the agent (a note, and back on its to-do: the board's own note and status writes), or Drop, for every item
+// that was on the branch. Outside the click handler, whose `act` is the button's.
 function agAsk(id) {
 	const x = ag.data?.lost?.find((l) => l.item.id === id);
 	if (!x) return;
-	const text = `The branch ${x.branch} isn't on this computer any more, and ${x.base || "the main branch"} has no commit naming wb-${x.item.ref}. Say where this work is (a branch, a commit or a pull request), or do it again.`;
-	return agAct(`ask:${id}`, async () => { await act.note(id, text); await act.update(id, { status: "todo" }); }, "Asked: it's back on the agent's to-do");
+	const items = [x.item, ...x.also];
+	const text = (i) => `The branch ${x.branch} isn't on this computer any more, and ${x.base || "the main branch"} has no commit naming wb-${i.ref}. Say where this work is (a branch, a commit or a pull request), or do it again.`;
+	return agAct(`ask:${id}`, async () => {
+		for (const i of items) { await act.note(i.id, text(i)); await act.update(i.id, { status: "todo" }); }
+	}, items.length > 1 ? `Asked: all ${items.length} are back on the agent's to-do` : "Asked: it's back on the agent's to-do");
 }
-// Mark finished: the item is done. Its branch still to merge, it stays in the lane with Merge it; in the main branch
-// already, it leaves.
-function agFinish(id) {
+// Mark finished: the card's open items are done. The branch still to merge, the card stays with Merge it; in the main
+// branch already, it leaves.
+async function agFinish(b, id) {
 	const x = ag.data?.ready?.find((r) => r.item.id === id);
-	if (!x?.open) return;
-	const inMain = x.open.state === "in-main";
-	const text = inMain ? `Marked done on the board: its work is in ${x.base || "the main branch"} already (${x.open.found}).` : `Marked finished on the board: its work is on ${x.branch}, waiting to be merged.`;
-	return agAct(`finish:${id}`, async () => { await act.note(id, text); await act.done(id); }, inMain ? "Done" : "Finished: it waits to be merged");
+	const left = x ? agLeft(x) : [];
+	if (!left.length) return;
+	if (left.length > 1 && !(await confirmIn(b, { text: `Mark these ${left.length} items finished?\n\n${left.map((i) => `• ${i.title}`).join("\n")}`, yes: "Mark finished" }))) return;
+	const text = (o) => (o.state === "in-main" ? `Marked done on the board: its work is in ${x.base || "the main branch"} already (${o.found}).` : `Marked finished on the board: its work is on ${x.branch}, waiting to be merged.`);
+	return agAct(`finish:${id}`, async () => {
+		for (const i of left) { await act.note(i.id, text(i.open)); await act.done(i.id); }
+	}, left.every((i) => i.open.state === "in-main") ? "Done" : "Finished: the branch waits to be merged");
 }
 async function agDrop(b, id) {
-	if (!(await confirmIn(b, { text: "Drop this item? Its work isn't in the main branch.", yes: "Drop", danger: true }))) return;
-	return agAct(`drop:${id}`, () => act.drop(id), "Dropped");
+	const x = ag.data?.lost?.find((l) => l.item.id === id);
+	if (!x) return;
+	const items = [x.item, ...x.also];
+	const text = items.length > 1 ? `Drop these ${items.length} items? Their work isn't in the main branch.\n\n${items.map((i) => `• ${i.title}`).join("\n")}` : "Drop this item? Its work isn't in the main branch.";
+	if (!(await confirmIn(b, { text, yes: items.length > 1 ? `Drop ${items.length}` : "Drop", danger: true }))) return;
+	return agAct(`drop:${id}`, async () => { for (const i of items) await act.drop(i.id); }, "Dropped");
 }
 
 // Land N clean: one merge run per branch that merges cleanly, the existing Merge it (POST /api/items/:id/land), one
@@ -352,7 +378,7 @@ async function agDrop(b, id) {
 async function agLandClean(b) {
 	const list = agClean();
 	if (!list.length) return;
-	const names = list.map((x) => `• ${x.item.title} (${x.branch})`).join("\n");
+	const names = list.map((x) => `• ${x.item.title}${x.also.length ? ` and ${x.also.length} more` : ""} (${x.branch})`).join("\n");
 	const ok = await confirmIn(b, { text: `Start a merge run for ${list.length === 1 ? "this branch" : `these ${list.length} branches`}? Each merges by the project's own rules and runs its checks.\n\n${names}`, yes: `Land ${list.length}` });
 	if (!ok) return;
 	let started = 0, stop = "";
@@ -380,18 +406,20 @@ hooks.readerDoc.push({
 		if (!i.id || r.compose || !["done", ...OPEN].includes(i.status) || !i.branch || i.owner !== "agent") return "";
 		// Only for what waits to be merged: opened straight from a link, the Agents place's answer comes first.
 		if (!ag.data) { agLoad().then(() => ag.data && r.render()); return ""; }
-		const card = ag.data.ready?.find((x) => x.item.id === i.id);
+		const card = ag.data.ready?.find((x) => x.item.id === i.id || x.also.some((a) => a.id === i.id));
 		if (!card) return "";
+		// This item's own: open work nobody is on, whichever item the card is headed by.
+		const open = agLeft(card).find((l) => l.id === i.id)?.open;
 		// In the main branch already, the item just not closed: said in a line, with nothing left to show of the branch.
-		if (card.open?.state === "in-main")
-			return `<div class="ag-files"><span class="rd-label">In ${esc(card.base || "the main branch")} already</span><p class="rd-muted">${esc(card.open.found)}. The item is ${esc(AG_STILL[i.status] ?? i.status)}: Done closes it.</p></div>`;
+		if (open?.state === "in-main")
+			return `<div class="ag-files"><span class="rd-label">In ${esc(card.base || "the main branch")} already</span><p class="rd-muted">${esc(open.found)}. The item is ${esc(AG_STILL[i.status] ?? i.status)}: Done closes it.</p></div>`;
 		const key = `${i.id}:${i.branch}:${i.updated_at}`;
 		const d = agDiffs.get(key);
 		if (d === undefined) {
 			agDiffs.set(key, null);
 			api(`/api/items/${i.id}/diff`).then((data) => { agDiffs.set(key, data); r.render(); }).catch((e) => { agDiffs.set(key, { error: e.message }); r.render(); });
 		}
-		const head = `<span class="rd-label">Waiting to be merged · changes on <code>${esc(i.branch)}</code></span>${card.open ? `<p class="rd-muted">The item is ${esc(AG_STILL[i.status] ?? i.status)}, with nobody on it. If this work is complete, Done marks it finished and it waits here to be merged.</p>` : ""}`;
+		const head = `<span class="rd-label">Waiting to be merged · changes on <code>${esc(i.branch)}</code></span>${open ? `<p class="rd-muted">The item is ${esc(AG_STILL[i.status] ?? i.status)}, with nobody on it. If this work is complete, Done marks it finished and it waits here to be merged.</p>` : ""}`;
 		if (!d) return `<div class="ag-files">${head}<p class="rd-muted">Loading…</p></div>`;
 		if (d.error) return `<div class="ag-files">${head}<p class="rd-muted">${esc(d.error)}</p></div>`;
 		const n = (v) => (v == null ? "bin" : agNum(v));

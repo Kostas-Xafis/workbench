@@ -3,12 +3,8 @@
 #inbox-view { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
 .ib-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--card); border-right: 1px solid var(--line); }
 
-/* The head: since you were away, the projects. */
+/* The head: Catch up (catchup.css), what's ready to start (plan.css), the projects. */
 .ib-head { padding: var(--sp-3) var(--sp-4) var(--sp-2); }
-.ib-since { font-size: var(--fs-12); color: var(--muted); }
-.ib-since a { color: var(--accent); text-decoration: none; }
-.ib-since a:hover { text-decoration: underline; text-underline-offset: 2px; }
-.ib-since a.ib-stuck { color: var(--st-stuck); }
 .ib-err { margin: 0; color: var(--st-failed); font-size: var(--fs-13); }
 .ib-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
 .ib-filters .ib-proj { flex: 0 1 auto; }
@@ -49,8 +45,18 @@
 .ib-list .k-meta { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .ib-grp { font-size: var(--fs-11); font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); padding: var(--sp-4) var(--sp-4) 6px; }
 .ib-grp + .k-row { border-top: 0; }
+/* The Do tab's groups fold: the whole heading is the button. */
+.ib-grp-fold { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) var(--sp-1) var(--sp-3); }
+.ib-grp-fold button { display: inline-flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.ib-grp-fold button:hover { color: var(--ink); background: var(--hover); }
+.ib-grp-fold button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.ib-grp-fold svg { width: 14px; height: 14px; transition: rotate .15s; }
+.ib-grp-fold [aria-expanded="false"] svg { rotate: -90deg; }
+.ib-grp-fold i { font-style: normal; font-weight: 400; margin-left: var(--sp-1); font-variant-numeric: tabular-nums; }
+.ib-grp-fold .ib-sweep { color: var(--accent); letter-spacing: 0; text-transform: none; font-size: var(--fs-12); font-weight: 500; }
 .ib-p1 { color: var(--ink); font-weight: 700; }
 .ib-soon { color: var(--st-stuck); }
+.ib-new { font-size: var(--fs-11); font-weight: 600; color: var(--accent); }
 .ib-deferred { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-12); color: var(--faint); border-top: 1px solid var(--line); }
 .ib-empty .k-empty { padding-top: var(--sp-6); }
 /* With the reader beside the list, its pane says it (inbox.js ibRenderPane): once is enough. */
@@ -78,6 +84,7 @@
 .ib-focus .ib-col { display: none; }
 .ib-focus-head:empty { display: none; }
 .ib-fh { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5); font-size: var(--fs-13); }
+.ib-fh b, .ib-fh-n, .ib-fh button { white-space: nowrap; }
 .ib-fh-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ib-bar { height: 3px; background: var(--line); }
 .ib-bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
@@ -104,9 +111,17 @@ dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }
 	.ib-tab { flex: 1; padding: 6px var(--sp-2); }
 	.ib-tools { padding: var(--sp-2) var(--sp-3) 0; }
 	.ib-list .k-row { padding: var(--sp-3); }
+	.ib-grp-fold { padding-inline: var(--sp-2) var(--sp-3); }
+	.ib-grp-fold button { min-height: 40px; }
 	.ib-fh { padding: var(--sp-2) var(--sp-3); }
 	/* The reader full screen (from any list, the Inbox's too): an ask's choices stay docked at the bottom, under the
 	   thumb, until the end of the brief scrolls past them; unless they'd take half the screen (reader.js, rd-act-tall). */
 	dialog.rd-sheet:not(.rd-act-tall) .rd-doc > [data-slot="action"]:has(.rd-act) { position: sticky; bottom: 0; z-index: 1; background: var(--card); margin-inline: -16px; padding: var(--sp-2) var(--sp-4) var(--sp-3);
 		border-top: 1px solid var(--line); box-shadow: 0 -8px 16px -12px rgb(0 0 0 / .25); }
 }
+
+.ib-list .k-title { font-weight: 550; font-size: var(--fs-14); }
+.ib-list .k-meta { margin-top: var(--sp-1); }
+.ib-list .k-meta strong { color: var(--ink); font-weight: 550; }
+.ib-list .k-right { flex-direction: column-reverse; gap: var(--sp-1); align-items: end; color: var(--muted); }
+.ib-images { display: inline-flex; gap: var(--sp-1); align-items: center; font-variant-numeric: tabular-nums; }

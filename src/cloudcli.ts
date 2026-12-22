@@ -15,6 +15,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve as resolvePath } from "node:path";
+import { mayNotStart, wbAuthor, wbJobBy } from "./author";
 import { CLI_BODY_MAX, featureOf, filesNamed, needsComputer, runChoicesOf, type CliReply, type CliRequest, type Opts } from "./cliargs";
 import { imageBytes } from "./images";
 import { cloudFetch, cloudLogin, cloudPairing, ownsCloudBoard, readSync, resealUp, syncOff, syncOn, type SyncConfig, type TableInfo } from "./sync";
@@ -99,7 +100,7 @@ const COMPUTER_ONLY_SAYS: Record<string, string> = {
 /** Runs one board command on the cloud board and prints what it printed, as it would here. Returns its exit code. */
 async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<number> {
 	// A command the cloud board's code may not know yet: asked first, so older code never reads it as another one.
-	const feature = featureOf(args);
+	const feature = featureOf(args, o);
 	if (feature) {
 		const ping = (await (await fetch(`${cfg.url}/api/ping`)).json().catch(() => ({}))) as { cli?: unknown };
 		if (!Array.isArray(ping.cli) || !ping.cli.includes(feature))
@@ -132,7 +133,8 @@ async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<
 		options: o,
 		cwd: process.cwd(),
 		folder: toBoard(process.cwd()),
-		author: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas"),
+		author: wbAuthor(),
+		jobBy: wbJobBy(),
 		session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
 		tty: !!process.stdout.isTTY,
 		port: Number(process.env.WB_PORT) || 4400,
@@ -261,7 +263,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		}
 		case "run": {
 			// Agents don't start agents, here as on a computer's board.
-			if (process.env.WB_RUN || process.env.CLAUDECODE) throw new Error("agents don't start agents: leave it for the board (Run, or Answer & send)");
+			const no = mayNotStart("Run, or Answer & send");
+			if (no) throw new Error(no);
 			if (!args[1]) throw new Error("usage: wb run <ref>");
 			const res = await cloudFetch(cfg, "/api/runs", { method: "POST", body: JSON.stringify({ item: args[1].replace(/^wb-/i, ""), from: "cli", choices: runChoicesOf(o), take: !!o.take, explain: !!o.explain }) });
 			const { run } = (await res.json()) as { run: { id: number; ref: string } };
@@ -269,7 +272,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			return 0;
 		}
 		case "land": {
-			if (process.env.WB_RUN || process.env.CLAUDECODE) throw new Error("agents don't start agents: leave it for the board (Merge it)");
+			const no = mayNotStart("Merge it");
+			if (no) throw new Error(no);
 			if (!args[1]) throw new Error("usage: wb land <ref>");
 			const res = await cloudFetch(cfg, `/api/items/${encodeURIComponent(args[1].replace(/^wb-/i, ""))}/land`, { method: "POST", body: JSON.stringify({ from: "cli" }) });
 			const { run } = (await res.json()) as { run: { id: number; ref: string } };
@@ -285,7 +289,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			return 0;
 		}
 		case "continue": {
-			if (process.env.WB_RUN || process.env.CLAUDECODE) throw new Error("agents don't start agents: leave it for the board (Continue on the run)");
+			const no = mayNotStart("Continue on the run");
+			if (no) throw new Error(no);
 			const n = Number(String(args[1] ?? "").replace(/^#/, ""));
 			const message = args.slice(2).join(" ").trim();
 			if (!Number.isInteger(n) || n < 1 || !message) throw new Error('usage: wb continue <run> "message" (its number from wb runs)');
@@ -320,7 +325,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
 			const { httpReporter, jobRunCommand } = await import("./jobrun");
 			await useSyncedFolders(cfg, { dir: process.cwd() });
-			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas") });
+			return jobRunCommand(httpReporter(cfg), process.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: wbJobBy() });
 		}
 		case "integrate": {
 			// The folder and Claude Code's settings are read here; the projects and your name come from the cloud board.

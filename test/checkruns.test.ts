@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { addItem, getItem, updateItem } from "../src/db";
 import { addStepPhoto, finishRun, parseCheck, removeStepPhoto, runState, runText, saveStep, startOver } from "../src/checkruns";
-import { itemImages } from "../src/images";
+import { addImage, itemImages } from "../src/images";
 import { mcpHttp } from "../src/mcp";
 import { freshDb } from "./helpers";
 
@@ -65,6 +65,17 @@ describe("steps", () => {
 });
 
 describe("a run", () => {
+	test("brief pictures stay distinct from photos taken in current and previous runs", () => {
+		const id = check();
+		const ref = addImage(db, id, photo, "Step 1. Find the date");
+		const run = addStepPhoto(db, id, 0, photo);
+		expect(run.references.map((m) => m.id)).toEqual([ref]);
+		expect(run.results[0].images).toHaveLength(1);
+		for (const step of [0, 1, 2]) saveStep(db, id, step, { result: "pass" });
+		finishRun(db, id);
+		updateItem(db, id, { status: "todo" });
+		expect(runState(db, id).references.map((m) => m.id)).toEqual([ref]);
+	});
 	test("results are saved as you go, and resume; a fail needs words or a photo", () => {
 		const id = check();
 		expect(runState(db, id).started).toBe(false);

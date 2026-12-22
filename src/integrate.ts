@@ -75,11 +75,18 @@ export function agentFiles(board: string): AgentFiles {
 	if (blocks.length) return { state: blocks[0].v >= RULES_VERSION ? "current" : "outdated", file: blocks[0].f, version: blocks[0].v, files };
 	const manual = found.find((x) => /\bwb (show|start|done|add|ls)\b|\bworkbench\b/i.test(x.text));
 	if (manual) return { state: "manual", file: manual.f, version: null, files };
-	return { state: "none", file: preferredFile(found), version: null, files };
+	// AGENTS.md is what every agent but Claude Code reads, and CLAUDE.md can pull it in (`@AGENTS.md`); Codex reads
+	// no CLAUDE.md, so rules put there never reach it.
+	return { state: "none", file: "AGENTS.md", version: null, files };
 }
 
-/** AGENTS.md when there is one (CLAUDE.md often just points at it), else CLAUDE.md, which Claude Code reads. */
-const preferredFile = (found: { f: string }[]) => (found.some((x) => x.f === "AGENTS.md") ? "AGENTS.md" : "CLAUDE.md");
+/** The rules are in CLAUDE.md only: Claude Code follows them, and Codex and the rest never see them. */
+function onlyClaude(folder: string, files: AgentFiles) {
+	if (files.state === "none" || files.file !== "CLAUDE.md") return false;
+	// An AGENTS.md with a block of its own, or one that sends its reader to CLAUDE.md, is fine as it is.
+	const agents = read(join(folder, "AGENTS.md"));
+	return agents === null || !(MARKER.test(agents) || agents.includes("CLAUDE.md"));
+}
 
 /** What Claude Code on this computer knows of the workbench: its MCP server, and whether wb runs without asking. */
 export function harness(folder: string) {
@@ -214,16 +221,24 @@ The slug can't change later (items, reports and links point at it), so settle it
 	else step("The project is on the board", `Nothing to do: it's \`${project.slug}\`. \`wb ls\` lists its open items.`);
 
 	const block = blockFor(name, slug);
-	if (files.state === "current") step("Agent rules", `Nothing to do: ${files.file} has the latest block.`);
+	const committed = `\n\nThe file is committed with the project, so every session and every agent sees it. Mention the change in your report; ${name} decides when to commit it.`;
+	if (onlyClaude(root, files))
+		step(
+			"Move the agent rules to AGENTS.md",
+			`The rules are in CLAUDE.md, which only Claude Code reads: Codex and most other agents read AGENTS.md, so they never see them.
+
+- ${files.files.includes("AGENTS.md") ? "Add the block at the end of this guide to AGENTS.md" : "Create AGENTS.md with the block at the end of this guide"}, markers included, near the top.
+- In CLAUDE.md, put the line \`@AGENTS.md\` in place of ${files.state === "manual" ? "the hand-written workbench rules" : `everything from \`<!-- workbench rules v${files.version}\` to \`<!-- /workbench rules -->\``}: Claude Code reads the rules through it. Leave the rest of the file alone${files.state === "manual" ? ", with what is specific to this project (its own docs, roles or workflow)" : ""}.${committed}`,
+		);
+	else if (files.state === "current") step("Agent rules", `Nothing to do: ${files.file} has the latest block.`);
 	else
 		step(
 			files.state === "outdated" ? "Update the agent rules" : "Add the agent rules",
 			{
 				outdated: `Replace everything from \`<!-- workbench rules v${files.version}\` to \`<!-- /workbench rules -->\` in ${files.file} with the block at the end of this guide, markers included. Leave the rest of the file alone.`,
 				manual: `${files.file} already has workbench rules written by hand. Put the block at the end of this guide in their place, markers included. Keep only what is specific to this project (its own docs, roles or workflow) and put it just after the block, outside the markers, so a later update can't overwrite it. Drop the lines the block already covers.`,
-				none: `${files.files.includes(files.file) ? `Add the block at the end of this guide to ${files.file}` : `Create ${files.file} with the block at the end of this guide`}, markers included. Put it near the top, after any short description of the project, so agents read it early.${files.file === "AGENTS.md" && !files.files.includes("CLAUDE.md") ? " Claude Code reads CLAUDE.md, so also make a CLAUDE.md that says `@AGENTS.md`." : ""}${files.file === "AGENTS.md" && files.files.includes("CLAUDE.md") ? " Check that CLAUDE.md pulls AGENTS.md in (a line `@AGENTS.md`); if it doesn't, add that line." : ""}`,
-			}[files.state as "outdated" | "manual" | "none"] +
-				`\n\nThe file is committed with the project, so every session and every agent sees it. Mention the change in your report; ${name} decides when to commit it.`,
+				none: `${files.files.includes(files.file) ? `Add the block at the end of this guide to ${files.file}` : `Create ${files.file} with the block at the end of this guide`}, markers included. Put it near the top, after any short description of the project, so agents read it early. ${files.files.includes("CLAUDE.md") ? "Check that CLAUDE.md pulls AGENTS.md in (a line `@AGENTS.md`); if it doesn't, add that line: Claude Code reads CLAUDE.md, and the other agents AGENTS.md." : "Claude Code reads CLAUDE.md, so also make a CLAUDE.md that says `@AGENTS.md`."}`,
+			}[files.state as "outdated" | "manual" | "none"] + committed,
 		);
 
 	const setup: string[] = [];

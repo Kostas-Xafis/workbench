@@ -19,6 +19,7 @@ import { needsKostas, sqlTime } from "./asks";
 import { itemGoals, type ItemGoal } from "./goals";
 import { titleMatcher } from "./rulings";
 import { forName, listPeople, UNKNOWN_PERSON } from "./people";
+import { errandOf, type Where } from "./errand";
 
 /** Deadlines this close count as coming soon. */
 export const SOON_DAYS = 3;
@@ -114,6 +115,10 @@ export type QueueEntry = Omit<Item, "body"> & {
 	more: boolean;
 	/** A check's steps; [] otherwise. */
 	steps: string[];
+	/** Where it's done, and how many minutes it takes when its brief says (errand.ts): what the Inbox's Do tab groups
+	 * by. null for what's answered in the Inbox itself (decisions, reviews, notices). */
+	where: Where | null;
+	minutes: number | null;
 	goal: ItemGoal | null;
 	notice: boolean;
 	group: QueueGroup | null;
@@ -217,6 +222,7 @@ export function buildQueue(db: Db, { project = "", now = new Date(), person }: {
 		for_name: nameOf(i.for_person),
 		...briefOpening(body),
 		steps: i.kind === "check" ? checkSteps(body) : [],
+		...(["decision", "review", "notice"].includes(i.kind) ? { where: null, minutes: null } : errandOf({ title: i.title, body })),
 		notice: i.kind === "notice",
 	});
 	const deferred = open

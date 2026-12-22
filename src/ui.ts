@@ -13,6 +13,8 @@ import asksCss from "../ui/asks.css" with { type: "file" };
 import asksJs from "../ui/asks.js" with { type: "file" };
 import baseCss from "../ui/base.css" with { type: "file" };
 import bootJs from "../ui/boot.js" with { type: "file" };
+import catchupCss from "../ui/catchup.css" with { type: "file" };
+import catchupJs from "../ui/catchup.js" with { type: "file" };
 import copyJs from "../ui/copy.js" with { type: "file" };
 import checkrunCss from "../ui/checkrun.css" with { type: "file" };
 import checkrunJs from "../ui/checkrun.js" with { type: "file" };
@@ -29,6 +31,7 @@ import inboxCss from "../ui/inbox.css" with { type: "file" };
 import inboxJs from "../ui/inbox.js" with { type: "file" };
 import jobsCss from "../ui/jobs.css" with { type: "file" };
 import jobsJs from "../ui/jobs.js" with { type: "file" };
+import keptJs from "../ui/kept.js" with { type: "file" };
 import kitCss from "../ui/kit.css" with { type: "file" };
 import kitJs from "../ui/kit.js" with { type: "file" };
 import linksCss from "../ui/links.css" with { type: "file" };
@@ -93,6 +96,8 @@ export const UI: Record<string, string> = {
 	"boot.js": bootJs,
 	"checkrun.css": checkrunCss,
 	"checkrun.js": checkrunJs,
+	"catchup.css": catchupCss,
+	"catchup.js": catchupJs,
 	"copy.js": copyJs,
 	"core.js": coreJs,
 	"dialogs.css": dialogsCss,
@@ -107,6 +112,7 @@ export const UI: Record<string, string> = {
 	"inbox.js": inboxJs,
 	"jobs.css": jobsCss,
 	"jobs.js": jobsJs,
+	"kept.js": keptJs,
 	"kit.css": kitCss,
 	"kit.js": kitJs,
 	"links.css": linksCss,

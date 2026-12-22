@@ -9,7 +9,7 @@
  * the item is back to todo and someone starts again (or "Start over" on a finished run).
  */
 import { addItem, addNote, getItem, inheritMark, markItem, memberAuthor, updateItem, type Db, type Item } from "./db";
-import { addImage, imageData, imageInfo, removeImage, setImageCaption } from "./images";
+import { addImage, imageData, imageInfo, itemImages, removeImage, setImageCaption } from "./images";
 import { waitOn } from "./links";
 import { yourName } from "./settings";
 
@@ -205,6 +205,8 @@ export type RunState = {
 	outcome: "" | "passed" | "failed";
 	finished_at: string | null;
 	results: StepResult[];
+	/** Pictures from the brief, separate from evidence submitted during any run. */
+	references: StepResult["images"];
 	bugs: RunBug[];
 	summary: string;
 };
@@ -272,6 +274,9 @@ export function runState(db: Db, id: number): RunState {
 	const log = currentRun(db, item);
 	const rows = log ? rowsOf(db, id, log.run) : [];
 	const results = resultsOf(db, parsed.steps, rows);
+	const photos = db.query("SELECT images FROM check_runs WHERE item_id = ? AND images <> '[]'").all(id) as { images: string }[];
+	const submitted = new Set(photos.flatMap((r) => idList(r.images)));
+	const references = itemImages(db, id).filter((m) => !submitted.has(m.id)).map(({ id, caption, width, height }) => ({ id, caption, width, height }));
 	const finished = !!log?.finished_at;
 	const bugs = finished ? (JSON.parse(log!.bugs || "[]") as RunBug[]) : [];
 	const failed = results.filter((r) => r.result === "fail").length;
@@ -286,6 +291,7 @@ export function runState(db: Db, id: number): RunState {
 		outcome: finished ? (log!.outcome as "passed" | "failed") : "",
 		finished_at: log?.finished_at ?? null,
 		results,
+		references,
 		bugs,
 		summary: finished ? (log!.outcome === "passed" ? passedSummary(parsed.steps.length, rows) : `${plural(failed, "step")} failed`) : "",
 	};

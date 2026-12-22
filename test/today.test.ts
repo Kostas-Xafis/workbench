@@ -1,7 +1,7 @@
 // The Today brief: what agents finished (with the finishing note), reports updated, and the brief as text.
 import { describe, expect, test } from "bun:test";
 import { addItem, addNote, addProject, publishReport, updateItem } from "../src/db";
-import { briefText, firstLine, sinceTime, todayData } from "../src/today";
+import { briefText, CATCH_UP_DAYS, catchUp, caughtUp, firstLine, sinceTime, todayData } from "../src/today";
 import { freshDb } from "./helpers";
 
 const ago = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
@@ -101,4 +101,37 @@ import { firstLine as plainFirstLine } from "../src/today";
 test("a finishing note's first line drops markdown marks", () => {
 	expect(plainFirstLine(["Merged. Then **Run** on a `to-do`."])).toBe("Merged. Then Run on a to-do.");
 	expect(plainFirstLine(["- **Notices:** a new kind\n- more"])).toBe("Notices: a new kind");
+});
+
+describe("catching up", () => {
+	const now = new Date("2026-11-20T10:00:00Z");
+	test("the first time it's the last day; then from what each person saw, on any device", () => {
+		const db = freshDb();
+		expect(caughtUp(db, "kostas", now)).toBe("2026-11-19 10:00:00");
+		// The next second, so what was seen isn't listed again.
+		expect(catchUp(db, "kostas", "2026-11-20 09:00:00", now)).toBe("2026-11-20 09:00:01");
+		expect(caughtUp(db, "kostas", now)).toBe("2026-11-20 09:00:01");
+		expect(caughtUp(db, "maria", now)).toBe("2026-11-19 10:00:00");
+	});
+	test("never back, never past now, and never further back than two weeks", () => {
+		const db = freshDb();
+		catchUp(db, "kostas", "2026-11-20 09:00:00", now);
+		expect(catchUp(db, "kostas", "2026-11-18 09:00:00", now)).toBe("2026-11-20 09:00:01");
+		expect(catchUp(db, "kostas", "2030-01-01 00:00:00", now)).toBe("2026-11-20 10:00:01");
+		const later = new Date(now.getTime() + 60 * 86400e3);
+		expect(caughtUp(db, "kostas", later)).toBe(new Date(later.getTime() - CATCH_UP_DAYS * 86400e3).toISOString().slice(0, 19).replace("T", " "));
+		expect(() => catchUp(db, "kostas", "soon", now)).toThrow("until must be a date and time");
+	});
+	test("what was seen leaves the list; what finishes after it doesn't", () => {
+		const db = freshDb();
+		const work = (title: string, at: string) => {
+			const id = addItem(db, { project: "demo", title, kind: "task", owner: "agent" });
+			updateItem(db, id, { status: "done" });
+			db.query("UPDATE items SET done_at = ? WHERE id = ?").run(at, id);
+		};
+		work("Seen", "2026-11-20 08:00:00");
+		catchUp(db, "kostas", "2026-11-20 08:00:00", now);
+		work("New", "2026-11-20 08:30:00");
+		expect(todayData(db, "", caughtUp(db, "kostas", now)).done.map((d) => d.title)).toEqual(["New"]);
+	});
 });

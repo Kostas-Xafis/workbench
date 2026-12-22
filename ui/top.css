@@ -7,6 +7,8 @@ header.top .here .plogo { width: 24px; height: 24px; border-radius: var(--r-sm);
 header.top .here b { font-size: var(--fs-16); font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The report view says its title in the top bar; its own bar keeps the version and the project. */
 body:not(.solo) #r-title { display: none; }
+/* The board can't be reached (kept.js): one line under the view, so nothing above it moves when it comes and goes. */
+#board-lost { order: 1; flex: none; margin: 0; padding: var(--sp-1) var(--sp-5); border-top: 1px solid var(--line); background: var(--sunk); color: var(--muted); font-size: var(--fs-12); text-align: center; }
 .search-wrap { position: relative; }
 .search-wrap > svg { position: absolute; left: 11px; top: 50%; translate: 0 -50%; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
 .search-wrap kbd { position: absolute; right: 9px; top: 50%; translate: 0 -50%; font: var(--fs-11) var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 5px; pointer-events: none; }

@@ -167,6 +167,9 @@ export type PullRequest = {
 	review: string;
 	checks: "passing" | "failing" | "pending" | "";
 	url: string;
+	/** The branch it's from, and when it was merged (ISO, '' when it isn't). Missing from an older app's answer. */
+	branch?: string;
+	merged_at?: string;
 };
 /** Commits and pull requests that mention an item, by its ref (`k3f9` for wb-k3f9). */
 export type CodeLinks = Record<string, { commits: Commit[]; prs: PullRequest[] }>;
@@ -223,7 +226,7 @@ async function ghPulls(cwd: string) {
 				"--limit",
 				"200",
 				"--json",
-				"number,title,body,headRefName,state,isDraft,reviewDecision,statusCheckRollup,url",
+				"number,title,body,headRefName,state,isDraft,reviewDecision,statusCheckRollup,url,mergedAt",
 			],
 			// The terminal's PATH: under systemd the board's own may not reach gh (~/.local/bin, Homebrew, …).
 			{ cwd, stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: await shellPath(), GH_PROMPT_DISABLED: "1" } },
@@ -267,6 +270,8 @@ export async function codeLinks(p: Project): Promise<CodeLinks> {
 					review: (pr.reviewDecision as string) || "",
 					checks: checkState(pr.statusCheckRollup as GhCheck[]),
 					url: pr.url as string,
+					branch: (pr.headRefName as string) || "",
+					merged_at: (pr.mergedAt as string) || "",
 				});
 		}
 	return out;

@@ -187,23 +187,31 @@ function patched(old, d) {
 // nothing changed, and api() gives back the very same object: a loader that gets what it already has can skip its
 // render (`data === before`). Most of the 10 s poll is this. Don't change what api() gives you; copy it first.
 // When the answer did change, the board sends only what changed since the one kept (x-wb-delta, src/fresh.ts): the
-// elements that are new or changed are new objects, the rest are the very same ones as before.
+// elements that are new or changed are new objects, the rest are the very same ones as before. What the opening draws
+// from is also kept in this browser, and the first draw takes it from there (kept.js).
 const kept = new Map();
 async function api(path, opts = {}) {
 	const plain = !opts.method && !opts.body && !opts.headers;
+	if (plain && keep.opening) {
+		const data = await keptAnswer(path);
+		if (data !== undefined) return data;
+	}
 	const last = plain ? kept.get(path) : null;
 	const res = await fetch(path, {
 		...opts,
 		...(plain ? { cache: "no-store" } : {}),
 		headers: { "content-type": "application/json", ...(last ? { "if-none-match": last.tag } : {}), ...(plain ? { "x-wb-delta": last?.tag ?? "0" } : {}), ...opts.headers },
-	});
+	}).catch((e) => { boardLost(); throw e; });
+	// A 502 or worse is what's in front of the board saying it can't reach it either.
+	if (res.status >= 502) boardLost(); else boardHeard(plain && (res.ok || res.status === 304) ? path : undefined);
 	if (res.status === 304 && last) {
 		kept.delete(path);
 		kept.set(path, last);
 		return last.data;
 	}
-	// A phone that was removed in Settings (devices.ts): back to the pairing page, keeping where it was.
-	if (res.status === 401 && res.headers.get("x-wb-pair")) location.replace(`/pair${location.hash}`);
+	// A phone that was removed in Settings (devices.ts): nothing of the board stays on it, and back to the pairing page,
+	// keeping where it was.
+	if (res.status === 401 && res.headers.get("x-wb-pair")) { keptForget({ stop: true }); location.replace(`/pair${location.hash}`); }
 	let data = await res.json();
 	if (res.ok && res.headers.get("x-wb-delta") === "1") {
 		try {

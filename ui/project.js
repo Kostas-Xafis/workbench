@@ -7,7 +7,7 @@
 //   with why and on what, and Ideas, folded. Kostas's own asks are the Inbox's: one line says how many.
 // - Pages: the project's reports, links and data sources, drawn with pages.js's renderers and dialogs.
 // - Rulings: rulings.js's list for this project (wireRulings, renderRulings).
-// - Done: what agents finished lately, with the finishing note's first line (GET /api/today).
+// - Done: what agents finished lately, with what each did in plain words and its pictures (GET /api/today).
 // It reads what the board already loads (state.items for state.project, which it sets with useProject; the repos,
 // trackers, reports, links, goals and runs), and draws again whenever that changes (hooks.redraw, at the end).
 
@@ -331,13 +331,13 @@ async function loadProjectDone() {
 }
 function pjDone() {
 	if (pv.doneFor !== pv.slug || !pv.done) return `<p class="pj-none">Loading…</p>`;
-	if (!pv.done.length) return emptyState("Nothing done yet", "What agents finish here shows in this list, with the first line of their note.");
+	if (!pv.done.length) return emptyState("Nothing done yet", "What agents finish here shows in this list, with what they did.");
 	const shown = pv.done.slice(0, pv.doneShown);
-	const rows = shown.map((d) => row({ id: d.ref, ref: d.ref, kind: d.kind, title: d.title }, {
-		meta: d.note ? esc(d.note) : `<span class="pj-faint">no note</span>`, right: pjAge(d.done_at),
+	const rows = shown.map((d) => row(d, {
+		meta: d.outcome ? esc(d.outcome) : `<span class="pj-faint">no note</span>`, right: `${picThumb(d.pics)}<span class="pj-when">${pjAge(d.done_at)}</span>`,
 	})).join("");
 	const more = pv.done.length - shown.length;
-	return `<div class="pj-list" role="listbox" aria-label="Done">${rows}</div>${more > 0 ? `<div class="pj-more"><button type="button" class="ghost sm" id="pj-done-more">Show ${Math.min(more, PJ_DONE_STEP)} more</button><span class="pj-faint">${more} older</span></div>` : ""}`;
+	return `<div class="pj-list pj-done" role="listbox" aria-label="Done">${rows}</div>${more > 0 ? `<div class="pj-more"><button type="button" class="ghost sm" id="pj-done-more">Show ${Math.min(more, PJ_DONE_STEP)} more</button><span class="pj-faint">${more} older</span></div>` : ""}`;
 }
 
 /* ---------- Drawing ---------- */
@@ -497,6 +497,8 @@ projectView.addEventListener("click", async (e) => {
 		catch (err) { task.disabled = false; toast(err.message); }
 		return;
 	}
+	// A picture of a row opens by itself (kit.js).
+	if (t.closest("a[data-view]")) return;
 	const r = t.closest(".k-row");
 	if (r && projectView.contains(r)) pjOpen(r);
 });

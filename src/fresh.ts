@@ -33,8 +33,8 @@ const matches = (req: Request, tag: string) =>
 /**
  * A GET's answer with an ETag, or 304 when the request already has it. Only for JSON (the API) and the page itself;
  * anything else, a failure, or an answer with its own ETag goes out as it is. JSON that says nothing about caching
- * gets no-store: the page keeps the answers it polls itself (ui/core.js), and the browser keeps nothing on disk
- * (some are secrets).
+ * gets no-store: the page keeps the answers it polls itself (ui/core.js), and the browser keeps none on disk by itself
+ * (some are secrets; what the page keeps for its next open is ui/kept.js's list).
  */
 export async function withEtag(req: Request, res: Response): Promise<Response> {
 	if ((req.method !== "GET" && req.method !== "HEAD") || res.status !== 200 || res.headers.has("etag")) return res;

@@ -1,0 +1,93 @@
+/* Catch up (ui/catchup.js): finished work one piece at a time, its pictures large. Tokens only (base.css). */
+
+/* The way in, at the top of the Inbox: a small pile of the pictures, how much, and Catch up. */
+.cu-strip { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); color: var(--ink); text-decoration: none; }
+.cu-strip:hover { background: var(--hover); }
+.cu-strip:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.cu-pile { flex: none; display: flex; padding-right: 2px; }
+.cu-pile img { width: 34px; height: 34px; object-fit: cover; object-position: top; border-radius: var(--r-sm); border: 2px solid var(--card); background: var(--sunk); box-shadow: 0 1px 2px rgb(0 0 0 / .18); }
+.cu-pile img + img { margin-left: -12px; }
+.cu-pile img:nth-child(1) { rotate: -4deg; }
+.cu-pile img:nth-child(3) { rotate: 4deg; }
+.cu-strip-t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-13); line-height: 1.35; }
+.cu-strip-t small { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cu-go { flex: none; font-size: var(--fs-13); font-weight: 600; color: var(--accent); }
+
+/* The walk: progress on top, one slide, back and next under it. */
+#catchup-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--card); outline: none; }
+.cu-top { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5) 0; }
+.cu-bar { flex: 1; display: flex; gap: 3px; }
+.cu-bar i { flex: 1; height: 3px; border-radius: 2px; background: var(--line); transition: background .2s; }
+.cu-bar i.on { background: var(--accent); }
+/* Sideways is this page's own swipe: the browser takes only up and down (else a swipe back leaves the board). */
+.cu-slide { touch-action: pan-y pinch-zoom; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.cu-slide h2 { margin: 0; font-size: var(--fs-24); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+.cu-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--line); font-size: var(--fs-13); color: var(--muted); font-variant-numeric: tabular-nums; }
+.cu-foot button { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.cu-foot svg { width: 14px; height: 14px; }
+.cu-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.cu-proj { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 600; color: var(--muted); }
+.cu-proj .plogo { width: 20px; height: 20px; border-radius: var(--r-sm); }
+
+/* The cover: how much, and a wall of what it looks like. */
+.cu-cover { flex: 1; display: flex; flex-direction: column; gap: var(--sp-6); width: 100%; max-width: 1180px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-8); }
+.cu-cover-t p { margin: var(--sp-1) 0 var(--sp-4); font-size: var(--fs-16); color: var(--muted); }
+.cu-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-4); }
+.cu-wall button { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); padding: 0; border: 0; background: transparent; text-align: left; color: var(--ink); font-size: var(--fs-13); }
+.cu-wall button > img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--sunk); transition: translate .15s, box-shadow .15s; }
+.cu-wall button:hover > img { translate: 0 -2px; box-shadow: var(--shadow); }
+.cu-wall button > span { display: flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
+.cu-wall button > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.cu-wall .plogo { flex: none; width: 16px; height: 16px; border-radius: 3px; margin-top: 1px; }
+
+/* A piece of work: the picture on a sunken stage, the words beside it. */
+.cu-work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.cu-stage { min-width: 0; min-height: 0; margin: 0; padding: var(--sp-5); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); }
+.cu-shot { flex: 0 1 auto; min-height: 0; display: flex; justify-content: center; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.cu-shot img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-md); border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--sunk); }
+.cu-stage figcaption { flex: none; max-width: 70ch; font-size: var(--fs-13); color: var(--muted); text-align: center; text-wrap: balance; }
+.cu-film { touch-action: pan-x; flex: none; display: flex; gap: var(--sp-2); max-width: 100%; overflow-x: auto; padding: 2px; }
+.cu-film button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 6px; background: transparent; opacity: .6; }
+.cu-film button:hover { opacity: 1; }
+.cu-film button[aria-current="true"] { border-color: var(--accent); opacity: 1; }
+.cu-film img { display: block; width: 60px; height: 42px; object-fit: cover; object-position: top; border-radius: var(--r-sm); background: var(--sunk); }
+.cu-text { display: flex; flex-direction: column; justify-content: center; gap: var(--sp-3); padding: var(--sp-6) var(--sp-7) var(--sp-6) var(--sp-3); }
+.cu-out { margin: 0; font-size: var(--fs-16); line-height: 1.5; overflow-wrap: anywhere; }
+.cu-meta { margin: 0; font-size: var(--fs-13); color: var(--muted); }
+.cu-meta a { color: inherit; text-underline-offset: 2px; }
+.cu-write { display: flex; flex-direction: column; gap: var(--sp-2); }
+.cu-write textarea { width: 100%; resize: vertical; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); font-size: var(--fs-14); }
+
+/* What has no picture: a project's rest, as a list to skim. */
+.cu-rest { width: 100%; max-width: 720px; margin: auto; padding: var(--sp-6) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
+.cu-rest ul { list-style: none; margin: 0; padding: 0; }
+.cu-rest li + li { border-top: 1px solid var(--line); }
+.cu-rest li button { width: 100%; display: flex; flex-direction: column; gap: 2px; padding: var(--sp-3) var(--sp-2); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; color: var(--ink); }
+.cu-rest li button:hover { background: var(--hover); }
+.cu-rest li b { font-weight: 600; }
+.cu-rest li span { font-size: var(--fs-13); color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+
+.cu-end { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-6) var(--sp-5) 12vh; text-align: center; }
+.cu-end p { margin: 0 0 var(--sp-3); font-size: var(--fs-16); color: var(--muted); }
+.cu-end .cu-acts { justify-content: center; }
+#catchup-view button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+
+/* Narrower: the picture over the words. */
+@media (max-width: 1000px) {
+	.cu-work { display: flex; flex-direction: column; }
+	.cu-stage { flex: none; padding: var(--sp-3) var(--sp-4); }
+	.cu-shot img { max-height: 48vh; }
+	.cu-text { flex: 1; justify-content: flex-start; padding: var(--sp-2) var(--sp-4) var(--sp-5); }
+}
+@media (max-width: 760px) {
+	.cu-top { padding: var(--sp-2) var(--sp-3) 0; }
+	.cu-slide h2 { font-size: var(--fs-20); }
+	.cu-cover { padding: var(--sp-4) var(--sp-3) var(--sp-6); gap: var(--sp-5); }
+	.cu-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+	.cu-foot { padding: var(--sp-2) var(--sp-3); }
+	/* Next is the one pressed over and over: wide, under the thumb. */
+	.cu-foot .primary { flex: 1; justify-content: center; min-height: 44px; }
+	.cu-foot .ghost { min-width: 48px; min-height: 44px; justify-content: center; }
+	.cu-foot span { order: -1; }
+	.cu-cover .cu-acts button { min-height: 44px; }
+}

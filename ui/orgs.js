@@ -56,8 +56,10 @@ function scopeSwitch() {
 	// A member sees only their organizations (the board sends no others) and never Personal: with one, no switch.
 	if (!state.orgs.length || (MEMBER && state.orgs.length < 2)) return "";
 	const s = scopeNow();
+	// Every project in one group: nothing to switch between, unless one is chosen already.
+	if (!s && projectGroups(state.projects).filter((g) => g.projects.length).length < 2) return "";
 	const opts = [["", "All"], ...state.orgs.map((o) => [`org:${o.slug}`, o.name]), ...(MEMBER ? [] : [["personal", "Personal"]])];
-	return `<select class="nav-scope" aria-label="Show the projects of" title="Show the projects of">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === s ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+	return `<select class="k-pick nav-scope" aria-label="Show the projects of" title="Show the projects of">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === s ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
 }
 document.addEventListener("click", (e) => {
 	const b = e.target.closest(".nav-grp[data-grp]");
@@ -88,8 +90,8 @@ function scopeChanged() {
 }
 
 async function loadOrgs() {
-	// An older cloud board has no organizations: then there are none.
-	const orgs = await api("/api/orgs").catch(() => []);
+	// An older cloud board has no organizations: then there are none. A board that can't be reached still has its own.
+	const orgs = await api("/api/orgs").catch(() => state.orgs);
 	if (orgs === state.orgs) return false;
 	const before = JSON.stringify(state.orgs);
 	state.orgs = orgs;

@@ -8,6 +8,8 @@ import { forgetAlive, noteAlive } from "../src/alive";
 import { agentGit, agentsView, branchState, firstLine, forgetGit, landItem, type GitRead } from "../src/agents";
 import { getRun, landPrompt, latestRun, pollRuns, startRun, stopRun, type From, type Run } from "../src/dispatch";
 import { repoState, type RepoState } from "../src/git";
+import { addImage } from "../src/images";
+import { landingGit } from "../src/landing";
 import { waitOn } from "../src/links";
 import { mcpHttp } from "../src/mcp";
 import { parseWb } from "../src/cliargs";
@@ -299,7 +301,7 @@ describe("git: the main branch and how far each branch is ahead", () => {
 });
 
 describe("Running now", () => {
-	test("lists what's alive and in doing; a waiting item an agent touched is stuck, not running", async () => {
+	test("lists what's alive and in doing; a waiting item an agent touched waits on you, not running", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "run", name: "Run", path: "" });
 		const doing = addItem(db, { title: "Doing", project: "run", owner: "agent", status: "doing" });
@@ -310,7 +312,7 @@ describe("Running now", () => {
 		expect(getItem(db, waits)!.alive).toBe(true);
 		const v = await agentsView(db, { project: "run" }, here);
 		expect(v.running.map((r) => r.item.id)).toEqual([doing]);
-		expect(v.stuck.map((s) => s.item.id)).toContain(waits);
+		expect(v.waits_on_you.map((s) => s.item.id)).toEqual([waits]);
 	});
 
 	test("a session's calls count only for a doing item it started", () => {
@@ -340,7 +342,7 @@ describe("GET /api/agents", () => {
 		const quiet = task("Quiet one", { status: "doing" });
 		ago(db, quiet, "updated_at", "-3 days");
 		notesAgo(db, quiet, "-3 days");
-		// Stuck: waiting on Kostas.
+		// Not stuck: it waits on an answer, which is in the Inbox already.
 		const waits = task("Waits one");
 		const ask = addItem(db, { title: "Pick a name", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
 		waitOn(db, waits, [ask], "agent");
@@ -373,7 +375,9 @@ describe("GET /api/agents", () => {
 		expect(v.running[0].alive_at).toBeTruthy();
 		const why = Object.fromEntries(v.stuck.map((s) => [s.item.id, s]));
 		expect(why[quiet]).toMatchObject({ why: "no sign of life for 3 days", reason: "no-sign-of-life", again: { kind: "run", allowed: true } });
-		expect(why[waits]).toMatchObject({ why: "waits on you: Pick a name", reason: "waits-on-you", again: { allowed: false } });
+		expect(why[waits]).toBeUndefined();
+		expect(v.waits_on_you).toHaveLength(1);
+		expect(v.waits_on_you[0]).toMatchObject({ item: { id: waits }, why: "waits on you: Pick a name", reason: "waits-on-you", again: { allowed: false } });
 		expect(why[long]).toMatchObject({ why: "waiting 8 days", reason: "waiting" });
 		expect(why[broke].why).toStartWith("its run failed: exit 2");
 		expect(why[broke].again).toMatchObject({ kind: "run", allowed: true });
@@ -385,6 +389,8 @@ describe("GET /api/agents", () => {
 			commits: 1,
 			worktree: "/w/r",
 			note: "a1b2c3d on feature-r: the thing",
+			outcome: "The thing and more",
+			also: [],
 			land: { allowed: true, why: "" },
 		});
 		expect(v.ready[0].pr?.number).toBe(7);
@@ -392,7 +398,7 @@ describe("GET /api/agents", () => {
 		expect(Object.keys(fin).map(Number).sort()).toEqual([ready, merged].sort());
 		expect(fin[merged]).toMatchObject({ merged: true, note: "merged into master", branch: "feature-m" });
 		expect(fin[ready]).toMatchObject({ merged: false, ahead: 3, commits: 1 });
-		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 4, finished: 2 });
+		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 3, finished: 2 });
 		expect(v.start).toEqual({ allowed: true, why: "" });
 		expect(v.limits).toEqual([]);
 
@@ -413,6 +419,150 @@ describe("GET /api/agents", () => {
 		expect(v.limits[0]).toContain("No computer is online");
 		expect(v.limits.some((l) => l.includes("can't tell which branches are merged (not a git repository)"))).toBe(true);
 		expect(v.finished.every((f) => f.merged === null || !f.branch)).toBe(true);
+	});
+});
+
+describe("Waiting to be merged: one card per branch", () => {
+	const setup = () => {
+		const db = freshDb();
+		addProject(db, { slug: "repo", name: "Repo", path: folder });
+		addProject(db, { slug: "other", name: "Other", path: folder });
+		updateSettings(db, { "agents.on": true, "agents.command": cmd(), "agents.per-day": 50, "agents.at-once": 5 });
+		fakeGit([
+			{ unmerged: [{ name: "feature-x", date: "", ahead: 4 }, { name: "feature-y", date: "", ahead: 1 }] },
+			{ project: "other", unmerged: [{ name: "feature-x", date: "", ahead: 2 }] },
+		]);
+		let n = 0;
+		const done = (title: string, branch = "feature-x", project = "repo", note = `${branch} (a1b2c3d): ${title.toLowerCase()} works`) => {
+			const id = addItem(db, { title, project, owner: "agent", branch });
+			updateItem(db, id, { status: "done" }, "agent", note);
+			// Each finished a minute after the one before.
+			db.query("UPDATE items SET done_at = datetime('now', ?) WHERE id = ?").run(`${n - 60} minutes`, id);
+			db.query("UPDATE notes SET at = datetime('now', ?) WHERE item_id = ?").run(`${n++ - 60} minutes`, id);
+			return id;
+		};
+		return { db, done, view: (project = "*") => agentsView(db, { project }, here) };
+	};
+	const ids = (list: { id: number }[]) => list.map((i) => i.id);
+
+	test("the newest finished item's, with the others under it; the same name in another project is another branch", async () => {
+		const { db, done, view } = setup();
+		const [a, b, c] = ["One", "Two", "Three"].map((t) => done(t));
+		const y = done("Else", "feature-y");
+		const o = done("Other", "feature-x", "other");
+		const refs = [a, c].map((id) => getItem(db, id)!.ref);
+		const read = agentGit.read;
+		const commit = (hash: string) => ({ hash, short: hash, date: "", subject: "", url: "" });
+		const pr = (number: number, state: string) => ({ number, title: "", state, draft: false, review: "", checks: "" as const, url: "" });
+		agentGit.read = async (...args) => ({
+			...(await read(...args)),
+			code: { [refs[0]]: { commits: [commit("a"), commit("b")], prs: [pr(3, "OPEN")] }, [refs[1]]: { commits: [commit("b"), commit("c")], prs: [pr(2, "CLOSED")] } },
+		});
+		const v = await view();
+		expect(v.counts.ready).toBe(3);
+		const x = v.ready.find((r) => r.item.id === c)!;
+		expect(ids(x.also)).toEqual([b, a]);
+		// Once for the branch: its commits, and the open pull request whichever item it names.
+		expect(x).toMatchObject({ branch: "feature-x", ahead: 4, commits: 3, pr: { number: 3 }, outcome: "Three works", land: { allowed: true, why: "" } });
+		expect(x.open).toBeUndefined();
+		expect(v.ready.find((r) => r.item.id === y)!.also).toEqual([]);
+		expect(v.ready.find((r) => r.item.id === o)).toMatchObject({ ahead: 2, also: [] });
+	});
+
+	test("something still open on it: on the card, and it isn't merged until that's finished", async () => {
+		const { db, done, view } = setup();
+		const a = done("One");
+		const open = addItem(db, { title: "Half done", project: "repo", owner: "agent", branch: "feature-x", status: "doing" });
+		const why = '"Half done" on this branch is still marked doing: finish it first';
+		let x = (await view()).ready[0];
+		expect(x).toMatchObject({ item: { id: a }, land: { allowed: false, why } });
+		expect(x.also).toEqual([expect.objectContaining({ id: open, status: "doing" })]);
+		await expect(landItem(db, a, here)).rejects.toThrow(why);
+		const second = addItem(db, { title: "Not begun", project: "repo", owner: "agent", branch: "feature-x" });
+		expect((await view()).ready[0].land.why).toBe("2 items on this branch are still open: finish them first");
+		// Your own items (a check on that branch) don't hold it.
+		addItem(db, { title: "Try it", project: "repo", kind: "check", owner: "kostas", branch: "feature-x", body: "1. Try it" });
+		updateItem(db, open, { status: "done" }, "agent", "done");
+		updateItem(db, second, { status: "dropped" });
+		x = (await view()).ready[0];
+		expect(x).toMatchObject({ item: { id: open }, land: { allowed: true, why: "" } });
+		expect(ids(x.also)).toEqual([a]);
+	});
+
+	test("one merge run for the branch: while it goes the card is under Running, and a second is refused", async () => {
+		const { db, done, view } = setup();
+		const [a, b] = ["One", "Two"].map((t) => done(t));
+		updateSettings(db, { "agents.command": cmd(`FAKE_SLEEP=20 FAKE_OUT=${join(dir, "branch-prompt.txt")}`) });
+		const run = await landItem(db, b, here);
+		await expect(landItem(db, a, here)).rejects.toThrow(`an agent is merging feature-x already (run #${run.id}`);
+		const v = await view();
+		expect(ids(v.running.map((r) => r.item))).toEqual([b]);
+		expect(v.ready).toEqual([]);
+		await stopRun(db, run.id);
+		// It's told what else is on the branch, so the merge names it all.
+		const [ra, rb] = [a, b].map((id) => `wb-${getItem(db, id)!.ref}`);
+		const prompt = landPrompt(db, getItem(db, b)!, "master");
+		expect(prompt).toContain(`The same branch holds the finished work of ${ra} (One)`);
+		expect(prompt).toContain(`name ${rb}, ${ra} in the merge commit or the pull request`);
+		// Stopped: the branch is stuck, once, with everything on it.
+		const after = await view();
+		expect(after.ready).toEqual([]);
+		expect(after.stuck).toEqual([expect.objectContaining({ reason: "land-stopped", item: expect.objectContaining({ id: b }), again: { kind: "land", allowed: true, why: "" } })]);
+		expect(ids(after.stuck[0].also!)).toEqual([a]);
+	});
+
+	test("a merged pull request from the branch lands what was finished by then, though it names one", async () => {
+		const { db, done, view } = setup();
+		const [a, b] = ["One", "Two"].map((t) => done(t));
+		const read = agentGit.read;
+		const pr = { number: 3, title: "", state: "MERGED", draft: false, review: "", checks: "" as const, url: "", branch: "feature-x", merged_at: new Date(Date.now() - 50 * 60e3).toISOString() };
+		agentGit.read = async (...args) => ({ ...(await read(...args)), code: { [getItem(db, a)!.ref]: { commits: [], prs: [pr] } } });
+		const v = await view();
+		expect(v.ready).toEqual([]);
+		expect(v.finished.map((f) => f.merged)).toEqual([true, true]);
+		// Finished long after it: still to merge.
+		pr.merged_at = new Date(Date.now() - 5 * 3600e3).toISOString();
+		expect((await view()).ready.map((r) => r.item.id)).toEqual([b]);
+	});
+
+	test("lost: one card for the branch too", async () => {
+		const { done, view } = setup();
+		const [a, b] = ["One", "Two"].map((t) => done(t, "feature-gone"));
+		const real = landingGit.facts;
+		landingGit.facts = async (asks) => ({
+			facts: asks.map((k) => ({ project: k.project.slug, ok: true, base: "master", items: k.want.map((w) => ({ ...w, where: "gone" as const, landed: null })) })),
+			limits: [],
+		});
+		try {
+			const v = await view("repo");
+			expect(v.counts).toMatchObject({ ready: 0, lost: 1 });
+			expect(v.lost[0]).toMatchObject({ item: { id: b }, branch: "feature-gone" });
+			expect(ids(v.lost[0].also)).toEqual([a]);
+		} finally {
+			landingGit.facts = real;
+		}
+	});
+});
+
+describe("Finished: what was done, and its pictures", () => {
+	test("the finishing note in plain words, whatever came after; the pictures without their bytes", async () => {
+		const db = freshDb();
+		fakeGit([]);
+		const a = addItem(db, { title: "Player", project: "demo", owner: "agent", branch: "fix-player" });
+		addNote(db, a, "Halfway there", "agent");
+		notesAgo(db, a, "-1 hours");
+		const pic = addImage(db, a, { data: new Uint8Array([1]), type: "image/png", width: 30, height: 20 }, "The player", "agent");
+		updateItem(db, a, { status: "done" }, "agent", "fix-player (a1b2c3d), pushed: plays both sides. Tested.");
+		db.query("INSERT INTO notes (item_id, text, author, at) VALUES (?, 'Oh, and one more thing', 'kostas', datetime('now', '+1 minutes'))").run(a);
+		const b = addItem(db, { title: "Quiet", project: "demo", owner: "agent" });
+		updateItem(db, b, { status: "done" }, "agent");
+		const fin = Object.fromEntries((await agentsView(db, {}, null)).finished.map((f) => [f.item.id, f]));
+		expect(fin[a]).toMatchObject({
+			note: "fix-player (a1b2c3d), pushed: plays both sides. Tested.",
+			outcome: "Plays both sides. Tested.",
+			pics: [{ id: pic, caption: "The player", width: 30, height: 20 }],
+		});
+		expect(fin[b]).toMatchObject({ note: "", outcome: "", pics: [] });
 	});
 });
 
@@ -492,6 +642,9 @@ describe("Merge it: a run that lands a done item's branch", () => {
 		updateSettings(db, { "agents.on": false });
 		await expect(landItem(db, doneTask(), here)).rejects.toThrow("doesn't start agents");
 		updateSettings(db, { "agents.on": true });
+		// Finished work isn't merged under something still open on its branch.
+		await expect(landItem(db, doneTask(), here)).rejects.toThrow('"Open" on this branch is still in to-do: finish it first');
+		updateItem(db, open, { status: "dropped" });
 	});
 
 	test("a run of kind land, told how to land it; recorded on the item; its failure is stuck with Merge it again", async () => {

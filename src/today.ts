@@ -6,6 +6,7 @@
  */
 import { type Db, type Item, listItems } from "./db";
 import { needsKostas } from "./asks";
+import { finishingNote, outcome, picsOf, type NoteLike, type Pic } from "./outcome";
 
 const OPEN = ["todo", "doing", "waiting"] as const;
 const DAY = 86400e3;
@@ -36,7 +37,9 @@ export function firstLine(notes: string[]) {
 	return "";
 }
 
-export type TodayDone = { ref: string; project: string; title: string; kind: string; done_at: string; note: string };
+/** `note`: the first line of its newest note, as written. `outcome`: what was done in plain words, and `pics` its
+ * pictures (outcome.ts). */
+export type TodayDone = { id: number; ref: string; project: string; title: string; kind: string; branch: string; done_at: string; note: string; outcome: string; pics: Pic[] };
 export type TodayReport = { id: number; project: string; title: string; grp: string; updated_at: string; version: number };
 export type Today = { since: string; project: string; done: TodayDone[]; reports: TodayReport[] };
 
@@ -49,12 +52,16 @@ export function todayData(db: Db, project = "", since?: string | null): Today {
 	const scope = (col: string) => (project ? `AND ${col} = $project` : `AND ${live(col)}`);
 	const rows = db
 		.query(
-			`SELECT id, ref, project, title, kind, done_at FROM items
+			`SELECT id, ref, project, title, kind, branch, done_at FROM items
 			 WHERE status = 'done' AND owner != 'kostas' AND done_at >= $since ${scope("project")} ORDER BY done_at DESC, id DESC`,
 		)
-		.all(args) as { id: number; ref: string; project: string; title: string; kind: string; done_at: string }[];
-	const notes = db.query("SELECT text FROM notes WHERE item_id = ? ORDER BY id DESC");
-	const done = rows.map(({ id, ...r }) => ({ ...r, note: firstLine((notes.all(id) as { text: string }[]).map((n) => n.text)) }));
+		.all(args) as Omit<TodayDone, "note" | "outcome" | "pics">[];
+	const notesOf = db.query("SELECT at, author, text FROM notes WHERE item_id = ? ORDER BY id");
+	const pics = picsOf(db, rows.map((r) => r.id));
+	const done = rows.map((r) => {
+		const notes = notesOf.all(r.id) as NoteLike[];
+		return { ...r, note: firstLine(notes.map((n) => n.text).reverse()), outcome: outcome(finishingNote(notes, r.done_at), r.branch), pics: pics.get(r.id) ?? [] };
+	});
 	const reports = db
 		.query(
 			`SELECT r.id, r.project, r.title, r.grp, r.updated_at, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version
@@ -63,6 +70,35 @@ export function todayData(db: Db, project = "", since?: string | null): Today {
 		)
 		.all(args) as TodayReport[];
 	return { since: from, project, done, reports };
+}
+
+/* ---------- Catch up ---------- */
+
+/** How far back Catch up goes at most: after a longer time away, the project's Done tab has the rest. */
+export const CATCH_UP_DAYS = 14;
+// Kept beside the settings, one row per person, so what you saw on the phone isn't news on the computer.
+const seenKey = (person: string) => `catchup.${person}`;
+
+/** Up to when this person has caught up (as the database writes times), or a day ago the first time. */
+export function caughtUp(db: Db, person: string, now = new Date()) {
+	const row = db.query("SELECT value FROM settings WHERE key = ?").get(seenKey(person)) as { value: string } | null;
+	const oldest = sqlTime(new Date(now.getTime() - CATCH_UP_DAYS * DAY));
+	let at = "";
+	try { at = String(JSON.parse(row?.value ?? '""')); } catch {}
+	if (!at) return sqlTime(new Date(now.getTime() - DAY));
+	return at > oldest ? at : oldest;
+}
+
+/** This person has seen what finished up to `until` (inclusive). Never moves back, and never past now. */
+export function catchUp(db: Db, person: string, until: string, now = new Date()) {
+	const d = parse(String(until ?? "").trim());
+	if (Number.isNaN(d.getTime())) throw new Error(`until must be a date and time, not "${until}"`);
+	// The next second: `since` includes its own.
+	const at = sqlTime(new Date(Math.min(d.getTime() + 1000, now.getTime() + 1000)));
+	const before = db.query("SELECT value FROM settings WHERE key = ?").get(seenKey(person)) as { value: string } | null;
+	if (!before || at > caughtUp(db, person, now))
+		db.query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')").run(seenKey(person), JSON.stringify(at));
+	return caughtUp(db, person, now);
 }
 
 type Loose = Item & { unblocks?: number; stale?: unknown; decide_by?: string };

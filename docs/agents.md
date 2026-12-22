@@ -4,11 +4,27 @@ Agents work the board with the `wb` command or the workbench's MCP server. The r
 
 ## Setting a project up for agents
 
-Settings → About has a short prompt to paste into a session in any project. The agent runs `wb integrate` (or the MCP tool `integration_guide`), which says what's set up and what's left: the project on the board, the board's rules in its AGENTS.md or CLAUDE.md, and Claude Code's MCP server and permissions. It asks you before adding the project, changing settings or moving to-do lists into items.
+Settings → About has a short prompt to paste into a session in any project. The agent runs `wb integrate` (or the MCP tool `integration_guide`), which says what's set up and what's left: the project on the board, the board's rules in its AGENTS.md, and Claude Code's MCP server and permissions. It asks you before adding the project, changing settings or moving to-do lists into items.
 
 - **Rules sit between markers** that carry a version (`<!-- workbench rules v4 … -->` … `<!-- /workbench rules -->`), so running it again replaces them. A project's own notes go outside the markers.
 - **Settings → Projects** shows each project's rules as up to date, out of date, written by hand or missing, with a button that copies the prompt for that folder. When the rules change (`RULES_VERSION` in integrate.ts), every project shows as out of date until it's run there.
+- **AGENTS.md is where they go,** with a CLAUDE.md that pulls it in (`@AGENTS.md`): Codex and most other agents never read CLAUDE.md. Where the rules are only in CLAUDE.md, the guide has the agent move them.
 - `wb start` records the desktop-app session, and the item links back to it.
+
+## Who is writing
+
+`wb` signs what it writes as you or as an agent, and it matters: agents take what you wrote as your word, while an agent's ask gets the filing checks, a default, a deadline and the cap ([Asks that don't block](board.md#asks-that-dont-block)). It decides in this order (`src/author.ts`):
+
+1. **`WB_AUTHOR`**, when set: `agent`, or `kostas` for you.
+2. **An agent's environment.** Agents mark the shell they run commands in: Claude Code (`CLAUDECODE`), Codex (`CODEX_THREAD_ID`, `CODEX_CI` and its sandbox's variables), DeepSeek Harness (`DSH_SHELL`), Cursor (`CURSOR_AGENT`), Gemini CLI (`GEMINI_CLI`), Qwen Code (`QWEN_CODE`), Copilot CLI (`COPILOT_CLI`), opencode (`OPENCODE`), goose (`GOOSE_TERMINAL`) and Crush (`CRUSH`), or the names they share (`AI_AGENT`, `AGENT`). A run the board started has `WB_RUN`. An agent's settings (`CODEX_HOME`, say) don't count: you may export those yourself.
+3. **No terminal** on input, output or errors: an agent. A job started through `systemd-run` or cron has lost its environment, and you type in a terminal. `wb ls | grep x` still has one.
+4. Else it's you.
+
+- **A script of your own** that runs without a terminal (cron, a timer, a program that reads `wb`'s output) signs as an agent unless it sets `WB_AUTHOR=kostas`. An agent the board or `wb dsh` starts doesn't inherit it.
+- **Agents don't start agents:** `wb run`, `wb continue` and `wb land` refuse when the environment says an agent is calling (step 2), also with `WB_AUTHOR=kostas`. Having no terminal is not enough to be refused, so your own scripts can start them.
+- **Through the MCP server** it's always an agent: over stdio, over HTTP, and relayed to the cloud board.
+- **Which agent it was** is kept on jobs (`by`, in `/api/jobs`: "Codex"). Notes say "agent".
+- **History from before `wb` knew any agent but Claude Code** may have an agent's work under your name: `wb tidy --authors` ([Your data](board.md#your-data)).
 
 ## MCP server
 
@@ -205,9 +221,9 @@ A setting: `claude -p "$WB_PROMPT" --output-format stream-json --verbose --permi
 
 Finished agent work whose branch isn't merged settles by itself. A pass on the computer (on the cloud board, the computer helper's `landing` job) looks at each item under Waiting to be merged, per project, with the project's own git, only reading:
 
-- **Landed:** its branch is merged into the main branch (or the integration branch the project's folder is on), or the branch is gone and a commit there names the item in its subject ("… (wb-xxxx)"), or the branch is still there with nothing on it that isn't in main already. It leaves Waiting to be merged; one found by a commit naming it gets "Landed: found in main as <sha> <subject>" in its history, once.
+- **Landed:** its branch is merged into the main branch (or the integration branch the project's folder is on), or the branch is gone and a commit there names the item in its subject ("… (wb-xxxx)"), or the branch is still there with nothing on it that isn't in main already. It leaves Waiting to be merged; one found by a commit naming it gets "Landed: found in main as <sha> <subject>" in its history, once. **A branch lands whole:** when a commit or a merged pull request names one of its items, the others that were finished by then (or within the hour after) landed with it, and get the same line. One finished later on a branch of that name is looked at by itself.
 - **Lost:** the branch is gone (here and on origin as fetched) and nothing in main names the item. It's shown apart, with **Ask the agent** and **Drop**.
-- **Ready:** the branch is there and not merged. It gets what it changes (commits ahead, files, lines, the last commit) and whether it merges into main without conflicts (a trial `git merge-tree`, whose objects go to a temporary folder, never the repo). **Land N clean** starts Merge it for those.
+- **Ready:** the branch is there and not merged. It gets what it changes (commits ahead, files, lines, the last commit) and whether it merges into main without conflicts (a trial `git merge-tree`, whose objects go to a temporary folder, never the repo). **Land N clean** starts Merge it for those, one run per branch.
 
 It costs one `git log --grep` per project for every item at once, and a few git calls per branch that still exists. It runs when the Agents place loads (kept 2 minutes) and once a day by itself: on a computer from the board's hourly look, on the cloud board from the helper's tick. The reader of an item that's ready lists every file its branch changes (`GET /api/items/:id/diff`, the helper's `diffstat` job). An app from before this can't do either job: the Agents place says to update it there.
 
@@ -216,7 +232,8 @@ It costs one `git log --grep` per project for every item at once, and a few git 
 **Merge it**, on a finished item under Waiting to be merged (`wb land <ref>`), starts a board run whose job is to land that item's branch. It's a run like Run's, with the same limits, command and computer helper, recorded on the item as a run of kind `land`, and the history says "Agent merging <branch> into <main> (run #n, from …)".
 
 - Allowed on a done agent item with a branch the board doesn't know to be merged already (an unknown git state goes ahead: the agent finds out), with no run on it.
-- The agent is told to read the item, merge the branch into the main branch the way the project's own rules say (its CLAUDE.md or AGENTS.md: some projects merge locally, some open a pull request), run the project's checks, never force-push, add a note saying what landed where, and, when it can't, file what it needs from you as its own item.
-- The item stays done. A merge run that fails or is stopped puts it under Stuck, with Merge it again.
+- One merge per branch: refused while an agent is merging that branch for another item on it. Refused too while another agent item on the branch is still open or has an agent on it, since a merge would land half-done work: the board says which ('"…" on this branch is still in to-do: finish it first').
+- The agent is told to read the item and the branch's other finished items, name them all in the merge commit or the pull request, merge the branch into the main branch the way the project's own rules say (its CLAUDE.md or AGENTS.md: some projects merge locally, some open a pull request), run the project's checks, never force-push, add a note saying what landed where, and, when it can't, file what it needs from you as its own item.
+- The item stays done. A merge run that fails or is stopped puts the branch under Stuck, with Merge it again.
 - **What counts as merged:** a merged pull request naming the item, a branch that's no longer among the unmerged ones, or what the landing desk found landed. A branch git doesn't have here, which the landing desk hasn't looked at, is "not known", never merged.
 - **Git state** is read per project (unmerged branches, worktrees, commits and pull requests that name items), at most every 30 s (90 s for the ones that ask `gh`). On the cloud board it's what the computer helper last sent, and the Agents place says when that's old or missing.

@@ -72,6 +72,7 @@ import { latestRun, memberWrote, runLine } from "./dispatch";
 import { noteAlive } from "./alive";
 import { deadlineText, defaultText, itemRecommended, resolveAsk } from "./asks";
 import { staleLabel } from "./stale";
+import { authorPlan, authorsText, relabelAuthors } from "./authorfix";
 import { linkRefusal, removeLinks, waitOn } from "./links";
 import { addImage, imageData, imageInfo, imageSummary, prepareImage, removeImage } from "./images";
 import { askCap, askDays, dayStartHour, ownerDefaultsText, yourName } from "./settings";
@@ -204,6 +205,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    --replace: in place of one that has items (everything on it goes)
   wb tidy --day-pages              remove day pages' older versions now, keeping the newest ${DAY_PAGE_VERSIONS} of each
                                    (the cloud board never does it by itself: wb export first)
+  wb tidy --authors [--yes]        history signed as ${name} that an agent wrote with wb, from before wb knew any
+                                   agent but Claude Code: lists it, and what it can't tell; --yes signs it "agent"
   wb vault                         whether the vault is set up, and how many secrets it holds
   wb vault reset --yes             forgot the password: delete the vault and every secret in it
   wb projects                      list projects
@@ -261,6 +264,10 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb open                          open the desktop app; without it, start the board and open the browser
   wb sync ...                      the board on Cloudflare instead of this computer (docs/cloud.md): wb sync help
 
+Who writes: wb signs as the agent when an agent runs it (Claude Code, Codex, DeepSeek Harness, Cursor, Gemini CLI
+and others say so in their shell), or when there is no terminal at all (a background job, a timer). In a script of
+your own without a terminal, set WB_AUTHOR=kostas (= ${name}); WB_AUTHOR=agent says an agent is writing.
+
 Options for add/edit:
   --kind task|check|review|decision|setup|bug|idea|notice   (default task)
   --owner kostas|agent       who has to act (kostas = ${name}). Without it, by kind:
@@ -299,6 +306,8 @@ export type CliCtx = {
 	/** The same folder as the board names it, when this computer keeps the project elsewhere (folders.ts toBoard). */
 	folder?: string;
 	author: string;
+	/** Who `wb job start`'s job is by, when it's more than the author: the agent's own name (author.ts). */
+	jobBy?: string;
 	/** The session `wb start` links the item to when --session isn't given. */
 	session?: string;
 	/** Whether the output goes to a terminal. */
@@ -889,7 +898,13 @@ export async function runCli(given: CliCtx): Promise<number> {
 				// Only a wb older than the cloud board gets here, and its buffered answer couldn't hold a whole board.
 				die("wb export streams the board now: update wb on this computer to this version");
 			case "tidy": {
-				if (!o["day-pages"]) die("usage: wb tidy --day-pages");
+				if (o.authors) {
+					// Only says what it would do unless --yes: who wrote a line can't be read back once it's signed over.
+					const plan = authorPlan(db);
+					out(authorsText(plan, yourName(db), o.yes ? relabelAuthors(db, plan) : undefined));
+					break;
+				}
+				if (!o["day-pages"]) die("usage: wb tidy --day-pages | wb tidy --authors [--yes]");
 				// Never by itself on the cloud board, which has no backup: run it once an export has kept a copy.
 				const removed = pruneDayVersions(db);
 				const { pages, versions } = dayPageCounts(db);
@@ -1267,7 +1282,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				if (sub === "start") {
 					if (!args[2]) die('usage: wb job start "what it is" [--project P] [--item wb-xxxx] [--eta 40m] [--pid N]');
 					const pid = o.pid === undefined ? undefined : Number(o.pid);
-					const j = startJob(db, { title: args[2], device, project: o.project ? currentProject() : undefined, item: o.item, command: o.command, eta_minutes: eta, pid, by: author, cwd: ctx.folder || toBoard(ctx.cwd) });
+					const j = startJob(db, { title: args[2], device, project: o.project ? currentProject() : undefined, item: o.item, command: o.command, eta_minutes: eta, pid, by: ctx.jobBy || author, cwd: ctx.folder || toBoard(ctx.cwd) });
 					out(String(j.id));
 				} else if (sub === "update") {
 					const id = jobId();

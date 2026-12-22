@@ -96,6 +96,7 @@ export const OPTION_SPEC = {
 	cost: { type: "string" },
 	// wb tidy (cli.ts)
 	"day-pages": { type: "boolean" },
+	authors: { type: "boolean" },
 	// wb job (cli.ts, jobrun.ts)
 	eta: { type: "string" },
 	pid: { type: "string" },
@@ -153,8 +154,9 @@ export const COMPUTER_ONLY = new Set([
  * (worker/src/board.ts); `wb` refuses one the cloud board doesn't, rather than have older code read it as another
  * command (an older board read `wb project folder x` as a project called "folder").
  */
-export const CLI_FEATURES = ["project folder"];
-export const featureOf = (args: string[]) => (args[0] === "project" && args[1] === "folder" ? "project folder" : "");
+export const CLI_FEATURES = ["project folder", "tidy --authors"];
+export const featureOf = (args: string[], o: Opts = {}) =>
+	args[0] === "project" && args[1] === "folder" ? "project folder" : args[0] === "tidy" && o.authors ? "tidy --authors" : "";
 
 export const needsComputer = (cmd: string | undefined) => cmd !== undefined && COMPUTER_ONLY.has(cmd);
 
@@ -188,7 +190,10 @@ export type CliRequest = {
 	cwd: string;
 	/** The same folder as the board names it, when this computer keeps the project elsewhere (folders.ts). */
 	folder?: string;
+	/** Who runs `wb` (author.ts): the owner's id, "agent", or what WB_AUTHOR says. */
 	author: string;
+	/** Who a job it starts is by: the agent's own name when it's known. A cloud board older than this ignores it. */
+	jobBy?: string;
 	/** CLAUDE_CODE_HOST_SESSION_ID: the session `wb start` links to. */
 	session?: string;
 	tty: boolean;
