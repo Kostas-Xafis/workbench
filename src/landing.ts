@@ -7,7 +7,8 @@
  *
  * - **landed**: in the main branch, by its branch (merged) or by a commit naming the item (wb-xxxx) when the branch is
  *   gone, or still there with nothing that isn't in main already (`git cherry`). The board records "Landed: found in
- *   <main> as <sha> <subject>" on the item once (settleLanding), and it stops waiting to be merged.
+ *   <main> as <sha> <subject>" on the item once (settleLanding), and it stops waiting to be merged. A branch lands
+ *   whole: a commit that names one of its items lands the others finished on it by then.
  * - **gone**, and not landed: lost. The Agents place shows it apart, with Ask the agent and Drop.
  * - still there and not merged: ready, with what it changes (commits ahead, files, lines, the last commit's subject)
  *   and whether it merges into main without conflicts (`git merge-tree`): "Land N clean" starts a merge run for those.
@@ -30,8 +31,9 @@ const MAX_BRANCHES = 60;
 export const NIGHT_MS = 24 * 3600e3;
 
 /** Where an item's work was found: `into` the main branch (or the integration branch the checkout is on), `by` its
- * branch being merged there, or a commit naming the item. */
-export type Landed = { short: string; subject: string; by: "branch" | "ref"; into: string };
+ * branch being merged there, or a commit naming the item (`at`: when that commit was made, UTC; missing from an older
+ * app's answer). */
+export type Landed = { short: string; subject: string; by: "branch" | "ref"; into: string; at?: string };
 /** What the pass found for one item's branch. The numbers are there for a branch that exists and isn't landed. */
 export type BranchFacts = {
 	ref: string;
@@ -108,12 +110,18 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 		for (const target of into)
 			for (let i = 0; i < refs.length; i += 200) {
 				const chunk = refs.slice(i, i + 200);
-				const log = await git(cwd, "log", target, "-i", "-E", `--grep=wb-(${chunk.join("|")})([^0-9a-z]|$)`, "--format=%h%x1f%s");
+				const log = await git(cwd, "log", target, "-i", "-E", `--grep=wb-(${chunk.join("|")})([^0-9a-z]|$)`, "--format=%h%x1f%s%x1f%ct");
 				for (const rec of lines(log)) {
-					const [short, subject = ""] = rec.split("\x1f");
-					for (const ref of refsIn(subject)) if (chunk.includes(ref) && !found.has(ref)) found.set(ref, { short, subject, by: "ref", into: target });
+					const [short, subject = "", at = ""] = rec.split("\x1f");
+					for (const ref of refsIn(subject)) if (chunk.includes(ref) && !found.has(ref)) found.set(ref, { short, subject, by: "ref", into: target, at: sqlTime(Number(at) * 1000) });
 				}
 			}
+		// Of the items on a branch, a commit that names one.
+		const foundOn = new Map<string, Landed>();
+		for (const w of want) {
+			const hit = found.get(w.ref.toLowerCase());
+			if (hit && !foundOn.has(w.branch)) foundOn.set(w.branch, hit);
+		}
 		const { local, remote } = await branchRefs(cwd);
 		// merge-tree's trial merges write objects: into a folder of their own, the repo's read through it.
 		const merge = async (ref: string): Promise<boolean | null> => {
@@ -139,7 +147,12 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 							break;
 						}
 					// Nothing on it that isn't in `target` already (merged under another name, rebased, cherry-picked).
-					const covered = async (target: string) => !lines(await git(cwd, "cherry", target, ref)).some((l) => l.startsWith("+"));
+					const asked = new Map<string, Promise<boolean>>();
+					const covered = (target: string) => {
+						let hit = asked.get(target);
+						if (!hit) asked.set(target, (hit = git(cwd, "cherry", target, ref).then((out) => !lines(out).some((l) => l.startsWith("+")))));
+						return hit;
+					};
 					let had: Promise<Partial<BranchFacts>> | null = null;
 					const stats = () => (had ??= (async () => {
 						const [ahead, stat, last, clean] = await Promise.all([
@@ -183,9 +196,11 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 				f.landed = named ? { ...named, by: "branch" } : b.merged;
 				return;
 			}
-			// Still here and not merged, but a commit names the item: landed when nothing on the branch is missing there.
-			if (named && (await b.covered(named.into))) {
-				f.landed = named;
+			// Still here and not merged, but a commit names the item, or another one on this branch: landed when nothing on
+			// the branch is missing there.
+			const there = named ?? foundOn.get(f.branch);
+			if (there && (await b.covered(there.into))) {
+				f.landed = there;
 				return;
 			}
 			if (!statted.has(ref) && statted.size >= MAX_BRANCHES) return;
@@ -275,7 +290,12 @@ export const READY_DAYS = 60;
 /** How far back "lost" looks: a branch that's gone with nothing in main naming the item. Past this it's far more
  * often a branch deleted after a merge that didn't name the item than lost work, so it isn't shown. */
 export const LOST_DAYS = 14;
+/** An item finished this long after its branch landed was still on it: an agent merges first and closes its item after. */
+const CLOSED_AFTER = 3600e3;
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+const msOf = (t: string) => Date.parse(/^\d{4}-\d\d-\d\d \d/.test(t) ? `${t.replace(" ", "T")}Z` : t);
+/** Whether an item's work was on its branch when that landed (`at`): finished by then, or soon after. */
+export const wasOnIt = (doneAt: string | null, at: string) => !!doneAt && !!at && msOf(doneAt) <= msOf(at) + CLOSED_AFTER;
 
 /** The branches agent items name as their own: open ones, and those done in the last READY_DAYS. The branch the
  * project's checkout is on counts as an integration branch only when it isn't one of them (agents.ts branchState). */
@@ -292,6 +312,18 @@ export function itemBranches(db: Db, project: string, now = Date.now()): Set<str
 const LANDED = "Landed: found in ";
 export const landedNote = (notes: Note[]) => notes.find((n) => n.author === "workbench" && n.text.startsWith(LANDED));
 
+/** The other finished agent items on an item's branch that haven't landed (no note says so), newest first: what a merge
+ * of the branch lands with it (dispatch.ts landPrompt). */
+export function branchMates(db: Db, i: Pick<Item, "ref" | "branch" | "project">, now = Date.now()): { ref: string; title: string }[] {
+	if (!i.branch) return [];
+	return db
+		.query(
+			`SELECT ref, title FROM items WHERE project = ? AND branch = ? AND ref != ? AND owner = 'agent' AND status = 'done' AND done_at >= ?
+			 AND id NOT IN (SELECT item_id FROM notes WHERE author = 'workbench' AND text LIKE '${LANDED}%') ORDER BY done_at DESC, id DESC`,
+		)
+		.all(i.project, i.branch, i.ref, sqlTime(now - READY_DAYS * 86400e3)) as { ref: string; title: string }[];
+}
+
 /** What the pass says about one item, with the main branch it measured against. */
 export type ItemFacts = BranchFacts & { base: string };
 
@@ -299,6 +331,9 @@ export type ItemFacts = BranchFacts & { base: string };
  * The pass over `items` (done agent items with a branch), for their projects among `list`: what it found per item id,
  * and "Landed: …" recorded on each one found by a commit naming it (once: an item that has the note isn't asked about
  * again). One whose branch is merged needs no note: git says so as long as the branch is there.
+ *
+ * A branch that's gone landed whole when a commit names one of its items: the others that were finished by then (wasOnIt)
+ * landed with it, and get the note too, rather than reading as lost because the merge named only one.
  */
 export async function settleLanding(db: Db, list: Project[], items: (Item & { notes: Note[] })[], maxAge = LANDING_MAX_AGE, fresh = false): Promise<{ by: Map<number, ItemFacts>; limits: string[] }> {
 	const by = new Map<number, ItemFacts>();
@@ -310,16 +345,34 @@ export async function settleLanding(db: Db, list: Project[], items: (Item & { no
 	if (!asks.length) return { by, limits: [] };
 	const read = await landingGit.facts(asks, maxAge, fresh);
 	const of = new Map(read.facts.filter((f) => f?.ok).map((f) => [f.project, f]));
+	const onBranch = (i: Item) => `${i.project}\n${i.branch}`;
+	// Where each branch landed, by its items: named by a commit now, or before (the note, which was written after it).
+	const landedOn = new Map<string, Landed & { at: string }>();
+	const landed = (i: Item, l: Landed & { at: string }) => {
+		if ((landedOn.get(onBranch(i))?.at ?? "") < l.at) landedOn.set(onBranch(i), l);
+	};
+	for (const i of items) {
+		const note = i.branch ? landedNote(i.notes) : undefined;
+		const [, into, short, subject] = note?.text.match(/^Landed: found in (.+?) as ([0-9a-f]+) ?(.*)/) ?? [];
+		if (note && short) landed(i, { short, subject, by: "ref", into, at: note.at });
+	}
 	for (const i of todo) {
 		const f = of.get(i.project);
 		const it = f?.items.find((x) => x.ref === i.ref.toLowerCase() && x.branch === i.branch);
 		if (!f || !it) continue;
 		by.set(i.id, { ...it, base: f.base });
+		if (it.where === "gone" && it.landed?.by === "ref" && it.landed.at) landed(i, { ...it.landed, at: it.landed.at });
+	}
+	for (const i of todo) {
+		const it = by.get(i.id);
+		if (!it) continue;
+		const whole = it.where === "gone" && !it.landed ? landedOn.get(onBranch(i)) : undefined;
+		if (whole && i.status === "done" && wasOnIt(i.done_at, whole.at)) it.landed = whole;
 		if (it.landed?.by === "ref") {
 			// Read again: another pass (the page's poll, the daily one) may have just written it.
 			const now = getItem(db, i.id);
 			if (now && now.status === "done" && !landedNote(now.notes))
-				addNote(db, i.id, `${LANDED}${it.landed.into || f.base} as ${it.landed.short} ${it.landed.subject}`.trim(), "workbench");
+				addNote(db, i.id, `${LANDED}${it.landed.into || it.base} as ${it.landed.short} ${it.landed.subject}`.trim(), "workbench");
 		}
 	}
 	return { by, limits: read.limits };

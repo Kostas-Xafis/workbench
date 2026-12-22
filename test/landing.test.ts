@@ -120,11 +120,13 @@ describe("on the board", () => {
 		forgetGit();
 		const v = await agentsView(db, { project: "repo" }, here);
 		const at = (list: { item: { id: number } }[]) => list.map((x) => x.item.id).sort();
-		expect(at(v.ready)).toEqual([ids.clean, ids.conflict, ids.shared].sort());
+		// Two items on feat-clean: one card, the newest's.
+		expect(at(v.ready)).toEqual([ids.conflict, ids.shared].sort());
 		expect(at(v.lost)).toEqual([ids.lost]);
 		expect(v.lost[0].unknown).toContain("branch gone");
-		expect(v.counts).toMatchObject({ ready: 3, lost: 1 });
-		const clean = v.ready.find((x) => x.item.id === ids.clean)!;
+		expect(v.counts).toMatchObject({ ready: 2, lost: 1 });
+		const clean = v.ready.find((x) => x.item.id === ids.shared)!;
+		expect(clean.also.map((i) => i.id)).toEqual([ids.clean]);
 		expect(clean.diff).toMatchObject({ ahead: 1, files: 1, added: 2, removed: 0, clean: true });
 		expect(v.ready.find((x) => x.item.id === ids.conflict)!.diff?.clean).toBe(false);
 		// The one found by its ref gets its note; the merged one needs none (git says so while the branch is there).
@@ -257,6 +259,91 @@ describe("open items whose work is on a branch", () => {
 		forgetLanding();
 		const v = await agentsView(db, { project: "repo" }, here);
 		expect(v.lost).toEqual([]);
-		expect(v.ready.some((x) => x.item.id === ids.clean)).toBe(true);
+		expect(v.ready.some((x) => [x.item, ...x.also].some((i) => i.id === ids.clean))).toBe(true);
+	});
+});
+
+describe("a branch with several items lands whole", () => {
+	// A commit on `branch` for each item, named in its subject or not; then what `land` does with it.
+	const work = (branch: string, names: string[], say: (k: string) => string) => {
+		git("checkout", "-q", "-b", branch, "master");
+		for (const k of names) {
+			ids[k] = addItem(db, { title: `Work ${k}`, project: "repo", owner: "agent", branch });
+			commit(`${k}.txt`, `${k}\n`, say(k));
+			updateItem(db, ids[k], { status: "done" }, "agent", "done");
+		}
+		git("checkout", "-q", "master");
+	};
+	const view = async () => {
+		forgetLanding();
+		forgetGit();
+		const v = await agentsView(db, { project: "repo" }, here);
+		const on = (list: typeof v.ready) => list.flatMap((x) => [x.item, ...x.also]).map((i) => i.id);
+		return { v, ready: on(v.ready), lost: on(v.lost), merged: (k: string) => v.finished.find((f) => f.item.id === ids[k])?.merged };
+	};
+	const landed = (k: string) => getItem(db, ids[k])!.notes.filter((n) => n.author === "workbench" && n.text.startsWith("Landed: found in master as "));
+
+	test("merged with the branch kept: every item leaves the lane, whatever the commits name", async () => {
+		work("feat-kept", ["kept1", "kept2", "kept3"], (k) => `${k} without a name`);
+		let s = await view();
+		expect(s.v.ready.find((x) => x.branch === "feat-kept")).toMatchObject({ item: { id: ids.kept3 }, ahead: 3, land: { allowed: true } });
+		expect(s.v.ready.find((x) => x.branch === "feat-kept")!.also.map((i) => i.id)).toEqual([ids.kept2, ids.kept1]);
+		git("merge", "-q", "--no-ff", "-m", "Merge feat-kept", "feat-kept");
+		s = await view();
+		for (const k of ["kept1", "kept2", "kept3"]) expect([k, s.ready.includes(ids[k]), s.lost.includes(ids[k]), s.merged(k)]).toEqual([k, false, false, true]);
+	});
+
+	test("merged and deleted, the merge naming one: the others finished by then landed with it, each with its note", async () => {
+		work("feat-gone", ["gone1", "gone2", "gone3"], (k) => `${k} without a name`);
+		git("merge", "-q", "--no-ff", "-m", `Merge feat-gone (wb-${ref("gone2")})`, "feat-gone");
+		git("branch", "-q", "-D", "feat-gone");
+		// Finished on a branch of that name long after it landed: not in that merge.
+		ids.after = addItem(db, { title: "After", project: "repo", owner: "agent", branch: "feat-gone" });
+		updateItem(db, ids.after, { status: "done" }, "agent", "done");
+		db.query("UPDATE items SET done_at = datetime('now', '+2 hours') WHERE id = ?").run(ids.after);
+		const s = await view();
+		for (const k of ["gone1", "gone2", "gone3"]) {
+			expect([k, s.lost.includes(ids[k]), s.merged(k)]).toEqual([k, false, true]);
+			expect(landed(k).map((n) => n.text)).toEqual([expect.stringContaining(`Merge feat-gone (wb-${ref("gone2")})`)]);
+		}
+		expect(s.lost).toEqual([ids.after]);
+		// Once.
+		await view();
+		expect(landed("gone1")).toHaveLength(1);
+		// One the pass hadn't seen, after the others have their note: the note says where the branch landed.
+		db.query("DELETE FROM notes WHERE item_id = ? AND author = 'workbench'").run(ids.gone3);
+		expect((await view()).lost).toEqual([ids.after]);
+		expect(landed("gone3")).toHaveLength(1);
+		updateItem(db, ids.after, { status: "dropped" });
+	});
+
+	test("picked into the main branch under one item's name, the branch still there: all of it landed", async () => {
+		work("feat-picked", ["picked1", "picked2"], (k) => (k === "picked1" ? `picked (wb-${ref(k)})` : "the rest"));
+		commit("between.txt", "b\n", "master moves on");
+		git("cherry-pick", "master..feat-picked");
+		const s = await view();
+		for (const k of ["picked1", "picked2"]) expect([k, s.ready.includes(ids[k]), s.merged(k)]).toEqual([k, false, true]);
+		// Picked in part: what's left on the branch still waits.
+		work("feat-part", ["part1", "part2"], (k) => `part (wb-${ref(k)})`);
+		commit("between2.txt", "b\n", "master moves on again");
+		git("cherry-pick", "feat-part~1");
+		expect((await view()).ready).toEqual(expect.arrayContaining([ids.part1, ids.part2]));
+	});
+
+	test("finished and open work on one branch: one card, with what Mark finished closes", async () => {
+		work("feat-mixed", ["mixed1", "mixed2"], (k) => `mixed (wb-${ref(k)})`);
+		updateItem(db, ids.mixed2, { status: "todo" }, "kostas");
+		let card = (await view()).v.ready.find((x) => x.branch === "feat-mixed")!;
+		expect(card).toMatchObject({ item: { id: ids.mixed1 }, ahead: 2, land: { allowed: false, why: '"Work mixed2" on this branch is still in to-do: finish it first' } });
+		expect(card.open).toBeUndefined();
+		expect(card.also).toEqual([expect.objectContaining({ id: ids.mixed2, open: { status: "todo", state: "unmerged", found: "" } })]);
+		// All of it open: a card of open work, the newest one's.
+		updateItem(db, ids.mixed1, { status: "todo" }, "kostas");
+		card = (await view()).v.ready.find((x) => x.branch === "feat-mixed")!;
+		expect(card).toMatchObject({ ahead: 2, open: { state: "unmerged" }, land: { allowed: false, why: "Mark them finished first" } });
+		expect(card.also).toHaveLength(1);
+		for (const k of ["mixed1", "mixed2"]) updateItem(db, ids[k], { status: "done" }, "kostas");
+		card = (await view()).v.ready.find((x) => x.branch === "feat-mixed")!;
+		expect(card).toMatchObject({ land: { allowed: true, why: "" } });
 	});
 });

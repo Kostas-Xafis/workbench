@@ -229,6 +229,20 @@ function viewImages(pics, start = 0) {
 	dlg.querySelector(many ? ".k-vw-next" : ".k-vw-x").focus();
 }
 
+/**
+ * An item's pictures in a row: a small thumbnail of the first, with how many there are when it isn't alone; "" for none.
+ * `pics` are { id, caption } (outcome.ts picsOf). A click shows them all (viewImages, by data-view): a row that opens
+ * something on a click leaves its links alone.
+ */
+function picThumb(pics) {
+	if (!pics?.length) return "";
+	const many = pics.length > 1;
+	return `<span class="k-thumb" data-view-group>${pics.map((p, n) => {
+		const link = `href="/api/images/${p.id}" data-view data-caption="${esc(p.caption)}"`;
+		return n ? `<a ${link} hidden></a>` : `<a ${link} title="${esc(p.caption || "Show the picture")}" aria-label="${many ? `Show its ${pics.length} pictures` : "Show its picture"}"><img src="/api/images/${p.id}" alt="" width="72" height="48" loading="lazy" decoding="async"></a>`;
+	}).join("")}${many ? `<b aria-hidden="true">${pics.length}</b>` : ""}</span>`;
+}
+
 document.addEventListener("click", (e) => {
 	const a = e.target.closest?.("a[data-view]");
 	if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;

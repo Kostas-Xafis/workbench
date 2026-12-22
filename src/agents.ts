@@ -4,14 +4,16 @@
  * /api/items/:id/land, `wb land`), which starts a run that lands a done item's branch (dispatch.ts startLand).
  *
  * - **Running**: the runs the board started that are still going, and the agent items in doing that are alive (alive.ts).
- * - **Waiting to be merged** (`ready`): open agent items nobody is on whose branch has commits the main branch hasn't
- *   (or whose work is in main already, under their name: `open`), which Mark finished closes; and
- *   agent items done in the last READY_DAYS whose branch isn't merged into the project's main
- *   branch, from the git state the board already reads (git.ts repoState and codeLinks; a merged pull request that
- *   names the item counts as merged).
- * - **Stuck**: open agent items whose last run failed or was stopped, that wait on Kostas, that have waited long, or
- *   that have had no sign of life for a day while doing (stale.ts); and done ones whose merge run failed.
- * - **Finished**: agent items done since `since` (24 hours unless asked).
+ * - **Waiting to be merged** (`ready`): one entry per branch that isn't merged into the project's main branch, from the
+ *   git state the board already reads (git.ts repoState and codeLinks; a merged pull request that names the item counts
+ *   as merged). On it are the agent items done in the last READY_DAYS, the newest as its `item`, the rest in `also`;
+ *   and open ones nobody is on whose branch has commits the main branch hasn't (or whose work is in main already, under
+ *   their name: `open`), which Mark finished closes. A branch merges once nothing on it is open.
+ * - **Stuck**: open agent items whose last run failed or was stopped, that have waited long, or that have had no sign
+ *   of life for a day while doing (stale.ts); and branches whose merge run failed. What waits on an answer of
+ *   Konstantinos's is in the Inbox already, so it's apart (`waits_on_you`).
+ * - **Finished**: agent items done since `since` (24 hours unless asked), each with what it did in plain words and its
+ *   pictures (outcome.ts).
  *
  * The landing desk (landing.ts) settles what it can first: work found in the main branch (by its branch, or a commit
  * naming the item) gets "Landed: …" and leaves the lane; a branch that's gone with nothing in main is **lost**
@@ -26,7 +28,8 @@ import { getItem, itemsWithNotes, listItems, projects, type Db, type Item, type 
 import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
 import { blockersOf } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
-import { itemBranches, landedNote, LOST_DAYS, READY_DAYS, settleLanding, type ItemFacts } from "./landing";
+import { itemBranches, landedNote, LOST_DAYS, READY_DAYS, settleLanding, wasOnIt, type ItemFacts } from "./landing";
+import { finishingNote, isChange, outcome, picsOf, type Pic } from "./outcome";
 
 /** How far back "waiting to be merged" looks (landing.ts, with the daily pass). */
 export { READY_DAYS, itemBranches };
@@ -140,8 +143,6 @@ const runBrief = (r: Run | undefined | null) => {
 };
 export type AgentRun = NonNullable<ReturnType<typeof runBrief>>;
 
-/** A change line the board writes ("status: todo → doing", "branch: — → x · owner: …") or "created": not news. */
-const isChange = (t: string) => t === "created" || /^[a-z_]+: [^\n]*→[^\n]*$/.test(t);
 /** The first line of a note, plain, for a list. */
 export function firstLine(text: string, max = 200) {
 	const line = (text.split("\n").find((l) => l.trim()) ?? "").trim().replace(/^(#+|[-*]|\d+\.)\s+/, "");
@@ -149,14 +150,6 @@ export function firstLine(text: string, max = 200) {
 }
 /** The newest note that says something (not one of the board's own lines, nor a change line). */
 const lastWords = (notes: Note[]) => [...notes].reverse().find((n) => n.author !== "workbench" && !isChange(n.text));
-/** What the agent said when it finished: the first note that says something from its done time on, else the last before. */
-function doneWords(notes: Note[], doneAt: string | null) {
-	const all = notes.filter((n) => n.author !== "workbench" && !isChange(n.text));
-	// The agent's words first: a note of yours after it finished isn't what it did.
-	const agents = all.filter((n) => n.author === "agent");
-	const said = agents.length ? agents : all;
-	return (doneAt ? said.find((n) => n.at >= doneAt) : undefined) ?? said.at(-1);
-}
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 const msOf = (t: string) => Date.parse(t.replace(" ", "T") + "Z");
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
@@ -164,17 +157,28 @@ const ageDays = (t: string, now: number) => Math.max(1, Math.floor((now - msOf(t
 
 /** `event`: the newest thing its run said or did (a run_events row, its text in one line), null without a live run. */
 export type Running = { item: AgentItem; run: AgentRun | null; note: string; branch: string; started_at: string; alive_at: string | null; event: { kind: string; tool: string; text: string; at: string } | null };
+/** Set on an item that's still open (to-do, doing or waiting) though its branch has work nobody is on: `unmerged`
+ * (commits the main branch hasn't) or `in-main` (a commit there names the item: `found`). Mark finished closes it. */
+export type OpenWork = { status: Item["status"]; state: "unmerged" | "in-main"; found: string };
+/** A branch waiting to be merged, or lost. */
 export type Ready = {
+	/** The newest finished item on the branch; the newest open one when none is finished. */
 	item: AgentItem;
+	/** The branch's other items, newest first: finished, then open. One still being worked on, stuck or waiting has no
+	 * `open`: it has its own place, and is here because the branch waits for it. */
+	also: (AgentItem & { open?: OpenWork })[];
 	branch: string;
 	base: string;
 	/** Commits on the branch that the main branch hasn't; null when the git state doesn't say. */
 	ahead: number | null;
-	/** Commits that name the item (wb-xxxx), on any branch. */
+	/** Commits that name its items (wb-xxxx), on any branch. */
 	commits: number;
 	pr: PullRequest | null;
 	worktree: string;
+	/** The first line of `item`'s finishing note, and what it says was done, in plain words (outcome.ts). */
 	note: string;
+	outcome: string;
+	/** Merge it: refused while anything on the branch is open. */
 	land: { allowed: boolean; why: string };
 	last_land: AgentRun | null;
 	/** false: known not to be merged. null: not known, with why in `unknown` ("branch not found on this computer"). */
@@ -183,12 +187,13 @@ export type Ready = {
 	/** What the branch changes against the main branch and whether it merges without conflicts (`clean`; null: not
 	 * known), from the landing pass; null without one. */
 	diff: { ahead: number; files: number; added: number; removed: number; last: string; clean: boolean | null } | null;
-	/** Set when the item is still open (to-do, doing or waiting) though its branch has work nobody is on: `unmerged`
-	 * (commits the main branch hasn't) or `in-main` (a commit there names the item: `found`). Mark finished closes it. */
-	open?: { status: Item["status"]; state: "unmerged" | "in-main"; found: string };
+	/** Set when `item` is still open: nothing on the branch is finished. */
+	open?: OpenWork;
 };
 export type Stuck = {
 	item: AgentItem;
+	/** A merge run that broke: the other items finished on the branch. */
+	also?: AgentItem[];
 	why: string;
 	reason: "failed" | "stopped" | "waits-on-you" | "waiting" | "no-sign-of-life" | "land-failed" | "land-stopped";
 	since: string;
@@ -196,15 +201,18 @@ export type Stuck = {
 	/** Run again (dispatch.ts's restart rule), or Merge it again for a merge run that broke. */
 	again: { kind: "run" | "land"; allowed: boolean; why: string };
 };
-export type Finished = { item: AgentItem; note: string; branch: string; commits: number; ahead: number | null; merged: boolean | null; done_at: string };
+/** `outcome`: what it did, in plain words. `pics`: the item's pictures, oldest first, without their bytes. */
+export type Finished = { item: AgentItem; note: string; outcome: string; pics: Pic[]; branch: string; commits: number; ahead: number | null; merged: boolean | null; done_at: string };
 export type AgentsView = {
 	project: string;
 	since: string;
 	running: Running[];
 	ready: Ready[];
-	/** Done items whose branch is gone, with nothing naming them in the main branch: Ask the agent, or Drop. */
+	/** Branches of done items that are gone, with nothing naming them in the main branch: Ask the agent, or Drop. */
 	lost: Ready[];
 	stuck: Stuck[];
+	/** Items that wait on an answer of Konstantinos's: in the Inbox, so not stuck, nor counted as it. */
+	waits_on_you: Stuck[];
 	finished: Finished[];
 	counts: { running: number; ready: number; lost: number; stuck: number; finished: number };
 	/** Whether this client may start agents now (on, limits), and why not: Run again and Merge it need it too. */
@@ -220,6 +228,21 @@ function projectsOf(db: Db, project: string) {
 	const p = all.find((x) => x.slug === project);
 	if (!p) throw new Error(`no project "${project}"`);
 	return [p];
+}
+
+const STILL: Record<string, string> = { todo: "still in to-do", doing: "still marked doing", waiting: "still marked waiting" };
+/** Why a branch can't be merged yet: an agent item on it is open, or an agent is on a finished one. "" when it can. */
+export function branchBusy(db: Db, project: string, branch: string): string {
+	const rows = db
+		.query(
+			`SELECT title, status FROM items WHERE project = ? AND branch = ? AND owner = 'agent' AND (status IN ('todo', 'doing', 'waiting')
+			 OR (status = 'done' AND id IN (SELECT item_id FROM runs WHERE ended_at IS NULL AND kind = 'run'))) ORDER BY updated_at DESC, id DESC`,
+		)
+		.all(project, branch) as { title: string; status: Item["status"] }[];
+	const open = rows.filter((r) => r.status !== "done");
+	if (open.length > 1) return `${open.length} items on this branch are still open: finish them first`;
+	if (open.length) return `"${open[0].title}" on this branch is ${STILL[open[0].status]}: finish it first`;
+	return rows.length ? `an agent is still on "${rows[0].title}", on this branch` : "";
 }
 
 /** GET /api/agents: the Agents place in one answer. `from`: who asks (whether they may start agents). */
@@ -289,9 +312,15 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	const own = new Map<string, Set<string>>();
 	for (const i of [...open, ...done])
 		if (i.branch && (i.status !== "done" || (i.done_at ?? "") >= readyFrom)) (own.get(i.project) ?? own.set(i.project, new Set()).get(i.project)!).add(i.branch);
+	const branchKey = (i: Pick<Item, "project" | "branch">) => `${i.project}\n${i.branch}`;
+	// A merged pull request from the branch that names one of its items lands the others finished by then too.
+	const prMerged = new Map<string, string>();
+	for (const i of [...open, ...done])
+		for (const p of i.branch ? (git.code[i.ref]?.prs ?? []) : [])
+			if (p.state === "MERGED" && p.branch === i.branch && p.merged_at && p.merged_at > (prMerged.get(branchKey(i)) ?? "")) prMerged.set(branchKey(i), p.merged_at);
 	// Landed before (its note): merged, whatever git says now.
 	const stateOf = (i: Item & { notes: Note[] }): BranchState =>
-		landedNote(i.notes) && !facts.get(i.id)?.landed
+		(landedNote(i.notes) && !facts.get(i.id)?.landed) || wasOnIt(i.done_at, prMerged.get(branchKey(i)) ?? "")
 			? { known: true, merged: true, base: repoOf.get(i.project)?.base ?? "", ahead: 0, worktree: "" }
 			: branchState(i, repoOf.get(i.project), git.code, own.get(i.project), facts.get(i.id));
 	const unknown = new Map<string, { n: number; why: string }>();
@@ -304,11 +333,14 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	// ---- Running: live runs, then alive items without one ----
 	const running: Running[] = [];
 	const taken = new Set<number>();
+	// Branches an agent is merging now: their card is under Running, whichever of their items it started from.
+	const merging = new Set<string>();
 	for (const r of liveRuns(db)) {
 		if (!slugs.has(r.project) || taken.has(r.item_id)) continue;
 		const i = getItem(db, r.item_id);
 		if (!i) continue;
 		taken.add(i.id);
+		if (r.kind === "land") merging.add(branchKey(i));
 		const ev = db.query("SELECT kind, tool, text, at FROM run_events WHERE run_id = ? AND kind != 'message' ORDER BY n DESC LIMIT 1").get(r.id) as Running["event"];
 		running.push({
 			item: brief(i),
@@ -331,21 +363,22 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 
 	// ---- Open, with work on a branch nobody is on: finished in all but name, more often than not ----
 	// What the pass found for it: a commit in the main branch names the item, or its branch has commits main hasn't.
-	const workOf = (i: Item): NonNullable<Ready["open"]> | null => {
+	const workOf = (i: Item): OpenWork | null => {
 		const f = i.branch ? facts.get(i.id) : undefined;
 		if (!f) return null;
 		if (f.landed && refsIn(f.landed.subject).has(i.ref.toLowerCase()))
 			return { status: i.status, state: "in-main", found: `${f.landed.short} ${f.landed.subject}`.trim() };
 		return !f.landed && f.where !== "gone" && (f.ahead ?? 0) > 0 ? { status: i.status, state: "unmerged", found: "" } : null;
 	};
-	const workWords = (i: Item, w: NonNullable<Ready["open"]>) => {
+	const workWords = (i: Item, w: OpenWork) => {
 		const f = facts.get(i.id)!;
 		return w.state === "in-main" ? `its work is in ${f.landed?.into || f.base || "the main branch"} already (${w.found})` : `${f.ahead} commit${f.ahead === 1 ? "" : "s"} on ${i.branch} ${f.ahead === 1 ? "isn't" : "aren't"} merged`;
 	};
-	const openReady: { i: Item; work: NonNullable<Ready["open"]> }[] = [];
+	const openReady: { i: Item; work: OpenWork }[] = [];
 
-	// ---- Stuck ----
+	// ---- Stuck, and what waits on an answer ----
 	const stuck: Stuck[] = [];
+	const waitsOnYou: Stuck[] = [];
 	for (const i of open) {
 		if (taken.has(i.id)) continue;
 		const last = latestRun(i.id);
@@ -356,7 +389,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		};
 		// Why it's stuck, and what there is of it already: a run that failed after the work was done reads as such.
 		const add = (why: string, reason: Stuck["reason"], at: string) =>
-			stuck.push({ item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last), again: again() });
+			(reason === "waits-on-you" ? waitsOnYou : stuck).push({ item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last), again: again() });
 		// A run moved to Claude Desktop goes on there: not stuck.
 		if (last?.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped")) {
 			const what = last.kind === "land" ? "its merge run" : "its run";
@@ -381,11 +414,12 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		else if (i.status === "doing" && i.stale?.why === "stalled") add(`no sign of life for ${days(ageDays(i.stale.since, now))}`, "no-sign-of-life", i.stale.since);
 	}
 
-	// ---- Waiting to be merged, and merge runs that broke ----
-	const ready: Ready[] = [];
-	const lost: Ready[] = [];
+	// ---- Waiting to be merged, one per branch, and merge runs that broke ----
+	type OnBranch = { done: { i: Item & { notes: Note[] }; s: BranchState }[]; open: { i: Item; work: OpenWork }[] };
+	const branches = new Map<string, OnBranch>();
+	const branchOf = (i: Item) => branches.get(branchKey(i)) ?? branches.set(branchKey(i), { done: [], open: [] }).get(branchKey(i))!;
 	for (const i of done) {
-		if (taken.has(i.id) || !i.branch || (i.done_at ?? "") < readyFrom) continue;
+		if (taken.has(i.id) || !i.branch || (i.done_at ?? "") < readyFrom || merging.has(branchKey(i))) continue;
 		const s = stateOf(i);
 		// A branch git has nowhere here is shown, as not known (it may be on a computer that hasn't fetched it), or as
 		// lost once the landing pass found nothing of it in the main branch either.
@@ -398,78 +432,85 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		if (s.merged) continue;
 		// Gone for longer than "lost" looks back: not shown (LOST_DAYS).
 		if (s.lost && (i.done_at ?? "") < lostFrom) continue;
-		const last = latestRun(i.id);
-		const why = landWhy(i, s) || start?.why || "";
-		if (last?.kind === "land" && last.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped")) {
+		branchOf(i).done.push({ i, s });
+	}
+	for (const o of openReady) if (!merging.has(branchKey(o.i))) branchOf(o.i).open.push(o);
+	const newest = (a: Item, b: Item) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+	const ready: Ready[] = [];
+	const lost: Ready[] = [];
+	for (const [key, b] of branches) {
+		// What isn't in the main branch yet goes first: the card is about that.
+		b.open.sort((x, y) => Number(x.work.state === "in-main") - Number(y.work.state === "in-main") || newest(x.i, y.i));
+		const finished = b.done.map((x) => x.i);
+		const lead = b.done[0] as OnBranch["done"][number] | undefined;
+		const all = [...finished, ...b.open.map((x) => x.i)];
+		const item = all[0];
+		// The branch's last merge run, whichever item it started from.
+		const merged = finished.map((i) => latestRun(i.id)).filter((r) => r?.kind === "land").sort((x, y) => y!.id - x!.id)[0];
+		const land = (i: Item) => {
+			const why = (lead ? landWhy(i, lead.s) || branchBusy(db, i.project, i.branch) : b.open.length > 1 ? "Mark them finished first" : "Mark it finished first") || start?.why || "";
+			return { allowed: !why, why };
+		};
+		if (merged?.ended_at && !merged.moved && (merged.status === "failed" || merged.status === "stopped")) {
+			const from = finished.find((i) => i.id === merged.item_id)!;
 			stuck.push({
-				item: brief(i),
-				why: last.status === "failed" ? `its merge run failed${last.error ? `: ${last.error}` : ""}` : "its merge run was stopped",
-				reason: last.status === "failed" ? "land-failed" : "land-stopped",
-				since: last.ended_at,
-				run: runBrief(last),
-				again: { kind: "land", allowed: !why, why },
+				item: brief(from),
+				also: finished.filter((i) => i !== from).map(brief),
+				why: merged.status === "failed" ? `its merge run failed${merged.error ? `: ${merged.error}` : ""}` : "its merge run was stopped",
+				reason: merged.status === "failed" ? "land-failed" : "land-stopped",
+				since: merged.ended_at,
+				run: runBrief(merged),
+				again: { kind: "land", ...land(from) },
 			});
 			continue;
 		}
-		const f = facts.get(i.id);
-		(s.lost ? lost : ready).push({
-			item: brief(i),
-			branch: i.branch,
-			base: s.base,
-			ahead: s.ahead,
-			commits: git.code[i.ref]?.commits.length ?? 0,
-			pr: prOf(git.code[i.ref]?.prs),
-			worktree: s.worktree,
-			note: firstLine(doneWords(i.notes, i.done_at)?.text ?? ""),
-			land: { allowed: !why, why },
-			last_land: runBrief(last?.kind === "land" ? last : undefined),
-			merged: s.known ? false : null,
-			unknown: s.lost ? "branch gone, and nothing in the main branch names it" : s.known ? "" : (s.why ?? ""),
-			diff:
-				f && f.where !== "gone" && !f.landed && f.ahead !== undefined
-					? { ahead: f.ahead, files: f.files ?? 0, added: f.added ?? 0, removed: f.removed ?? 0, last: f.last ?? "", clean: f.clean ?? null }
-					: null,
-		});
-	}
-	// Open items whose work is on a branch (or in main already): the same lane, said as what they are. Merge it needs a
-	// finished item, so the card's first step is Mark finished.
-	for (const { i, work } of openReady) {
-		const f = facts.get(i.id)!;
-		ready.push({
-			item: brief(i),
-			branch: i.branch,
-			base: f.base,
-			ahead: work.state === "unmerged" ? (f.ahead ?? null) : 0,
-			commits: git.code[i.ref]?.commits.length ?? 0,
-			pr: prOf(git.code[i.ref]?.prs),
-			worktree: "",
-			note: firstLine(lastWords(notesOf(i.id))?.text ?? ""),
-			land: { allowed: false, why: "Mark it finished first" },
-			last_land: null,
-			merged: false,
-			unknown: "",
-			diff: work.state === "unmerged" && f.ahead !== undefined ? { ahead: f.ahead, files: f.files ?? 0, added: f.added ?? 0, removed: f.removed ?? 0, last: f.last ?? "", clean: f.clean ?? null } : null,
-			open: work,
+		// Still open, with a place of its own (running, stuck, waiting) or none; or finished, with an agent on it again.
+		const shown = new Set(all.map((i) => i.id));
+		const others = [...open, ...done.filter((i) => taken.has(i.id))].filter((i) => i.branch && branchKey(i) === key && !shown.has(i.id)).sort(newest);
+		const f = all.map((i) => facts.get(i.id)).find((x) => x && x.where !== "gone" && !x.landed && x.ahead !== undefined);
+		const first = b.open[0]?.work;
+		const said = finishingNote(notesOf(item.id), lead ? item.done_at : null);
+		(lead?.s.lost ? lost : ready).push({
+			item: brief(item),
+			also: [...finished.slice(1).map(brief), ...b.open.slice(lead ? 0 : 1).map((x) => ({ ...brief(x.i), open: x.work })), ...(lead?.s.lost ? [] : others.map(brief))],
+			branch: item.branch,
+			base: lead?.s.base ?? facts.get(item.id)?.base ?? "",
+			ahead: lead ? lead.s.ahead : (f?.ahead ?? 0),
+			commits: new Set(all.flatMap((i) => (git.code[i.ref]?.commits ?? []).map((c) => c.hash))).size,
+			pr: prOf(all.flatMap((i) => git.code[i.ref]?.prs ?? [])),
+			worktree: lead?.s.worktree ?? "",
+			note: firstLine((lead ? said : lastWords(notesOf(item.id))?.text) ?? ""),
+			outcome: outcome(said, item.branch),
+			land: land(item),
+			last_land: runBrief(merged),
+			// Open work was found by its commits, so what it says of the branch is known.
+			merged: !lead || lead.s.known ? false : null,
+			unknown: !lead || lead.s.known ? "" : lead.s.lost ? "branch gone, and nothing in the main branch names it" : (lead.s.why ?? ""),
+			diff: f ? { ahead: f.ahead!, files: f.files ?? 0, added: f.added ?? 0, removed: f.removed ?? 0, last: f.last ?? "", clean: f.clean ?? null } : null,
+			...(lead || !first ? {} : { open: first }),
 		});
 	}
 	for (const [slug, u] of unknown)
 		limits.push(`${slug}: the board can't tell which branches are merged (${u.why}), so ${u.n} finished item${u.n === 1 ? "" : "s"} with a branch ${u.n === 1 ? "isn't" : "aren't"} under waiting to be merged.`);
 
 	// ---- Finished ----
-	const finished: Finished[] = done
-		.filter((i) => (i.done_at ?? "") >= since)
-		.map((i) => {
-			const s = i.branch ? stateOf(i) : null;
-			return {
-				item: brief(i),
-				note: firstLine(doneWords(i.notes, i.done_at)?.text ?? ""),
-				branch: i.branch,
-				commits: git.code[i.ref]?.commits.length ?? 0,
-				ahead: s?.known && !s.merged ? s.ahead : s?.known ? 0 : null,
-				merged: s?.known ? s.merged : null,
-				done_at: i.done_at!,
-			};
-		});
+	const lately = done.filter((i) => (i.done_at ?? "") >= since);
+	const pics = picsOf(db, lately.map((i) => i.id));
+	const finished: Finished[] = lately.map((i) => {
+		const s = i.branch ? stateOf(i) : null;
+		const said = finishingNote(i.notes, i.done_at);
+		return {
+			item: brief(i),
+			note: firstLine(said),
+			outcome: outcome(said, i.branch),
+			pics: pics.get(i.id) ?? [],
+			branch: i.branch,
+			commits: git.code[i.ref]?.commits.length ?? 0,
+			ahead: s?.known && !s.merged ? s.ahead : s?.known ? 0 : null,
+			merged: s?.known ? s.merged : null,
+			done_at: i.done_at!,
+		};
+	});
 
 	return {
 		project,
@@ -478,6 +519,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		ready,
 		lost,
 		stuck,
+		waits_on_you: waitsOnYou,
 		finished,
 		counts: { running: running.length, ready: ready.length, lost: lost.length, stuck: stuck.length, finished: finished.length },
 		start: startOk,
@@ -487,8 +529,8 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 
 /* ---------- Merge it ---------- */
 
-/** Whether an item's branch is still to land, from the git state the board has: refused only when it's known to be
- * merged (an unknown state goes ahead: the agent finds out). */
+/** Whether an item's branch is still to land: refused when an item on it is still open, or when the git state the board
+ * has says it's merged (an unknown state goes ahead: the agent finds out). */
 async function branchCheck(db: Db, i: Item): Promise<{ why?: string; base?: string }> {
 	const p = projects(db).find((x) => x.slug === i.project);
 	if (!p) return {};
@@ -496,11 +538,11 @@ async function branchCheck(db: Db, i: Item): Promise<{ why?: string; base?: stri
 	try {
 		git = await agentGit.read([p], p.slug);
 	} catch {
-		return {};
+		return { why: branchBusy(db, i.project, i.branch) || undefined };
 	}
 	const s = branchState(i, git.repos.find((r) => r.project === p.slug), git.code, itemBranches(db, p.slug));
 	if (s.known && s.merged) return { why: `${i.branch} is merged into ${s.base || "the main branch"} already` };
-	return { base: s.base };
+	return { why: branchBusy(db, i.project, i.branch) || undefined, base: s.base };
 }
 
 /** POST /api/items/:id/land, `wb land`: a run that lands this done item's branch (dispatch.ts startLand). */
