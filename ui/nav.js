@@ -3,9 +3,9 @@
 // From the top: the brand, the entries views ask for (defineView's `entry`, router.js), "Projects" with one row per
 // project (its logo, name and how many asks wait on Kostas there; in groups by organization, with the switch that
 // narrows the board to one, when the board has organizations: orgs.js), a chip for each tracker at warn or worse, and at
-// the foot Jobs, Settings, Usage, Vault and notifications (their markup is index.html's, their clicks the files that own
+// the foot Jobs, Settings, Usage, Analytics, Vault and notifications (their markup is index.html's, their clicks the files that own
 // them). Between 760 and 1100 px it folds to icons, each with its tooltip. On a phone the bar at the bottom has the
-// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Jobs, Settings, Usage,
+// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Jobs, Settings, Usage, Analytics,
 // Vault, notifications).
 // navCount(name, n, state): the count beside a view's entry ("inbox", "agents", …), in a state's colour ("yours",
 // "running", "stuck", "failed", "done", or nothing for neutral); 0, "" or null hides it.
@@ -14,6 +14,7 @@ const NAV_IC = {
 	pages: '<path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8.25h4M6 10.75h4"/>',
 	more: '<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>',
 	settings: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>',
+	analytics: '<path d="M2 2.5v11h12M4.5 9.5l3-3 2 1.5L14 3.5M11 3.5h3v3"/>',
 	usage: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
 	jobs: '<rect x="2" y="2.75" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 10.75v2.75"/>',
 	vault: '<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
@@ -86,7 +87,7 @@ function renderNav() {
 		const was = b.querySelector(".nav-n");
 		if (was?.outerHTML !== n) { was?.remove(); if (n) b.insertAdjacentHTML("beforeend", n); }
 	}
-	const foot = ["jobs", "settings", "vault", "usage"].includes(on);
+	const foot = ["jobs", "settings", "vault", "usage", "analytics"].includes(on);
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
 	// A report highlights its project (the nav's row); in the bar it's a page, so one tab is current, not two.
@@ -130,6 +131,7 @@ function navSheetFill(what) {
 		? `<div class="nav-label">Projects</div>${scopeSwitch()}<div class="nav-list">${navGroups(state.projects, on) || `<div class="nav-none">No projects here</div>`}</div>${navWarnings()}`
 		: what === "pages" ? navPages()
 		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${MEMBER ? "" : `${row('href="#usage"', navSvg(NAV_IC.usage), "Usage")}
+			${row('href="#analytics"', navSvg(NAV_IC.analytics), "Analytics")}
 			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}`}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;
 	navSheet.dataset.what = what;
 	paint(navSheet, `<div class="nav-sheet-in">${body}</div>`);

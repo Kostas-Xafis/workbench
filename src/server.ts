@@ -22,6 +22,7 @@ import { startUpdateChecks } from "./updates";
 import { resumeShares } from "./share";
 import { pollRuns, sendUnblocked } from "./dispatch";
 import { runAutopilot } from "./autopilot";
+import { refreshAnalytics } from "./analytics";
 import { refreshUsage } from "./usage";
 import { runDue } from "./trackers";
 import { landingNightly } from "./landing";
@@ -77,6 +78,7 @@ export function serve({ lan = false } = {}) {
 			const last = listBackups()[0];
 			if (last && Date.now() - last.at.getTime() < 23 * 3600e3) return;
 			console.log(`backup: ${backup(db)}`);
+			refreshAnalytics(db).catch(e => console.error("Analytics refresh failed", e));
 			const gone = tidy(db);
 			if (Object.values(gone).some(Boolean)) console.log(`tidy: ${JSON.stringify(gone)}`);
 		} catch (e) {

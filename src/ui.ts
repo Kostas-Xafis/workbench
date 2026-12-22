@@ -8,6 +8,8 @@ import { hashOf } from "./fresh";
 import pagePath from "../ui/index.html" with { type: "file" };
 import agentsCss from "../ui/agents.css" with { type: "file" };
 import agentsJs from "../ui/agents.js" with { type: "file" };
+import analyticsCss from "../ui/analytics.css" with { type: "file" };
+import analyticsJs from "../ui/analytics.js" with { type: "file" };
 import answerJs from "../ui/answer.js" with { type: "file" };
 import asksCss from "../ui/asks.css" with { type: "file" };
 import asksJs from "../ui/asks.js" with { type: "file" };
@@ -89,6 +91,8 @@ import vaultJs from "../ui/vault.js" with { type: "file" };
 export const UI: Record<string, string> = {
 	"agents.css": agentsCss,
 	"agents.js": agentsJs,
+	"analytics.css": analyticsCss,
+	"analytics.js": analyticsJs,
 	"answer.js": answerJs,
 	"asks.css": asksCss,
 	"asks.js": asksJs,

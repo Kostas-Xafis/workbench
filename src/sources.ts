@@ -285,8 +285,19 @@ export async function sourceFetch(db: Db, reportId: number, name: unknown, path:
 	try {
 		const report = getReport(db, reportId);
 		if (!report) return failed("no such report");
-		const row = db.query("SELECT * FROM sources WHERE project = ? AND name = ?").get(report.project, String(name)) as Row | null;
-		if (!row) return failed(`no data source "${name}" in project ${report.project} (wb sources)`);
+		return projectFetch(db, report.project, name, path, opts);
+	} catch (e) {
+		return failed((e as Error).message);
+	}
+}
+
+/** Internal callers choose a project on the server. Report pages always go through sourceFetch above. */
+export async function projectFetch(db: Db, project: string, name: unknown, path: unknown, opts: FetchOptions = {}): Promise<FetchResult> {
+	const failed = (error: string): FetchResult => ({ ok: false, status: 0, error });
+	try {
+		const row = db.query("SELECT * FROM sources WHERE project = ? AND name = ?").get(project, String(name)) as Row | null;
+		if (!row) return failed(`no data source "${name}" in project ${project} (wb sources)`);
+		if (row.name === "cloudflare-visits") return failed("This connection is only for Analytics.");
 		const method = String(opts?.method ?? "GET").toUpperCase();
 		if (!READ.includes(method) && !WRITE.includes(method)) return failed(`method ${method} isn't allowed`);
 		if (WRITE.includes(method) && !row.write)
@@ -332,4 +343,13 @@ export async function sourceFetch(db: Db, reportId: number, name: unknown, path:
 		if (err.name === "TimeoutError") return failed(`no answer within ${FETCH_TIMEOUT_MS / 1000} s`);
 		return failed(err.message);
 	}
+}
+
+/** Reserved for the fixed Web Analytics query. The two settings travel with the sealed token on
+ * sync and export. They never become outgoing headers, and no report can run its own query. */
+export function trafficSettings(db: Db, project: string) {
+	const row = db.query("SELECT headers FROM sources WHERE project = ? AND name = 'cloudflare-visits' AND base_url = 'https://api.cloudflare.com/client/v4/graphql'").get(project) as { headers: string } | null;
+	if (!row) throw new Error("Missing Cloudflare connection.");
+	const settings = unseal(keyring, project, "cloudflare-visits", row.headers);
+	return { account: settings["X-WB-Account"], host: settings["X-WB-Host"], authorization: settings.Authorization };
 }

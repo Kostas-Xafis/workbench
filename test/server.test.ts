@@ -70,6 +70,21 @@ describe("server", () => {
 		expect(JSON.parse(lines.at(-1)!).end.rows.items).toBe(1);
 	});
 
+	test("Analytics serves the view and accepts daily figures only from the owner's board", async () => {
+		const page = await (await fetch(BASE)).text();
+		expect(page).toContain("/ui/analytics.js");
+		for (const ext of ["js", "css"]) expect((await fetch(BASE + "/ui/analytics." + ext)).status).toBe(200);
+		const path = "/api/analytics", url = BASE + path;
+		const date = new Date().toISOString().slice(0, 10);
+		const body = JSON.stringify({ project: "demo", rows: [{ date, visits: 50 }] });
+		expect((await post(path, body, "text/plain")).status).toBe(415);
+		expect((await fetch(url, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+		expect((await fetch(url, { method: "POST", headers: { "content-type": "application/json", origin: "https://other.invalid" }, body })).status).toBe(403);
+		expect((await post(path, body, "application/json")).status).toBe(200);
+		expect(await (await fetch(url)).json()).toMatchObject({ rows: [{ project: "demo", visits: 50, date }] });
+		expect(await (await post(path + "/refresh", "{}", "application/json")).json()).toMatchObject({ errors: [] });
+	});
+
 	test("a poll that finds nothing new gets 304 and no body; a change gets the new answer", async () => {
 		const first = await fetch(`${BASE}/api/items?project=demo`);
 		const tag = first.headers.get("etag")!;
