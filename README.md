@@ -37,6 +37,7 @@ A new board opens the setup guide by itself: your name, your first projects, the
 | [Settings](docs/settings.md) | The five tabs and where each setting is kept |
 | [Agents](docs/agents.md) | Setting a project up, the MCP server, agents the board starts |
 | [Reports](docs/reports.md) | Report pages, the `wb` object they get, sharing, data sources |
+| [Project analytics](docs/analytics.md) | Compare visits, signups, paying users, trials and revenue |
 | [Status trackers](docs/trackers.md) | Live readings: by hand, from a command, built in |
 | [Secrets vault](docs/vault.md) | The vault, and how agents ask for secrets |
 | [Desktop app](docs/desktop-app.md) | The window, tray, updates and where it keeps things |

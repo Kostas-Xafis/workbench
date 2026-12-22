@@ -122,6 +122,7 @@ import { githubRuns } from "./ghruns";
 
 /** Bypass permissions lets an agent do anything: chosen only where the board's own settings are changed. */
 const BYPASS_LOCAL = "Bypass permissions is chosen only on the board on this computer.";
+import { analyticsData, connectTraffic, recordAnalytics, refreshAnalytics } from "./analytics";
 import { refreshUsage, usageData } from "./usage";
 import { agentFiles, agentTask, integratePrompt, integrateSummary } from "./integrate";
 import { setupStatus } from "./setup";
@@ -358,6 +359,25 @@ export function boardRoutes(h: BoardHost) {
 			} catch (e) {
 				return json({ error: (e as Error).message }, 500);
 			}
+		},
+		"/api/analytics": {
+			GET: (req, srv) => localRead(req, srv) ? json(analyticsData(db)) : json({ error: "Analytics opens only on the owner's board." }, 403),
+			POST: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: "Only the owner can update analytics." }, 403);
+				try {
+					const { project, rows, cloudflare } = await req.json();
+					if (cloudflare) await connectTraffic(db, project, cloudflare);
+					else recordAnalytics(db, project, rows);
+					return json(analyticsData(db));
+				} catch (e) { return fail(e); }
+			}),
+		},
+		"/api/analytics/refresh": {
+			POST: jsonOnly(async (req, srv) => {
+				if (!boardOnly(req, srv)) return json({ error: "Only the owner can update analytics." }, 403);
+				const errors = await refreshAnalytics(db);
+				return json({ ...analyticsData(db), errors });
+			}),
 		},
 		"/favicon.svg": () =>
 			new Response(h.file("icon"), { headers: { "content-type": "image/svg+xml", "cache-control": "max-age=3600" } }),

@@ -30,7 +30,7 @@ describe("what's kept", () => {
 	});
 
 	test("only what the opening draws from: no secrets, no usage, nothing opened one by one", () => {
-		for (const path of ["/api/vault", "/api/usage", "/api/usage?fresh=1", "/api/sources", "/api/jobs", "/api/items", "/api/items/12", "/api/devices",
+		for (const path of ["/api/vault", "/api/usage", "/api/analytics", "/api/usage?fresh=1", "/api/sources", "/api/jobs", "/api/items", "/api/items/12", "/api/devices",
 			"/api/push", "/api/settings/privacy", "/api/data", "/api/search?q=x", "/api/trackers/3", "/api/reports/1/state", "/api/shares", "constructor"])
 			expect(keptKey(path)).toBe("");
 	});

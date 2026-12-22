@@ -321,6 +321,14 @@ export function createSchema(db: Db) {
 		updated_at TEXT NOT NULL DEFAULT (datetime('now')),
 		PRIMARY KEY (project, name)
 	)`);
+	// Product analytics. Counts of accounts are snapshots, visits, signups and revenue are daily totals.
+	db.run(`CREATE TABLE IF NOT EXISTS analytics_days (
+		project TEXT NOT NULL REFERENCES projects(slug),
+		date TEXT NOT NULL,
+		visits INTEGER, signups INTEGER, users INTEGER, paying INTEGER, trials INTEGER,
+		revenue REAL, currency TEXT,
+		PRIMARY KEY (project, date)
+	)`);
 	// Items waiting on other items (see links.ts).
 	createLinkTable(db);
 	// Screenshots on items (see images.ts).
@@ -555,6 +563,7 @@ export function projectUsage(db: Db, slug: string) {
 		secrets: n("SELECT COUNT(*) AS n FROM secrets WHERE project = ?"),
 		trackers: n("SELECT COUNT(*) AS n FROM trackers WHERE project = ?"),
 		sources: n("SELECT COUNT(*) AS n FROM sources WHERE project = ?"),
+		"analytics readings": n("SELECT COUNT(*) AS n FROM analytics_days WHERE project = ?"),
 		rulings: n("SELECT COUNT(*) AS n FROM rulings WHERE project = ?"),
 	};
 }

@@ -25,6 +25,7 @@ import maskable192 from "../../ui/icons/maskable-192.png";
 import maskable512 from "../../ui/icons/maskable-512.png";
 import badge96 from "../../ui/icons/badge-96.png";
 import pkg from "../../package.json";
+import { refreshAnalytics } from "../../src/analytics";
 import { createSchema, tidy, type Db } from "../../src/db";
 import { applyDue } from "../../src/asks";
 import { createHash } from "node:crypto";
@@ -397,6 +398,7 @@ export class Board extends DurableObject<Env> {
 		// ---------- end: push ----------
 		try {
 			const gone = tidy(this.db);
+			await refreshAnalytics(this.db);
 			if (Object.values(gone).some(Boolean)) console.log(`tidy: ${JSON.stringify(gone)}`);
 		} finally {
 			await this.pushAlarm(Date.now() + 24 * 3600e3);
