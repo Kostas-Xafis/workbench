@@ -89,11 +89,10 @@ function renderNav() {
 	const foot = ["jobs", "settings", "vault", "usage"].includes(on);
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
-	const mine = state.projects.filter((p) => inGroup(p.slug)).reduce((n, p) => n + navMine(p.slug), 0);
 	// A report highlights its project (the nav's row); in the bar it's a page, so one tab is current, not two.
 	const page = router.view?.name === "report";
 	paint($("#tabbar"), navEntries().map((v) => tab(`href="${esc(entryHref(v))}"`, navSvg(v.entry.icon ?? ""), v.entry.label, on === v.name, navN(navCounts.get(v.name)))).join("")
-		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", !page && on?.startsWith("project:"), navN(mine ? { n: mine, st: "yours" } : null))
+		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", !page && on?.startsWith("project:"))
 		+ tab('data-sheet="pages"', navSvg(NAV_IC.pages), "Pages", page)
 		+ tab('data-sheet="more"', navSvg(NAV_IC.more), "More", foot));
 	if (navSheet.open) navSheetFill(navSheet.dataset.what);

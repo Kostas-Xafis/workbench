@@ -110,6 +110,9 @@ export const ACCESS: Record<string, Rule> = {
 	"DELETE /api/images/:id": S({ id: "image" }),
 	"GET /api/search": S(),
 	"GET /api/today": S(),
+	// Catch up: what finished since they last looked, and up to where they've looked (their own, no project in it).
+	"GET /api/catchup": S(),
+	"PUT /api/catchup": M(),
 	"GET /api/queue": S(),
 	// Live updates (pulse.ts): what it says is filtered by the asker itself (presenceFor), and "changed" names nothing.
 	"GET /api/live": M(),

@@ -71,7 +71,7 @@ import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice
 import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
 import { archivedDay, currentDay } from "./day";
-import { todayData } from "./today";
+import { catchUp, caughtUp, todayData } from "./today";
 import { nextUp } from "./plan";
 import { buildQueue, deferItem, giveBack } from "./queue";
 import { reopenAsk, resolveAsk } from "./asks";
@@ -1041,6 +1041,22 @@ export function boardRoutes(h: BoardHost) {
 			const u = new URL(req.url).searchParams;
 			return json(todayData(db, u.get("project") || "", u.get("since")));
 		},
+		// Catch up (ui/catchup.js): what agents finished since whoever asks last caught up, on any of their devices.
+		// PUT {until}: they've seen it up to then.
+		"/api/catchup": {
+			GET: (req, srv) => {
+				const { since, done } = todayData(db, "", caughtUp(db, who(req, srv).person.id));
+				return json({ since, done });
+			},
+			PUT: jsonOnly(async (req, srv) => {
+				try {
+					const { until } = await req.json();
+					return json({ since: catchUp(db, who(req, srv).person.id, String(until ?? "")) });
+				} catch (e) {
+					return fail(e);
+				}
+			}),
+		},
 		// Live updates for an open page (pulse.ts): a WebSocket, from the board's own page only (its Origin is this
 		// board), for a paired device or this computer.
 		"/api/live": (req, srv) => {
@@ -1053,7 +1069,7 @@ export function boardRoutes(h: BoardHost) {
 			return h.live(req, srv, device) as Response;
 		},
 		// Queue mode (queue.ts): what waits on you in the order to go through it, notices after; deferred ones apart.
-		// The queue, and the morning plan's "Start next" (plan.ts) beside it.
+		// The queue, and what's ready to start (plan.ts) beside it.
 		// What waits on whoever asks; ?all=1 for everyone's on the board (the Inbox's switch, people.ts).
 		"/api/queue": (req, srv) => {
 			const u = new URL(req.url).searchParams;

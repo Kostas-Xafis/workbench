@@ -191,7 +191,8 @@ dialog.rd-sheet::backdrop { background: rgb(0 0 0 / .28); }
 /* A phone: full screen. */
 @media (max-width: 760px) {
 	dialog.rd-sheet { width: 100vw; border-radius: 0; border: 0; }
-	.rd-doc { padding: 52px 16px 24px; }
+	/* Clear of the bar over it: its buttons are a thumb tall here (phone.css). */
+	.rd-doc { padding: 68px 16px 24px; }
 	.rd-bar { top: 0; right: 0; left: 0; justify-content: flex-end; padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line); }
 	.rd-title { font-size: var(--fs-18); }
 	/* Every property a thumb tall, the boxes as well as the menus (phone.css sizes the menus). */

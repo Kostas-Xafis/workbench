@@ -13,6 +13,8 @@ import asksCss from "../ui/asks.css" with { type: "file" };
 import asksJs from "../ui/asks.js" with { type: "file" };
 import baseCss from "../ui/base.css" with { type: "file" };
 import bootJs from "../ui/boot.js" with { type: "file" };
+import catchupCss from "../ui/catchup.css" with { type: "file" };
+import catchupJs from "../ui/catchup.js" with { type: "file" };
 import copyJs from "../ui/copy.js" with { type: "file" };
 import checkrunCss from "../ui/checkrun.css" with { type: "file" };
 import checkrunJs from "../ui/checkrun.js" with { type: "file" };
@@ -93,6 +95,8 @@ export const UI: Record<string, string> = {
 	"boot.js": bootJs,
 	"checkrun.css": checkrunCss,
 	"checkrun.js": checkrunJs,
+	"catchup.css": catchupCss,
+	"catchup.js": catchupJs,
 	"copy.js": copyJs,
 	"core.js": coreJs,
 	"dialogs.css": dialogsCss,

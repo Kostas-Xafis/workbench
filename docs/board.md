@@ -12,7 +12,7 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 ## The frame
 
 - **The nav**, down the left: **Inbox** (where the board opens; its count is the asks that need you to do something), **Agents** (how many run now), then **Projects**, one row each with its logo and how many asks wait on you there. A tracker that runs low shows as a chip under the projects. At the foot: **Settings**, **Usage**, **Vault** and **Notifications**. Under 1100 px wide the nav keeps only its icons.
-- **Organizations** (Settings → Organizations, `wb org`): with any, the nav's projects are in groups, one per organization in their order, then **Personal**. A group's name folds it away (kept per browser); folded, it shows how many asks wait on you in it. The switch above the projects (**All**, each organization, **Personal**; kept per browser) narrows the board to one group: the nav, its counts, the Inbox, Agents, Jobs and the Pages sheet show only that group's projects (a job of no project shows under All only), and the tab's title takes the organization's name. A project opened from a link or a search shows whatever the switch says. On a phone the switch is at the top of the Projects sheet.
+- **Organizations** (Settings → Organizations, `wb org`): with any, the nav's projects are in groups, one per organization in their order, then **Personal**. A group's name folds it away (kept per browser); folded, it shows how many asks wait on you in it. The switch above the projects (**All**, each organization, **Personal**; kept per browser) narrows the board to one group: the nav, its counts, the Inbox, Agents, Jobs and the Pages sheet show only that group's projects (a job of no project shows under All only), and the tab's title takes the organization's name. A project opened from a link or a search shows whatever the switch says. On a phone the switch is at the top of the Projects sheet. With every project in one group there's nothing to switch, so it isn't there.
 - **The top bar:** the place you're in, search and **New**. Search (Ctrl K or `/`) finds items with their notes, goals, reports and links: on a project's page in that project, elsewhere in every project.
 - **On a phone:** a bar at the bottom in place of the nav: Inbox, Agents, **Projects** (a sheet of them), **Pages** (a sheet of every project's reports, project by project; a tap opens one) and **More** (Settings, Usage, Vault, notifications). Controls are at least 40 px, and nothing hides under the status bar or the home indicator.
 - **Notifications:** the bell at the foot of the nav turns on desktop notifications for this browser; Settings → Notifications picks which. Before anything that can't be undone, the board asks in a small box beside the button.
@@ -21,24 +21,29 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 `#inbox`, where the board opens (the T key from anywhere): what waits on you across every project, as a list beside the item you're reading. The old addresses `#board` and `#today` open it too.
 
-- **Since you were away:** how many asks are new, and how many agent items finished and are stuck (an hour away starts a new visit).
-- **The morning plan:** the first time you open the Inbox after six hours away, or the first time since your work day started (Settings → About → You), that line unfolds into a short plan:
-  - **While you were away:** how many finished, are stuck and wait to land (as Agents counts them), how many asks are new, and the first three that finished; tap one to read it.
-  - **Unblock first:** up to three asks whose answer lets the most agent work go on, with **Accept** for the recommendation (or **No objections**), else **Open**.
-  - **Start next:** the first item of each project's Next up that an agent could start, as many as the limits leave room for. **Start these N** starts them one after another, each with its own model, effort and mode, and says how many started and why the rest didn't. Only where the board starts agents from (as Run); a project on autopilot is left out.
-  - **Done for now** folds it back to one line until the next time away; the arrow at the end of the line unfolds it. Kept per browser.
+- **Catch up**, at the top when agents finished something: how much and since when. It opens the walk through it ([Catch up](#catch-up)).
+- **N ready to start:** one quiet line that unfolds to the first item of each project's Next up that an agent could start, as many as the limits leave room for. **Start these N** starts them one after another, each with its own model, effort and mode, and says how many started and why the rest didn't. Only where the board starts agents from (as Run); a project on autopilot is left out.
 - Choose **All projects** or a project in the dropdown (`#inbox/<slug>`).
 - **Three tabs**, each with its count:
   - **Decide** lists decisions.
-  - **Do** lists checks, setup and other tasks for you.
+  - **Do** lists checks, setup and other tasks for you, by where you do them: **On your phone**, **At the computer**, **With someone else**. A brief says it in its first lines (`**Where:** phone`, `**Takes:** 10 minutes`); without that, its words decide. Each group folds. What has waited over a month (not priority 1, and nobody waits on it) is one folded group at the end, and **Go through them** takes you through just those in focus mode: do it, put it off, give it back or drop it.
   - **Review** groups reviews and notices. Each row says when ("goes ahead on Thu", "closes tomorrow"), or "waits for you" with no default and no date.
 - **The order:** first **Holds up agents** (what an agent's waiting item waits on: "unblocks N"). Then priority 1, what unblocks the most, the active goal's items, deadlines in the next three days, P2 before P3, the oldest, with similar asks together. Notices come last. Deferred items aren't listed; a quiet line says how many and until when.
-- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. Rows have no buttons: you answer in the item.
+- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. **new** marks what was filed since your last visit (an hour away starts a new one). Rows have no buttons: you answer in the item.
 - **The reader beside it:** wider than 1100 px the selected item shows beside the list; narrower, a row opens it as a sheet. Whatever you do there, the selection moves on to the next item.
 - **Keys:** J/K or ↓/↑ move; 1–9 pick a choice; Enter takes the recommended answer (or No objections, Got it) when you're not typing; D later, G give back, X drop, E edit the brief, R read, O your own words, M done; `/` searches. Settings → About lists them all.
 - **Focus mode** (F or Q; `#queue`): the list goes and one item fills the width, with "12 cleared · 30 to go" and a thin bar. F again, or **Show the list**, brings the list back.
 - **Accept N recommendations:** on Decide, when more than one decision in view has a recommended choice, one quiet button answers each with it, after listing them and asking once.
 - **On a phone:** a row opens the item full screen. Swipe a row right to take the recommendation (or No objections, Got it), left for later (back tomorrow).
+
+### Catch up
+
+`#catchup`: what agents finished since you last looked, one piece at a time, pictures first.
+
+- It opens on a wall of the pictures. Then each piece of work with pictures fills the page: the screenshot large, what was done in a sentence, and whether its branch still waits to be merged. What has no picture is one list per project. The end says what waits on you.
+- **Next** (→, Enter, Space, or a swipe left) goes on, ← or a swipe right back; ↑ ↓ go through a piece's pictures, Z enlarges.
+- **Ask for changes** (O) puts your words on the item and the item back on the agents' to-do. **Open** (R) shows the whole item.
+- Reaching the end, or **Mark all as seen**, counts as caught up on every device you use. Leaving halfway doesn't: it opens where you left it. The first time it shows the last day, and never more than two weeks.
 
 ## Agents
 

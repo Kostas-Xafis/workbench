@@ -11,8 +11,11 @@
 //   settles (hooks.settled), the list is asked for again and the selection moves to the item that took its place.
 // - Addresses: #inbox (every project), #inbox/<slug> (one), #queue and #queue/<slug> (the same in focus mode). The
 //   board's own address ("") opens it on the project last picked. The tab and the project are kept in this browser.
-// - "Since you were away": your last visit, kept in this browser (inboxSince); finished and stuck come from
-//   GET /api/agents. After a while away it unfolds into the morning plan (plan.js draws both).
+// - The Do tab goes by where it's done: on your phone, at the computer, with someone else (queue.ts, errand.ts), each
+//   group folding. What has waited over a month is one folded group at the end, with "Go through them": focus mode over
+//   just those, to do, put off, give back or drop one by one.
+// - The head: what agents finished since you last looked, as the way into Catch up (catchup.js), and what's ready to
+//   start (plan.js). An ask that came since your last visit (kept in this browser, inboxSince) is marked new.
 // - While the setup guide isn't finished, its checklist sits at the top ("Finish setting up", #setup-card, setup.js).
 const IB_TABS = [
 	["answer", "Decide", "Decisions"],
@@ -20,6 +23,11 @@ const IB_TABS = [
 	["look", "Review", "Reviews and notices"],
 ];
 const IB_GIVE_BACK = "You decide, with your recommendation.";
+// The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1 or holds up
+// agents.
+const IB_WHERE = [["phone", "On your phone"], ["computer", "At the computer"], ["people", "With someone else"]];
+const IB_OLD = 30 * 86400e3;
+const IB_ARROW = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ibTabOf = (i) => (i.kind === "decision" ? "answer" : i.kind === "review" || i.kind === "notice" ? "look" : "errands");
 const ib = {
 	q: null, agents: null, since: 0, loaded: false,
@@ -29,6 +37,8 @@ const ib = {
 	// one person (GET /api/queue?all=1, people.ts).
 	who: localGet("inbox.who") === "all" ? "all" : "mine",
 	focus: false,
+	// Going through the old ones: focus mode over what has waited over a month, for as long as it's on.
+	sweep: false,
 	// The selected item, and where it was in the list: when it leaves, the one that takes its place is selected.
 	sel: null, selAt: 0,
 	// What shows now, in order (J and K, the sheet's list), and what was settled from here this visit (focus mode).
@@ -78,9 +88,10 @@ const ibAll = () => (ib.q?.items ?? []).filter(ibInProject);
 const ibHolds = (i) => (i.unblocks ?? 0) > 0;
 // A tab's items in order: what holds up agents first, then the queue's order.
 function ibTabItems(tab = ib.tab) {
-	const list = ibAll().filter((i) => ibTabOf(i) === tab);
+	const list = ibAll().filter((i) => ibTabOf(i) === tab && (!ib.sweep || ibOld(i)));
 	return [...list.filter(ibHolds), ...list.filter((i) => !ibHolds(i))];
 }
+const ibOld = (i) => i.priority !== 1 && !ibHolds(i) && Date.now() - parseTime(i.created_at) > IB_OLD;
 const ibCount = (tab) => ibAll().filter((i) => ibTabOf(i) === tab).length;
 // Deferred ones of the project picked, in this tab (soonest back first).
 const ibDeferred = (tab = ib.tab) => (ib.q?.deferred ?? []).filter((d) => ibInProject(d) && ibTabOf(d) === tab);
@@ -128,8 +139,6 @@ async function inboxLoad() {
 		const q = await api(`/api/queue${ib.who === "all" ? "?all=1" : ""}`);
 		// A visit counts only while the Inbox shows; elsewhere the stamp stays as it was.
 		const since = ibOn() ? inboxSince() : ib.since || Number(localGet("inbox.since")) || hourBefore(86400e3);
-		// A look after a while away unfolds the morning plan (plan.js).
-		if (ibOn()) planTick();
 		const changed = q !== ib.q || since !== ib.since;
 		Object.assign(ib, { q, since, loaded: true });
 		inboxCount();
@@ -140,8 +149,8 @@ async function inboxLoad() {
 	}
 	if (ibOn()) ibAgentsLoad();
 }
-// Finished and stuck, from the Agents place (it reads git, so it can take a moment the first time), for the line
-// "Since you were away": once a minute at most, and again when the stamp moved.
+// What waits to be merged, from the Agents place (it reads git, so it can take a moment the first time), for Catch up:
+// once a minute at most, and again when the stamp moved.
 const IB_AGENTS_GAP = 60e3;
 async function ibAgentsLoad() {
 	if (ib.agentsFor === ib.since && Date.now() - ib.agentsAt < IB_AGENTS_GAP) return;
@@ -149,7 +158,6 @@ async function ibAgentsLoad() {
 	const agents = await api(`/api/agents?since=${encodeURIComponent(new Date(ib.since).toISOString())}`).catch(() => ib.agents);
 	if (agents === ib.agents) return;
 	ib.agents = agents;
-	if (ibOn() && !ib.accepting) ibPaintHead();
 }
 // What waits on you in a project: asks to answer or do (Decide and Do) and, quietly, the reviews and notices that
 // go ahead by themselves (Review). The one count behind the Inbox, the nav's rows, the phone's Projects sheet and the
@@ -203,8 +211,7 @@ function ibHeadHtml() {
 	// Yours or everyone's, on a board with more than one person: two fixed choices, so two pills.
 	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
 	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Whose asks">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
-	// "Since you were away" in one line, or the morning plan after a while away (plan.js).
-	return `${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
+	return `${catchStrip()}${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
 }
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
@@ -238,10 +245,18 @@ function ibMeta(i) {
 		ib.q?.team && (!forYou(i) || i.for_person === "*") ? `for <b>${esc(i.for_name || "")}</b>` : "",
 		rec ? `recommends <b>${esc(rec.length > 36 ? `${rec.slice(0, 34).trimEnd()}…` : rec)}</b>` : n ? `${n} choices` : "",
 		i.kind === "check" && i.steps?.length ? `${i.steps.length} step${i.steps.length === 1 ? "" : "s"}` : "",
+		i.minutes ? `<span title="As its brief says">${ibTook(i.minutes)}</span>` : "",
 		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${due.what ? "goes ahead" : "closes"} ${ibDay(due.at)}`)}</span>`
 			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="It has no default and no date: it waits until you look">waits for you</span>` : `<span title="It has no default and no date: it waits until they look">waits for them</span>`) : "",
 		i.unblocks > 0 ? `unblocks ${i.unblocks}` : "",
 	].filter(Boolean).join(" · ");
+}
+const ibTook = (min) => (min < 90 ? `${min} min` : `${Math.round(min / 60)} h`);
+// The Do tab's groups after what holds up agents: by where it's done, then what's old, folded unless you opened it.
+const ibFolded = (key) => folds[`ib:${key}`] ?? key === "old";
+function ibErrandGroups(rest) {
+	const old = ib.sweep ? [] : rest.filter(ibOld), now = rest.filter((i) => !old.includes(i));
+	return [...IB_WHERE.map(([key, label]) => ({ key, label, items: now.filter((i) => (i.where ?? "computer") === key) })), { key: "old", label: "Waiting over a month", items: old }].filter((g) => g.items.length);
 }
 function ibLines() {
 	const items = ibTabItems();
@@ -256,8 +271,14 @@ function ibLines() {
 		rows(reviews);
 		if (notices.length && (holds.length || reviews.length)) head("notices", "Notices · just so you know");
 		rows(notices);
+	} else if (ib.tab === "errands") {
+		for (const g of ibErrandGroups(rest)) {
+			const folded = !ib.focus && ibFolded(g.key);
+			lines.push({ key: `h:${g.key}`, html: `<div class="ib-grp ib-grp-fold" role="presentation"><button type="button" data-ib-fold="${g.key}" aria-expanded="${!folded}">${IB_ARROW}${esc(g.label)}<i>${g.items.length}</i></button>${g.key === "old" ? '<button type="button" class="ib-sweep" data-ib-sweep title="One at a time: do it, put it off, give it back or drop it">Go through them</button>' : ""}</div>` });
+			if (!folded) rows(g.items);
+		}
 	} else {
-		if (rest.length && holds.length) head("rest", ib.tab === "answer" ? "Decide" : "To do");
+		if (rest.length && holds.length) head("rest", "Decide");
 		rows(rest);
 	}
 	const def = ibDeferred();
@@ -292,7 +313,8 @@ function ibRowHtml(line) {
 	const count = i.image_count;
 	const images = count ? `<span class="ib-images" aria-label="${count} pictures">${glyph("image")} ${count}</span>` : "";
 	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Test", setup: "Set up", notice: "For info" }[i.kind] || "To do";
-	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · "), right: `${images}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
+	const fresh = parseTime(i.created_at) >= ib.since ? '<b class="ib-new" title="Filed since your last visit">new</b>' : "";
+	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · "), right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
 }
 
 function inboxRender() {
@@ -329,7 +351,7 @@ function ibRenderPane() {
 	}
 	const left = ib.shown.length, all = left + ib.cleared;
 	paint($(".ib-focus-head", inboxEl), !ib.focus ? "" : `<div class="ib-fh">
-		<b>${esc(IB_TABS.find(([k]) => k === ib.tab)[1])}</b><span class="ib-fh-n" aria-live="polite">${ib.cleared} cleared · ${left} to go</span><span class="spacer"></span>
+		<b>${ib.sweep ? "Over a month" : esc(IB_TABS.find(([k]) => k === ib.tab)[1])}</b><span class="ib-fh-n" aria-live="polite">${ib.cleared} cleared · ${left} to go</span><span class="spacer"></span>
 		<button type="button" class="ghost sm" data-ib-focus title="Show the list again (F)">Show the list ${ibKey("F")}</button></div>
 		<div class="ib-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${ib.cleared}"><i style="width:${all ? (100 * ib.cleared) / all : 0}%"></i></div>`);
 	if (!i) return;
@@ -472,6 +494,17 @@ inboxEl.addEventListener("click", (e) => {
 	const w = t.closest("[data-ib-who]");
 	if (w) return ibSetWho(w.dataset.ibWho);
 	if (t.closest("[data-ib-focus]")) return ibToggleFocus();
+	const fold = t.closest("[data-ib-fold]");
+	if (fold) {
+		const key = fold.dataset.ibFold;
+		folds[`ib:${key}`] = !ibFolded(key);
+		localSet("folds", JSON.stringify(folds));
+		return inboxRender();
+	}
+	if (t.closest("[data-ib-sweep]")) {
+		Object.assign(ib, { sweep: true, sel: null, selAt: 0, cleared: 0 });
+		return go(ibHash(true));
+	}
 	const acc = t.closest("[data-ib-accept]");
 	if (acc) return ibAcceptAll(acc);
 	if (t.closest("[data-ib-hint-off]")) { localSet("inbox.hint", "off"); return inboxRender(); }
@@ -622,6 +655,7 @@ defineView({
 		ib.project = p.project;
 		localSet("inbox.project", ib.project);
 		ib.focus = p.focus;
+		if (!ib.focus) ib.sweep = false;
 		inboxRender();
 		inboxLoad();
 		if (entering) requestAnimationFrame(() => ibListFocus());

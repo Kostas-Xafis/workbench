@@ -65,6 +65,35 @@ export function todayData(db: Db, project = "", since?: string | null): Today {
 	return { since: from, project, done, reports };
 }
 
+/* ---------- Catch up ---------- */
+
+/** How far back Catch up goes at most: after a longer time away, the project's Done tab has the rest. */
+export const CATCH_UP_DAYS = 14;
+// Kept beside the settings, one row per person, so what you saw on the phone isn't news on the computer.
+const seenKey = (person: string) => `catchup.${person}`;
+
+/** Up to when this person has caught up (as the database writes times), or a day ago the first time. */
+export function caughtUp(db: Db, person: string, now = new Date()) {
+	const row = db.query("SELECT value FROM settings WHERE key = ?").get(seenKey(person)) as { value: string } | null;
+	const oldest = sqlTime(new Date(now.getTime() - CATCH_UP_DAYS * DAY));
+	let at = "";
+	try { at = String(JSON.parse(row?.value ?? '""')); } catch {}
+	if (!at) return sqlTime(new Date(now.getTime() - DAY));
+	return at > oldest ? at : oldest;
+}
+
+/** This person has seen what finished up to `until` (inclusive). Never moves back, and never past now. */
+export function catchUp(db: Db, person: string, until: string, now = new Date()) {
+	const d = parse(String(until ?? "").trim());
+	if (Number.isNaN(d.getTime())) throw new Error(`until must be a date and time, not "${until}"`);
+	// The next second: `since` includes its own.
+	const at = sqlTime(new Date(Math.min(d.getTime() + 1000, now.getTime() + 1000)));
+	const before = db.query("SELECT value FROM settings WHERE key = ?").get(seenKey(person)) as { value: string } | null;
+	if (!before || at > caughtUp(db, person, now))
+		db.query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')").run(seenKey(person), JSON.stringify(at));
+	return caughtUp(db, person, now);
+}
+
 type Loose = Item & { unblocks?: number; stale?: unknown; decide_by?: string };
 const days = (from: string, to = new Date()) => Math.max(0, Math.floor((to.getTime() - parse(from).getTime()) / DAY));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

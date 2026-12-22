@@ -1,5 +1,5 @@
 /**
- * The morning plan's "Start next" (the Inbox's top, ui/plan.js): the first item of each project's Next up that an
+ * "Start next" (the Inbox's top, ui/plan.js): the first item of each project's Next up that an
  * agent could start, in the board's project order. GET /api/queue carries it as `next`.
  *
  * Next up is a project's open agent to-dos that aren't ideas, in the order Kostas sets (order.ts; listItems sorts by
