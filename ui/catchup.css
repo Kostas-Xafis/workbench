@@ -56,7 +56,7 @@
 .cu-meta { margin: 0; font-size: var(--fs-13); color: var(--muted); }
 .cu-meta a { color: inherit; text-underline-offset: 2px; }
 .cu-write { display: flex; flex-direction: column; gap: var(--sp-2); }
-.cu-write textarea { width: 100%; resize: vertical; font-size: var(--fs-14); }
+.cu-write textarea { width: 100%; resize: vertical; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); font-size: var(--fs-14); }
 
 /* What has no picture: a project's rest, as a list to skim. */
 .cu-rest { width: 100%; max-width: 720px; margin: auto; padding: var(--sp-6) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
