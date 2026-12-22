@@ -6,6 +6,7 @@
  */
 import { type Db, type Item, listItems } from "./db";
 import { needsKostas } from "./asks";
+import { finishingNote, outcome, picsOf, type NoteLike, type Pic } from "./outcome";
 
 const OPEN = ["todo", "doing", "waiting"] as const;
 const DAY = 86400e3;
@@ -36,7 +37,9 @@ export function firstLine(notes: string[]) {
 	return "";
 }
 
-export type TodayDone = { ref: string; project: string; title: string; kind: string; done_at: string; note: string };
+/** `note`: the first line of its newest note, as written. `outcome`: what was done in plain words, and `pics` its
+ * pictures (outcome.ts). */
+export type TodayDone = { id: number; ref: string; project: string; title: string; kind: string; branch: string; done_at: string; note: string; outcome: string; pics: Pic[] };
 export type TodayReport = { id: number; project: string; title: string; grp: string; updated_at: string; version: number };
 export type Today = { since: string; project: string; done: TodayDone[]; reports: TodayReport[] };
 
@@ -49,12 +52,16 @@ export function todayData(db: Db, project = "", since?: string | null): Today {
 	const scope = (col: string) => (project ? `AND ${col} = $project` : `AND ${live(col)}`);
 	const rows = db
 		.query(
-			`SELECT id, ref, project, title, kind, done_at FROM items
+			`SELECT id, ref, project, title, kind, branch, done_at FROM items
 			 WHERE status = 'done' AND owner != 'kostas' AND done_at >= $since ${scope("project")} ORDER BY done_at DESC, id DESC`,
 		)
-		.all(args) as { id: number; ref: string; project: string; title: string; kind: string; done_at: string }[];
-	const notes = db.query("SELECT text FROM notes WHERE item_id = ? ORDER BY id DESC");
-	const done = rows.map(({ id, ...r }) => ({ ...r, note: firstLine((notes.all(id) as { text: string }[]).map((n) => n.text)) }));
+		.all(args) as Omit<TodayDone, "note" | "outcome" | "pics">[];
+	const notesOf = db.query("SELECT at, author, text FROM notes WHERE item_id = ? ORDER BY id");
+	const pics = picsOf(db, rows.map((r) => r.id));
+	const done = rows.map((r) => {
+		const notes = notesOf.all(r.id) as NoteLike[];
+		return { ...r, note: firstLine(notes.map((n) => n.text).reverse()), outcome: outcome(finishingNote(notes, r.done_at), r.branch), pics: pics.get(r.id) ?? [] };
+	});
 	const reports = db
 		.query(
 			`SELECT r.id, r.project, r.title, r.grp, r.updated_at, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version

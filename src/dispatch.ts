@@ -22,6 +22,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { addNote, getItem, getProject, updateItem, type Db, type Item } from "./db";
 import { toBoard, toLocal } from "./folders";
+import { branchMates } from "./landing";
 import { blockersOf } from "./links";
 import { resolveAsk } from "./asks";
 import { staleOf } from "./stale";
@@ -1067,22 +1068,31 @@ export function landRefusal(db: Db, i: Item): string | undefined {
 	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
 	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
 	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id})`;
+	// Another item on the same branch: its merge lands this one's work too, and a second one would only get in its way.
+	const merging = db
+		.query("SELECT r.id, i.ref FROM runs r JOIN items i ON i.id = r.item_id WHERE r.kind = 'land' AND r.ended_at IS NULL AND i.project = ? AND i.branch = ?")
+		.get(i.project, i.branch) as { id: number; ref: string } | null;
+	if (merging) return `an agent is merging ${i.branch} already (run #${merging.id}, on wb-${merging.ref})`;
 }
 
-/** What a merge run is told: land the branch by the project's own rules, check it, say where it went. */
+/** What a merge run is told: land the branch by the project's own rules, check it, say where it went. The other items
+ * finished on the branch land with it, so it names them too. */
 export function landPrompt(db: Db, i: Pick<Item, "ref" | "title" | "branch" | "project">, base = "", command = limits(db).command): string {
 	const name = yourName(db);
 	const main = base || "the project's main branch";
 	const folder = getProject(db, i.project)?.path ?? "";
+	const mates = branchMates(db, i);
+	const all = [i, ...mates].map((m) => `wb-${m.ref}`);
+	const also = mates.length ? `\nThe same branch holds the finished work of ${mates.map((m) => `wb-${m.ref} (${m.title})`).join(", ")}: it all lands with this merge. Read them too, and name ${all.join(", ")} in the merge commit or the pull request.` : "";
 	const own = inWorktree(command)
 		? `\nYou start in a git worktree of your own: merge where this project's rules say (a local merge goes into the project's own checkout${folder ? `, ${folder}` : ""}, and only when that checkout has no uncommitted changes).`
 		: "";
-	return `Land wb-${i.ref} (${i.title}) from the workbench: its work is done on the branch ${i.branch}, which isn't merged into ${main} yet. ${name} sent this from the board; nobody watches this session, so don't ask questions here.
+	return `Land wb-${i.ref} (${i.title}) from the workbench: its work is done on the branch ${i.branch}, which isn't merged into ${main} yet. ${name} sent this from the board; nobody watches this session, so don't ask questions here.${also}
 1. Read it with the wb MCP server's get_item: what was done, where, and its notes.
 2. Merge ${i.branch} into ${main} the way this project's own rules say (its CLAUDE.md or AGENTS.md): some projects merge locally, some open a pull request. Bring the branch up to date first if it needs it, and settle conflicts with care.
 3. Run the project's checks (its tests, typecheck, build: what its rules name) on the merged result, and fix what the merge broke.
 4. Never force-push, and never rewrite ${main}'s history.
-5. Landed: add_note to wb-${i.ref} saying what landed where (the merge commit or the pull request, and the branch). Leave its status as it is: it's done.
+5. Landed: add_note to wb-${i.ref} saying what landed where (the merge commit or the pull request, and the branch)${mates.length ? `, and to ${all.slice(1).join(", ")} the same` : ""}. Leave ${mates.length ? "their status as it is: they're" : "its status as it is: it's"} done.
 6. Can't land it (conflicts you can't settle, checks that fail, a permission you don't have): file what you need from ${name} as its own item (add_item), add_note to wb-${i.ref} saying why and naming that item, and stop there.${own}
 Without the MCP server, the wb command does the same: wb show, wb note, wb add.`;
 }
