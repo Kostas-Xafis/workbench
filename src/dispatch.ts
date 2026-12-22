@@ -884,6 +884,8 @@ const NESTED = [
 	"CLAUDE_CODE_DISABLE_CRON",
 	"CLAUDE_PID",
 	"CLAUDE_EFFORT",
+	// Who ran `wb run` (author.ts): the owner's name on it would sign what the agent writes.
+	"WB_AUTHOR",
 ];
 /** Whether a run's process may inherit the board's variable `name` (launchRun). */
 export const inherits = (name: string) => !NESTED.includes(name) && !/^CLAUDE_(AGENT_SDK|DESKTOP)_/.test(name);

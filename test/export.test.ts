@@ -317,7 +317,7 @@ describe("wb tidy --day-pages", () => {
 			const code = await runCli({ db, args, o: o as never, cwd: "/tmp/demo", author: "kostas", tty: false, base: "", port: 0, out: (l) => out.push(l), err: (l) => err.push(l), read: async () => { throw new Error("no files"); }, write: async () => {} });
 			return { code, out, err };
 		};
-		expect((await run(["tidy"])).err).toEqual(["wb: usage: wb tidy --day-pages"]);
+		expect((await run(["tidy"])).err).toEqual(["wb: usage: wb tidy --day-pages | wb tidy --authors [--yes]"]);
 		const first = await run(["tidy"], { "day-pages": true });
 		expect(first.out[0]).toBe("day pages: removed 4 older versions, kept 6 (the newest 3 of each of 2 day pages)");
 		expect((await run(["tidy"], { "day-pages": true })).out).toEqual(["day pages: removed 0 older versions, kept 6 (the newest 3 of each of 2 day pages)"]);

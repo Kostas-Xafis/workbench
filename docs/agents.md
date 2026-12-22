@@ -4,11 +4,27 @@ Agents work the board with the `wb` command or the workbench's MCP server. The r
 
 ## Setting a project up for agents
 
-Settings → About has a short prompt to paste into a session in any project. The agent runs `wb integrate` (or the MCP tool `integration_guide`), which says what's set up and what's left: the project on the board, the board's rules in its AGENTS.md or CLAUDE.md, and Claude Code's MCP server and permissions. It asks you before adding the project, changing settings or moving to-do lists into items.
+Settings → About has a short prompt to paste into a session in any project. The agent runs `wb integrate` (or the MCP tool `integration_guide`), which says what's set up and what's left: the project on the board, the board's rules in its AGENTS.md, and Claude Code's MCP server and permissions. It asks you before adding the project, changing settings or moving to-do lists into items.
 
 - **Rules sit between markers** that carry a version (`<!-- workbench rules v4 … -->` … `<!-- /workbench rules -->`), so running it again replaces them. A project's own notes go outside the markers.
 - **Settings → Projects** shows each project's rules as up to date, out of date, written by hand or missing, with a button that copies the prompt for that folder. When the rules change (`RULES_VERSION` in integrate.ts), every project shows as out of date until it's run there.
+- **AGENTS.md is where they go,** with a CLAUDE.md that pulls it in (`@AGENTS.md`): Codex and most other agents never read CLAUDE.md. Where the rules are only in CLAUDE.md, the guide has the agent move them.
 - `wb start` records the desktop-app session, and the item links back to it.
+
+## Who is writing
+
+`wb` signs what it writes as you or as an agent, and it matters: agents take what you wrote as your word, while an agent's ask gets the filing checks, a default, a deadline and the cap ([Asks that don't block](board.md#asks-that-dont-block)). It decides in this order (`src/author.ts`):
+
+1. **`WB_AUTHOR`**, when set: `agent`, or `kostas` for you.
+2. **An agent's environment.** Agents mark the shell they run commands in: Claude Code (`CLAUDECODE`), Codex (`CODEX_THREAD_ID`, `CODEX_CI` and its sandbox's variables), DeepSeek Harness (`DSH_SHELL`), Cursor (`CURSOR_AGENT`), Gemini CLI (`GEMINI_CLI`), Qwen Code (`QWEN_CODE`), Copilot CLI (`COPILOT_CLI`), opencode (`OPENCODE`), goose (`GOOSE_TERMINAL`) and Crush (`CRUSH`), or the names they share (`AI_AGENT`, `AGENT`). A run the board started has `WB_RUN`. An agent's settings (`CODEX_HOME`, say) don't count: you may export those yourself.
+3. **No terminal** on input, output or errors: an agent. A job started through `systemd-run` or cron has lost its environment, and you type in a terminal. `wb ls | grep x` still has one.
+4. Else it's you.
+
+- **A script of your own** that runs without a terminal (cron, a timer, a program that reads `wb`'s output) signs as an agent unless it sets `WB_AUTHOR=kostas`. An agent the board or `wb dsh` starts doesn't inherit it.
+- **Agents don't start agents:** `wb run`, `wb continue` and `wb land` refuse when the environment says an agent is calling (step 2), also with `WB_AUTHOR=kostas`. Having no terminal is not enough to be refused, so your own scripts can start them.
+- **Through the MCP server** it's always an agent: over stdio, over HTTP, and relayed to the cloud board.
+- **Which agent it was** is kept on jobs (`by`, in `/api/jobs`: "Codex"). Notes say "agent".
+- **History from before `wb` knew any agent but Claude Code** may have an agent's work under your name: `wb tidy --authors` ([Your data](board.md#your-data)).
 
 ## MCP server
 

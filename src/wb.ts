@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { backup, BACKUP_DIR, backupsKeep, listBackups, open, projects, pruneBackups } from "./db";
 import { applyDue } from "./asks";
+import { mayNotStart, wbAuthor, wbJobBy } from "./author";
 import { currentDay, dayData, dayPage, publishDay } from "./day";
 import { PORT } from "./server";
 import { cloudCommand, cloudFirst } from "./cloudcli";
@@ -48,7 +49,7 @@ useLocalFolders(db);
 // Defaults whose deadline passed go ahead before anything is read or changed, board running or not (asks.ts).
 applyDue(db);
 
-const author = process.env.WB_AUTHOR ?? (process.env.CLAUDECODE ? "agent" : "kostas");
+const author = wbAuthor();
 
 // The commands that read and change the board's data are cli.ts's, which the cloud board runs too.
 const ctx: CliCtx = {
@@ -57,6 +58,7 @@ const ctx: CliCtx = {
 	o,
 	cwd: process.cwd(),
 	author,
+	jobBy: wbJobBy(),
 	session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
 	tty: !!process.stdout.isTTY,
 	base: `http://localhost:${PORT}`,
@@ -113,7 +115,7 @@ else if (cmd === "job" && args[1] === "run") {
 	// The command runs here and reports to this computer's board (jobrun.ts); wb exits with its code.
 	const { jobRunCommand, localReporter } = await import("./jobrun");
 	try {
-		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: author }));
+		process.exit(await jobRunCommand(localReporter(db), Bun.argv.slice(2), { cwd: process.cwd(), folder: toBoard(process.cwd()), by: wbJobBy() }));
 	} catch (e) {
 		die((e as Error).message);
 	}
@@ -182,8 +184,8 @@ else
 			}
 			case "run": {
 				// Agents don't start agents: a run's own process, or an agent's shell, gets told so.
-				if (process.env.WB_RUN || process.env.CLAUDECODE)
-					die("agents don't start agents: leave it for the board (Run, or Answer & send)");
+				const no = mayNotStart("Run, or Answer & send");
+				if (no) die(no);
 				const r = await startRun(db, idArg(), { where: "cli", label: "wb run" }, { choices: runChoicesOf(o), take: !!o.take, explain: !!o.explain });
 				console.log(
 					`run #${r.id} ${r.kind === "explain" ? "explains" : "started on"} wb-${r.ref} in ${projects(db).find((p) => p.slug === r.project)?.path}. wb runs shows how it goes; wb stop ${r.id} stops it`,
@@ -192,8 +194,8 @@ else
 			}
 			case "land": {
 				// Agents don't start agents: merging is the board's (Merge it), or yours.
-				if (process.env.WB_RUN || process.env.CLAUDECODE)
-					die("agents don't start agents: leave it for the board (Merge it)");
+				const no = mayNotStart("Merge it");
+				if (no) die(no);
 				const { landItem } = await import("./agents");
 				const r = await landItem(db, idArg(), { where: "cli", label: "wb land" });
 				console.log(`run #${r.id} merges wb-${r.ref}'s branch, in ${projects(db).find((p) => p.slug === r.project)?.path}. wb runs shows how it goes; wb stop ${r.id} stops it`);
@@ -206,8 +208,8 @@ else
 			}
 			case "continue": {
 				// Agents don't start agents, and don't continue one either.
-				if (process.env.WB_RUN || process.env.CLAUDECODE)
-					die("agents don't start agents: leave it for the board (Continue on the run)");
+				const no = mayNotStart("Continue on the run");
+				if (no) die(no);
 				const n = Number(String(args[1] ?? "").replace(/^#/, ""));
 				const message = args.slice(2).join(" ").trim();
 				if (!Number.isInteger(n) || n < 1 || !message) die('usage: wb continue <run> "message" (its number from wb runs)');

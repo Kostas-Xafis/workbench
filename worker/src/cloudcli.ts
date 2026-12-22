@@ -51,6 +51,8 @@ export async function runCloudCli(db: Db, req: Request, origin: string, device =
 		// "kostas" is what `wb` on a computer says for a person at it (an agent says "agent"): that computer's person.
 		// A member's computer: always theirs, whatever it says (only the owner's computer speaks for an agent or another name).
 		author: who && !who.owner ? authorOf(who) : said === OWNER_ID && who ? authorOf(who) : said,
+		// The agent's own name for a job, from the owner's computer only: a member's job is theirs (routes.ts /api/jobs).
+		jobBy: said === "agent" && (!who || who.owner) && typeof body.jobBy === "string" ? body.jobBy : undefined,
 		session: typeof body.session === "string" && body.session ? body.session : undefined,
 		tty: !!body.tty,
 		base: origin,
