@@ -24,6 +24,8 @@ mod tray;
 mod update;
 mod web;
 mod webkit;
+#[cfg(target_os = "linux")]
+mod scrolling;
 mod wheel;
 mod zoom;
 

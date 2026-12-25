@@ -7,7 +7,7 @@
 //! follows the fingers 1:1), and so is Ctrl + wheel, which zooms.
 //!
 //! The event is changed in place in the widget's `scroll-event` handler, which runs before WebKit's own, so WebKit
-//! still scrolls it the usual way: on its scrolling thread, with its smooth-scroll animation.
+//! still scrolls it the usual way: with its smooth-scroll animation.
 
 use tauri::{Runtime, WebviewWindow};
 
@@ -31,6 +31,9 @@ pub fn attach<R: Runtime>(window: &WebviewWindow<R>) {
 
     let r = window.with_webview(|pw| {
         let wv = pw.inner();
+        if let Some(settings) = WebViewExt::settings(&wv) {
+            crate::scrolling::apply(&settings);
+        }
         wv.connect_scroll_event(|wv, ev| {
             let from_wheel = ev.source_device().is_some_and(|d| d.source() == gdk::InputSource::Mouse);
             // A plain notch GDK made up next to the smooth one it also sends (Wayland) is left as WebKit takes it:
