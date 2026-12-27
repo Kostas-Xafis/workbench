@@ -1,0 +1,198 @@
+namespace desktop
+
+// GTK owns all widgets. It copies text at this boundary. Only a position in the
+// visible list comes back, never a pointer into a Blood string or vector.
+extern service Gtk {
+    fn start() -> i32 = "desk_start"
+    fn option(filter: i32, name: [u8]) = "desk_option"
+    fn next() -> i32 = "desk_next"
+    fn selected() -> i32 = "desk_selected"
+    fn choices(filter: i32) -> i32 = "desk_choices"
+    fn query(mut bytes: [u8]) -> u64 = "desk_query"
+    fn begin_rows() = "desk_begin_rows"
+    fn row(title: [u8], meta: [u8], status: [u8]) = "desk_row"
+    fn end_rows(label: [u8]) = "desk_end_rows"
+    fn label(name: std.ffi.CStr, value: [u8]) = "desk_label"
+    fn show_details(visible: i32) = "desk_show_details"
+}
+
+@derive(std.Json)
+struct Item {
+    id: u64
+    r#ref: str
+    project: str
+    title: str
+    body: str
+    kind: str
+    status: str
+    owner: str
+    priority: u64
+}
+@derive(std.Json)
+struct Snapshot { items: Vec<Item> }
+
+struct Index {
+    projects: Vec<str>
+    statuses: Vec<str>
+    text: Vec<str>
+}
+struct Filters {
+    owner: i32 = 0
+    status: i32 = 0
+    project: i32 = 0
+    query: str = ""
+}
+
+fn status_text(status: str) -> str {
+    match status {
+        "todo" => "To do"
+        "doing" => "In progress"
+        "waiting" => "Waiting"
+        "done" => "Done"
+        "dropped" => "Dropped"
+        _ => status.clone()
+    }
+}
+fn owner_text(owner: str) -> str {
+    if owner == "agent" { return "Agent" }
+    "Person"
+}
+fn kind_text(kind: str) -> str {
+    match kind {
+        "bug" => "Bug"
+        "decision" => "Decision"
+        "notice" => "Notice"
+        "idea" => "Idea"
+        "check" => "Check"
+        "review" => "Review"
+        "setup" => "Setup"
+        "task" => "Task"
+        _ => kind.clone()
+    }
+}
+
+fn index_items(items: Vec<Item>) -> Index {
+    let projects: Vec<str> = []
+    let text: Vec<str> = []
+    let statuses: Vec<str> = []
+    for item in items {
+        if !statuses.contains(item.status) { statuses.push(item.status.clone()) }
+        if !projects.contains(item.project) { projects.push(item.project.clone()) }
+        text.push(std.text.lower("${item.title} ${item.project} ${item.r#ref} ${item.kind} ${item.status} ${status_text(item.status)} ${owner_text(item.owner)} ${item.body}"))
+    }
+    projects.sort()
+    Index { projects, statuses, text }
+}
+
+fn visible(items: Vec<Item>, idx: Index, filter: Filters) -> Vec<u64> {
+    let words = std.text.split_whitespace(std.text.lower(filter.query))
+    let rows: Vec<u64> = []
+    for i in 0..items.len() {
+        let item = items[i]
+        if filter.owner == 1 && item.owner == "agent" { continue }
+        if filter.owner == 2 && item.owner != "agent" { continue }
+        if filter.status > 0 && item.status != idx.statuses[filter.status.to_u64() - 1] { continue }
+        if filter.project > 0 && item.project != idx.projects[filter.project.to_u64() - 1] { continue }
+        let matches = for word in words {
+            if !idx.text[i].contains(word) { break false }
+        } else { true }
+        if matches { rows.push(i) }
+    }
+    rows
+}
+
+// Escape before introducing any markup. Board text cannot set Pango attributes.
+fn description(body: str) -> str {
+    if body.trim().is_empty() { return "No description." }
+    let out = ""
+    for line in body.trim().lines() {
+        let text = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        if text.starts_with("## ") {
+            out.push("<b>${text[3..text.len()]}</b>")
+        } else if text.starts_with("- ") {
+            out.push("•  ${text[2..text.len()]}")
+        } else {
+            out.push(text)
+        }
+        out.push("\n")
+    }
+    out.trim()
+}
+
+fn show(items: Vec<Item>, rows: Vec<u64>, selected: i32) needs { Gtk } {
+    if selected < 0 || selected.to_u64() >= rows.len() {
+        Gtk.show_details(0)
+        return
+    }
+    let item = items[rows[selected.to_u64()]]
+    Gtk.label(c"project", item.project)
+    Gtk.label(c"kind", kind_text(item.kind))
+    Gtk.label(c"title", item.title)
+    Gtk.label(c"owner", owner_text(item.owner))
+    Gtk.label(c"status", status_text(item.status))
+    Gtk.label(c"priority", "P${item.priority}")
+    Gtk.label(c"reference", item.r#ref)
+    Gtk.label(c"body", description(item.body))
+    Gtk.show_details(1)
+}
+
+fn run(board: Snapshot) -> u8 needs { Gtk, std.sys.Stdio } {
+    if Gtk.start() == 0 {
+        std.sys.Stdio.eprintln("Workbench could not open a graphical display.")
+        return 2
+    }
+    let idx = index_items(board.items)
+    for project in idx.projects { Gtk.option(2, project) }
+    for status in idx.statuses { Gtk.option(1, status_text(status)) }
+    let rows: Vec<u64> = []
+    let input = Vec.filled<u8>(1024, 0)
+    let event: i32 = 1
+    while event != 0 {
+        if event == 1 {
+            let n = Gtk.query(mut input)
+            let filter = Filters {
+                owner: Gtk.choices(0)
+                status: Gtk.choices(1)
+                project: Gtk.choices(2)
+                query: std.text.from_utf8(input.slice(0, n)) ?? ""
+            }
+            rows = visible(board.items, idx, filter)
+            Gtk.begin_rows()
+            for i in rows {
+                let item = board.items[i]
+                Gtk.row(item.title.replace("\n", " "), "${item.project}   ·   ${kind_text(item.kind)}", status_text(item.status))
+            }
+            Gtk.end_rows("${rows.len()} of ${board.items.len()}")
+        }
+        show(board.items, rows, Gtk.selected())
+        event = Gtk.next()
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("Usage: workbench-native <snapshot.json | ->")
+        return 2
+    }
+    let text = try {
+        if args[0] == "-" {
+            std.sys.Stdio.read_all_bytes(33554432)?.to_str()?
+        } else {
+            std.sys.Fs.read_text(args[0])?
+        }
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("Could not read the Workbench snapshot.")
+            return 2
+        }
+    }
+    let data = try { std.json.decode<Snapshot>(text)? } catch {
+        _ => {
+            std.sys.Stdio.eprintln("Invalid Workbench snapshot.")
+            return 2
+        }
+    }
+    provide { Gtk } { run(data) }
+}

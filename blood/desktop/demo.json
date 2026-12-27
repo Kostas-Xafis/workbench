@@ -1,0 +1,12 @@
+{
+  "items": [
+    {"id": 1, "ref": "a31r", "project": "workbench", "kind": "decision", "owner": "person", "priority": 1, "status": "waiting", "title": "Choose a time for the morning digest", "body": "The digest gathers overnight results into a single message before the workday starts.\n\n## Recommendation\n\nSend it at 08:30 on weekdays, in each reader’s local time. That leaves room for the overnight checks to finish.\n\n## What the digest includes\n\n- Finished tasks and checks that need attention\n- Decisions due today\n- Changes from each active project\n\nIf there’s nothing new, skip the message."},
+    {"id": 2, "ref": "q42v", "project": "library", "kind": "task", "owner": "agent", "priority": 2, "status": "doing", "title": "Index the new manuscripts", "body": "Update titles, authors and publication dates.\n\nInclude the new collection from Athens and verify the search term Θεσσαλονίκη."},
+    {"id": 3, "ref": "b9ac", "project": "workbench", "kind": "check", "owner": "person", "priority": 2, "status": "todo", "title": "Check the phone layout", "body": "Open the project list on your phone. The selected item should stay visible after rotation."},
+    {"id": 4, "ref": "j21w", "project": "studio", "kind": "review", "owner": "person", "priority": 2, "status": "waiting", "title": "Review the new cover artwork", "body": "Review the three proposed sketches for the spring collection."},
+    {"id": 5, "ref": "d0ps", "project": "library", "kind": "task", "owner": "agent", "priority": 3, "status": "todo", "title": "Group search results by collection", "body": "Keep the most recent additions near the top."},
+    {"id": 6, "ref": "h74d", "project": "workbench", "kind": "bug", "owner": "agent", "priority": 1, "status": "doing", "title": "Keep focus after a live update", "body": "An incoming update should preserve the current selection."},
+    {"id": 7, "ref": "g60s", "project": "studio", "kind": "setup", "owner": "person", "priority": 2, "status": "todo", "title": "Add the second display", "body": "Place it to the left of the main monitor."},
+    {"id": 8, "ref": "c0fd", "project": "workbench", "kind": "task", "owner": "agent", "priority": 3, "status": "todo", "title": "Document the keyboard shortcuts", "body": "Include search and navigation shortcuts."}
+  ]
+}

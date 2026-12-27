@@ -1,0 +1,4 @@
+#!/bin/sh
+# GTK's header directories vary by platform.
+set -eu
+exec "${DESKTOP_CC:-clang}" $(pkg-config --cflags gtk+-3.0) "$@"

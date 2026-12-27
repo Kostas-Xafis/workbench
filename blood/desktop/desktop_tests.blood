@@ -1,0 +1,28 @@
+namespace desktop
+
+test "multi-word search spans fields and keeps snapshot order" {
+    let board = std.json.decode<Snapshot>(r#"{"items":[
+        {"id":22,"ref":"eaf2","project":"archive","kind":"decision","status":"waiting","title":"Spring list","body":"Δοκιμή","owner":"person","priority":1},
+        {"id":11,"ref":"a900","project":"app","kind":"task","status":"doing","title":"Spring release","body":"Build","owner":"agent","priority":2},
+        {"id":10,"ref":"ea82","project":"archive","kind":"check","status":"doing","title":"Spring catalog","body":"δοκιμή","owner":"agent","priority":1}
+    ]}"#)?
+    let idx = index_items(board.items)
+    assert idx.projects.len() == 2
+    assert idx.projects[0] == "app"
+    assert idx.statuses.len() == 2
+    assert idx.statuses[0] == "waiting"
+    let results = visible(board.items, idx, Filters { query: " ΔΟΚΙΜΉ  spring " })
+    assert results.len() == 2
+    assert results[0] == 0
+    assert results[1] == 2
+    assert visible(board.items, idx, Filters { project: 2, status: 2, owner: 2 })[0] == 2
+    assert visible(board.items, idx, Filters { query: "a900" })[0] == 1
+    assert visible(board.items, idx, Filters { owner: 1, project: 1 }).is_empty()
+}
+
+test "empty snapshot and markup-like titles and bodies" {
+    let board = std.json.decode<Snapshot>(r#"{"items":[]}"#)?
+    assert visible(board.items, index_items(board.items), Filters {}).is_empty()
+    assert description("  ") == "No description."
+    assert description("## A & B\n- <span>sample</span>") == "<b>A &amp; B</b>\n•  &lt;span&gt;sample&lt;/span&gt;"
+}

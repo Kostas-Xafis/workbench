@@ -1,0 +1,12 @@
+Package {
+    name: "desktop"
+    entry: "desktop.main"
+    ffi: Ffi {
+        symbols: ["desk_*"]
+        linux: Link {
+            c_sources: ["gtk.c"]
+            c_flags: ["-std=c23"]
+            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "gio-2.0", "gdk_pixbuf-2.0"]
+        }
+    }
+}

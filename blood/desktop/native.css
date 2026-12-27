@@ -1,0 +1,28 @@
+window { background: #f6f5f2; color: #1d1c1a; font-size: 14px; }
+#top { padding: 14px 20px; border-bottom: 1px solid #e3e0da; }
+#brand { font-size: 20px; font-weight: bold; }
+#snapshot, #count, #reference, #empty, #project { font-size: 13px; color: #6f6b64; }
+button, entry { background: white; color: #1d1c1a; border: 1px solid #e3e0da; border-radius: 8px; box-shadow: none; text-shadow: none; min-height: 32px; }
+entry { padding: 3px 12px; }
+button:hover { background: #efede8; }
+button:focus, entry:focus { border-color: #3d5afe; }
+#left { background: white; border-right: 1px solid #e3e0da; }
+#tools { background: white; padding: 16px; border-bottom: 1px solid #e3e0da; }
+treeview.view { background: white; color: #1d1c1a; font-size: 13px; }
+treeview.view:hover { background: #f6f5f2; }
+treeview.view:selected { background: #e8ecff; color: #253ebd; outline: none; }
+#reader { padding: 36px 40px; background: white; }
+#kind, #status { font-size: 13px; font-weight: bold; color: #3d5afe; }
+#kind { border-radius: 4px; background: #e8ecff; padding: 4px 8px; }
+#title { font-weight: bold; font-size: 24px; margin: 20px 0 16px; }
+#meta { padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid #e3e0da; font-size: 13px; color: #6f6b64; }
+#body { font-size: 16px; }
+#bottom { color: #6f6b64; font-size: 12px; padding: 10px 20px; border-top: 1px solid #e3e0da; }
+window.dark { background: #151514; color: #ecebe8; }
+.dark #snapshot, .dark #count, .dark #reference, .dark #empty, .dark #project, .dark #meta, .dark #bottom { color: #bdb9b2; }
+.dark #top, .dark #left, .dark #tools, .dark #meta, .dark #bottom { border-color: #33322f; }
+.dark button, .dark entry, .dark #tools, .dark #left, .dark #reader, .dark treeview.view { background: #1f1f1d; color: #ecebe8; border-color: #33322f; }
+.dark button:hover, .dark treeview.view:hover { background: #2a2a27; }
+.dark button:focus, .dark entry:focus { border-color: #8c9eff; }
+.dark #kind, .dark treeview.view:selected { background: #23284a; color: #acb8ff; }
+.dark #status { color: #8c9eff; }
