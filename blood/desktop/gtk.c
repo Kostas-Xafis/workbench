@@ -6,13 +6,17 @@
 static void nav_init(void);
 static gboolean nav_can_close(void);
 static void nav_select(const char *key);
-static void nav_agent_count(int count);
+static void nav_agent_count(json_object *data);
+static gboolean nav_in_group(const char *slug);
+static gboolean nav_scoped(void);
+static const char *nav_group_id(void);
 
 static const unsigned char icon[] = {
 #embed "../../ui/icon.svg"
 };
 static const char css[] = {
 #embed "native.css" suffix(,)
+#embed "warnings.css" suffix(,)
 #embed "inbox-view.css" suffix(,)
 #embed "agents-view.css" suffix(,)
 #embed "project-view.css" suffix(,)

@@ -109,6 +109,7 @@ static void queue_candidates(json_object *info) {
     queue_ui.count = 0;
     for (size_t i = 0; i < ed_count(queue_ui.next) && queue_ui.count < limit; i++) {
         json_object *item = ed_at(queue_ui.next, i);
+        if (!nav_in_group(strfield(item,"project"))) continue;
         gboolean found = FALSE;
         for (size_t j = 0; j < ed_count(folders); j++)
             if (ed_is(item, "project", json_object_get_string(ed_at(folders, j)))) found = TRUE;
@@ -195,7 +196,7 @@ static void queue_reply(const char *tag, gboolean ok, json_object *data, const c
 static void queue_open(const char *slug) {
     if (queue_ui.dialog) return;
     queue_ui.slug = slug;
-    g_autofree char *title = slug ? g_strdup_printf("Next up · %s", slug) : g_strdup("Start next · All projects");
+    g_autofree char *title = slug ? g_strdup_printf("Next up · %s", slug) : g_strdup(nav_scoped() ? "Start next · Selected group" : "Start next · All projects");
     GtkWidget *box;
     queue_ui.dialog = ed_dialog(title, NULL, &box);
     gtk_window_set_transient_for(GTK_WINDOW(queue_ui.dialog), GTK_WINDOW(proj.dialog ? proj.dialog : window));

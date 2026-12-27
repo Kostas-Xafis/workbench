@@ -42,6 +42,17 @@ async function answer(response: Response) {
 	return value;
 }
 
+// Enforce the limit while reading, including responses without Content-Length.
+async function imageData(body: ReadableStream<Uint8Array>, limit: number) {
+	const parts: Uint8Array[] = [];
+	let bytes = 0;
+	for await (const part of body) {
+		if ((bytes += part.length) > limit) throw new Error("Image too large.");
+		parts.push(part);
+	}
+	return Buffer.concat(parts).toString("base64");
+}
+
 export class NativeSession {
 	private readonly db: string;
 	private readonly local: string;
@@ -57,8 +68,10 @@ export class NativeSession {
 	private loading?: Promise<void>;
 	private again = false;
 	private items?: Rows;
+	private history?: import("./native-agents").ProjectHistory;
 	private projects?: Rows;
 	private goals?: Rows;
+	private orgs?: Rows;
 	private person?: string;
 	private status = "";
 	private wake = "";
@@ -205,13 +218,27 @@ export class NativeSession {
 		this.send({ type: "status", message });
 	}
 
+	private async agents(path: string, badge: boolean) {
+		const { desktopAgents } = await import("./native-agents");
+		const since = new URL(path, this.local).searchParams.get("since");
+		const day = "/api/today" + (since ? "?since=" + encodeURIComponent(since) : "");
+		const [runs, today, repos] = await Promise.all([
+			this.request("/api/runs").then(answer),
+			badge ? undefined : this.request(day).then(answer),
+			badge ? [] : this.request("/api/git").then(answer).catch(() => []),
+		]);
+		return desktopAgents((this.items?.rows ?? []) as Item[], (this.projects?.rows ?? []) as Project[], runs, today, repos);
+	}
+
 	private async load() {
 		try {
 			await this.connect();
 			if (this.timer && !this.socket) this.listen();
-			const [items, projects, goals, devices] = await Promise.all([
+			const [items, projects, goals, orgs, devices] = await Promise.all([
 				this.rows("/api/items?bodies=open", this.items), this.rows("/api/projects", this.projects),
 				this.rows("/api/goals", this.goals),
+				// Boards predating organizations still work. Keep the last groups on a transient error.
+				this.rows("/api/orgs", this.orgs).catch(() => this.orgs),
 				this.request("/api/devices").then(answer),
 			]);
 			const person = devices?.you?.person;
@@ -220,15 +247,16 @@ export class NativeSession {
 			const people = (devices.people ?? []).map(({ id, name }: { id: string; name: string }) => ({ id, name }));
 			const member = devices.you.owner === false;
 			const names = JSON.stringify([people, member]);
-			if (items !== this.items || projects !== this.projects || goals !== this.goals || person !== this.person
+			if (items !== this.items || projects !== this.projects || goals !== this.goals || orgs !== this.orgs || person !== this.person
 				|| this.people !== names || (this.wake && this.wake <= sqlTime(new Date()))) {
 				const view = desktopItems(items.rows as Item[], projects.rows as Project[], person);
-				this.send({ type: "board", items: view.items, projects: projects.rows, goals: goals.rows, cloud: !!this.cloud, person, people, ...(member ? { member } : {}) });
+				this.send({ type: "board", items: view.items, projects: projects.rows, goals: goals.rows, orgs: orgs?.rows ?? [], cloud: !!this.cloud, person, people, ...(member ? { member } : {}) });
 				this.people = names;
 				this.wake = view.wake;
 				this.items = items;
 				this.projects = projects;
 				this.goals = goals;
+				this.orgs = orgs;
 				this.person = person;
 			}
 			this.setStatus("");
@@ -287,26 +315,31 @@ export class NativeSession {
 			}
 			await this.connect();
 			let data: unknown;
-			if (msg.op === "logo" && msg.tag.startsWith("nav:logo:") && typeof msg.slug === "string"
+			if (msg.op === "history" && /^project:\d+:done$/.test(msg.tag) && typeof msg.slug === "string"
+				&& Number.isSafeInteger(msg.limit) && Number(msg.limit) > 0
+				&& this.projects?.rows.some(p => (p as Project).slug === msg.slug)) {
+				const { ProjectHistory } = await import("./native-agents");
+				this.history ??= new ProjectHistory();
+				data = await this.history.load((this.items?.rows ?? []) as Item[], msg.slug, Number(msg.limit), path => this.request(path).then(answer));
+			} else if (msg.op === "logo" && msg.tag.startsWith("nav:logo:") && typeof msg.slug === "string"
 				&& this.projects?.rows.some(p => (p as Project).slug === msg.slug)) {
 				const res = await this.request("/api/projects/" + encodeURIComponent(msg.slug) + "/logo");
 				if (!res.ok || !res.body || !res.headers.get("content-type")?.startsWith("image/")) {
 					await res.body?.cancel();
 					data = null;
 				} else {
-					const parts: Uint8Array[] = [];
-					let bytes = 0;
-					for await (const part of res.body) {
-						if ((bytes += part.length) > 2 * 1024 * 1024) throw new Error("Project image too large.");
-						parts.push(part);
-					}
-					data = Buffer.concat(parts).toString("base64");
+					data = await imageData(res.body, 2 * 1024 * 1024);
 				}
 			} else if (msg.op === "image" && Number.isSafeInteger(msg.id) && Number(msg.id) > 0) {
 				const res = await this.request(`/api/images/${msg.id}`);
 				if (!res.ok) await answer(res);
-				if (!res.headers.get("content-type")?.startsWith("image/")) throw new Error("Invalid board image.");
-				data = Buffer.from(await res.arrayBuffer()).toString("base64");
+				if (!res.body || !res.headers.get("content-type")?.startsWith("image/")) {
+					await res.body?.cancel();
+					throw new Error("Invalid board image.");
+				}
+				data = msg.tag.startsWith("nav:preview:")
+					? await imageData(res.body, 20 * 1024 * 1024)
+					: Buffer.from(await res.arrayBuffer()).toString("base64");
 			} else if (msg.op === "download" && msg.tag.startsWith("settings:")) {
 				if (typeof msg.path !== "string" || !/^\/api\/data\/(export|backups\/workbench-\d{4}-\d{2}-\d{2}-\d{6}\.db)$/.test(msg.path)
 					|| typeof msg.destination !== "string" || !isAbsolute(msg.destination)) throw new Error("Invalid export location.");
@@ -343,7 +376,13 @@ export class NativeSession {
 						return;
 					}
 				}
-				data = await answer(response);
+				try {
+					data = await answer(response);
+				} catch (error) {
+					if (![400, 500].includes(response.status) || msg.method !== "GET" || msg.path.split("?")[0] !== "/api/agents"
+						|| !/too many SQL variables/i.test(this.message(error))) throw error;
+					data = await this.agents(msg.path, msg.tag === "nav:running");
+				}
 			} else throw new Error("Invalid board command.");
 			this.send({ ...reply, ok: true, data, error: "" });
 			if (msg.op === "api" && msg.method !== "GET") await this.refresh();
@@ -383,6 +422,9 @@ async function main() {
 		});
 		void child.exited.then(() => session?.close());
 		let started = false;
+		// Project history can involve several independent requests. Serialize pages
+		// separately so a slow page never holds up a decision or a navigation action.
+		let history = Promise.resolve();
 		const decoder = new TextDecoder();
 		let pending = "";
 		for await (const chunk of child.stdout) {
@@ -396,9 +438,10 @@ async function main() {
 					started = true;
 					void session.start();
 				} else if (started) {
-					// The rail serializes logo reads. Slow project folders must never
-					// delay decisions, settings, or opening the selected item.
-					if (msg.op === "logo" || msg.tag === "nav:running") void session.dispatch(msg);
+					// The views bound their background reads. Don't block user actions on previews or badges.
+					if (msg.op === "logo" || msg.tag === "nav:running" || msg.tag === "nav:jobs" || msg.tag === "nav:trackers"
+						|| (msg.op === "image" && msg.tag?.startsWith("nav:preview:"))) void session.dispatch(msg);
+					else if (msg.op === "history") history = history.then(() => session!.dispatch(msg));
 					else await session.dispatch(msg);
 				}
 			}

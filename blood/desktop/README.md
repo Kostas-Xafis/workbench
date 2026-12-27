@@ -13,7 +13,7 @@ bun run build:native:full      # build a movable directory with Bun included
 ./dist/workbench-native-linux-x64/workbench
 ```
 
-The example shows x86-64. Keep the entire architecture-specific directory together. The packaged launcher and local server share one executable and run in separate processes. The computer needs the runtime libraries listed above. The package needs neither the source checkout nor a separate Bun or Blood installation.
+The example shows x86-64. To package another copy while an earlier build is running, use `WB_NATIVE_DIST=dist/parity bun run build:native:full`. That places the new directory inside `dist/parity`. Keep the entire architecture-specific directory together. The packaged launcher and local server share one executable and run in separate processes. The computer needs the runtime libraries listed above. The package needs neither the source checkout nor a separate Bun or Blood installation.
 
 To add **Workbench Native** to the applications menu, run `./workbench --launcher` inside the package or `bun run desktop:launcher` from the checkout. This opts into the native window for `wb open` on Linux with gtk-launch. Append `--start-on-login` to also start at login, `--stop-on-login` to disable autostart, or `--remove` to remove both shortcuts. Run the command again after moving the folder. The other desktop shortcuts are separate.
 
@@ -49,7 +49,13 @@ In **Inbox**, switch between Decide, Do and Review. Read a brief, answer a decis
 
 Jobs, Catch up, Reports, Links, Trackers, Permissions, Settings, Usage and Analytics open in the main window. The dashboards filter by date range, project and metric. The vault, item editor and detailed operations use native dialogs. The report reader offers version selection, interactive board data and saved state. Sharing is available on a local board.
 
-Some interactions differ from the web board. Catch up steps through items one at a time. Finished agent cards show image counts and the item opens its pictures. Inbox actions use buttons or keyboard shortcuts. In a project’s Pages tab, use the arrows next to a group to change its position.
+The sidebar groups projects by organization. When there are multiple groups, the selector narrows the Inbox, work summaries, job and agent counts, tracker warnings and Catch up. Group choices and folded sections are saved per board. Links and direct searches can still open items in other visible projects. The server controls which projects you can access.
+
+In **Inbox**, drag a row left to defer until tomorrow. Drag right to accept a recommendation or acknowledge a review or notice. Release after the preview changes color. Use **B** for the full brief, **O** to write, **Enter** to send and **Shift Enter** for a new line. Drafts remain in memory while switching items. **Undo answer** is available briefly after answering a decision.
+
+**Catch up** starts with a gallery for longer walks. Use **Left / Right** to step through the work, **Up / Down** to cycle pictures and **Z** to enlarge one. **Esc** returns to Inbox. Leaving early preserves your place. Finishing the walk marks work seen up to the snapshot date. The app asks before also marking hidden projects seen. Select a thumbnail in Agents or a project's Done tab to browse its pictures. Previews load as they enter the viewport, with a 16 MiB cache for scaled pictures.
+
+If the board exceeds its SQL parameter limit while assembling Agents, the desktop combines the existing item, run, repository and recent completion feeds. This view labels its limitations and keeps automatic merge actions disabled until the board supplies its normal checks. Project history loads in pages of 20. In Pages, use the arrows next to a group to change its position.
 
 The vault uses the existing board format. The desktop asks for the password again for sensitive actions. Agent requests still go through the computer’s separate vault consent dialog. Board exports and backup downloads require a new destination file and are private to the current user.
 
@@ -71,4 +77,4 @@ bun run test:native-vault
 WB_TEST_NATIVE_REPORT_READER=1 dbus-run-session -- xvfb-run -a bun test test/native-reports.test.ts
 ```
 
-The UI check exercises an inbox decision, navigation to Agents and back, search, live board replacement while editing, rejected saves, retry, selection and exit. The vault check uses a disposable board and checks interoperability with WebCrypto. The optional reader test opens a real report, saves state and follows an item link.
+The UI checks exercise inline replies, Inbox swipe thresholds, navigation to Agents and back, search, live board replacement while editing, rejected saves, retries, organization membership changes, group counts, tracker warnings and scoped galleries. The vault check uses a disposable board and checks interoperability with WebCrypto. The optional reader test opens a real report, saves state and follows an item link.

@@ -41,7 +41,7 @@ button.suggested-action:hover, button#primary:hover { background: #2f49de; }
 #section-title { font-size: 11px; font-weight: bold; color: #77726c; letter-spacing: 1px; }
 #nav-footer { border-top: 1px solid #dedbd4; padding-top: 8px; }
 #place, #nav-icon, #top button:not(.suggested-action) {
-    border: 1px solid transparent; background: transparent; padding: 0 8px; min-height: 34px;
+    border: 1px solid transparent; background: transparent; padding: 0 8px; min-height: 31px;
     box-shadow: none; font-size: 13px; font-weight: normal;
 }
 #nav-icon, #top button:not(.suggested-action) { padding: 0 5px; min-width: 20px; min-height: 28px; }

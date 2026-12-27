@@ -1,6 +1,7 @@
 // The Agents page holds one server snapshot. Limit widgets, not results, and
 // avoid rebuilding the page on an unchanged poll (preserves keyboard focus).
 #pragma once
+#include "preview.h"
 #define AV_GET(o,k) json_object_object_get((o),(k))
 enum { AV_RUNNING, AV_READY, AV_STUCK, AV_LOST, AV_FINISHED, AV_WAITS, AV_N };
 static const char *av_keys[] = {"running","ready","stuck","lost","finished","waits_on_you"};
@@ -12,7 +13,20 @@ static struct {
     gboolean active, loading, confirming, busy, filtering, offline, member;
     GSList *timers;
     GQueue writes;
+    GHashTable *ready;
 } av;
+// Reuse the sidebar count response for Catch up's merge link. Keep IDs only.
+static void av_record_ready(json_object *data) {
+    if (!av.ready) av.ready=g_hash_table_new(g_direct_hash,g_direct_equal);
+    g_hash_table_remove_all(av.ready);
+    json_object *rows=AV_GET(data,"ready");
+    for (size_t n=0;n<ed_count(rows);n++) {
+        json_object *row=ed_at(rows,n), *also=AV_GET(row,"also");
+        g_hash_table_add(av.ready,GINT_TO_POINTER(intfield(AV_GET(row,"item"),"id")));
+        for (size_t k=0;k<ed_count(also);k++)
+            g_hash_table_add(av.ready,GINT_TO_POINTER(intfield(ed_at(also,k),"id")));
+    }
+}
 static void av_draw(void);
 static void av_load(void);
 static void av_clear(GtkWidget *box) {
@@ -44,7 +58,8 @@ static const char *av_name(json_object *item) {
 }
 static gboolean av_matches(json_object *row) {
     const char *slug = gtk_combo_box_get_active_id(GTK_COMBO_BOX(av.project));
-    return !slug || !*slug || ed_is(AV_GET(row,"item"),"project",slug);
+    const char *project = strfield(AV_GET(row,"item"),"project");
+    return slug && *slug ? !strcmp(project,slug) : nav_in_group(project);
 }
 static gboolean av_clean(json_object *row) {
     return av_matches(row) && intfield(AV_GET(row,"diff"),"clean") && intfield(AV_GET(row,"land"),"allowed");
@@ -182,21 +197,20 @@ static char *av_time(const char *stamp, gboolean elapsed) {
 }
 static void av_finished(GtkWidget *box, json_object *row) {
     json_object *item = AV_GET(row,"item");
-    GtkWidget *line = av_link(box,item,"av-logline");
+    GtkWidget *entry = group(box,"av-finished",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
+    GtkWidget *line = av_link(entry,item,"av-logline");
+    gtk_box_set_child_packing(GTK_BOX(entry),gtk_widget_get_parent(line),TRUE,TRUE,0,GTK_PACK_START);
     g_autofree char *when = av_time(strfield(row,"done_at"),FALSE);
     gtk_widget_set_size_request(av_text(line,"av-meta",when,1,FALSE),90,-1);
     gtk_widget_set_size_request(av_text(line,"av-meta",av_name(item),1,FALSE),95,-1);
     GtkWidget *words = group(line,"av-words",GTK_ORIENTATION_VERTICAL,3,TRUE);
     av_text(words,"av-title",strfield(item,"title"),2,FALSE);
     if (*strfield(row,"outcome")) av_text(words,"av-meta",strfield(row,"outcome"),2,FALSE);
-    int pics = ed_count(AV_GET(row,"pics"));
-    if (pics) {
-        g_autofree char *n = g_strdup_printf("%d image%s",pics,pics == 1 ? "" : "s");
-        av_text(line,"av-meta",n,1,FALSE);
-    }
+    json_object *pics = AV_GET(row,"pics");
+    if (ed_count(pics)) pack(entry,preview_thumb(pics),FALSE);
     if (AV_GET(row,"merged") || *strfield(row,"branch")) {
         gboolean merged = intfield(row,"merged");
-        GtkWidget *state = av_text(line,merged ? "av-done" : "av-meta",merged ? "Merged" : AV_GET(row,"merged") ? "Not merged" : "Unknown",1,FALSE);
+        GtkWidget *state = av_text(entry,merged ? "av-done" : "av-meta",merged ? "Merged" : AV_GET(row,"merged") ? "Not merged" : "Unknown",1,FALSE);
         gtk_widget_set_valign(state,GTK_ALIGN_CENTER);
     }
 }
@@ -433,12 +447,15 @@ static void agents_view_project(const char *slug) {
     av.member = intfield(board_data,"member");
     for (size_t i = 0; i < ed_count(projects); ++i) {
         json_object *p = ed_at(projects,i);
-        if (!*strfield(p,"archived_at")) gtk_combo_box_text_append(list,strfield(p,"slug"),strfield(p,"name"));
+        const char *name = strfield(p,"slug");
+        if (!*strfield(p,"archived_at") && (nav_in_group(name) || !g_strcmp0(name,slug)))
+            gtk_combo_box_text_append(list,name,strfield(p,"name"));
     }
     GtkComboBox *combo = GTK_COMBO_BOX(list);
     if (!slug || !gtk_combo_box_set_active_id(combo,slug)) gtk_combo_box_set_active(combo,0);
     av.filtering = FALSE;
     av_filter(combo,NULL);
+    if (av.data) nav_agent_count(av.data);
 }
 static void agents_view_update(void) {
     if (!av.active || (av.member == intfield(board_data,"member") &&
@@ -505,7 +522,7 @@ static void agents_view_reply(const char *tag, gboolean ok, json_object *data, c
         return;
     }
     if (av.offline) { av_info(""); av.offline = FALSE; }
-    nav_agent_count(ed_count(AV_GET(data,"running")));
+    nav_agent_count(data);
     if (av.data && json_object_equal(data,av.data)) return;
     json_object_put(av.data);
     av.data = json_object_get(data);

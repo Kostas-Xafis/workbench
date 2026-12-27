@@ -26,8 +26,11 @@ static void pj_load_tab(void) {
         pj_fetch("links","/api/links");
         pj_fetch("sources","/api/sources");
     } else if (pj.tab == PJ_DONE) {
-        g_autofree char *path = g_strdup_printf("/api/today?project=%s&since=2000-01-01",pj.slug);
-        pj_fetch("done",path);
+        g_autofree char *tag = g_strdup_printf("project:%u:done",pj.serial);
+        json_object *msg = json_object_new_object();
+        ed_set(msg,"slug",pj.slug);
+        json_object_object_add(msg,"limit",json_object_new_int(pj.limit));
+        send_request("history",tag,msg);
     }
 }
 static void pj_clear(GtkWidget *box) {
@@ -69,7 +72,7 @@ static void pj_manage(GtkWidget *b,gpointer what) {
     projects_open(what);
     if (!strcmp(what,"rulings")) pj_fetch("rulings","/api/rulings");
 }
-static void pj_inbox(void) { nav_work(pj.slug,2); }
+static void pj_inbox(void) { inbox_view_project(pj.slug); }
 static void pj_agents(void) { nav_agents(pj.slug); }
 static void pj_open(GtkWidget *b,gpointer id) { reveal_item(GPOINTER_TO_INT(id)); }
 static void pj_track(GtkWidget *b,gpointer t) { tracker_show(t); }
@@ -300,7 +303,7 @@ static void pj_item(GtkWidget *list,json_object *item,int lane) {
     else if (lane==3) pj_button(row,"pj-small","Make it a task",G_CALLBACK(pj_task),item);
     else if (lane==4) {
         g_autofree char *date = g_strndup(strfield(item,"done_at"),10);
-        if (ed_count(PJ(item,"pics"))) pack(row,gtk_image_new_from_icon_name("image-x-generic-symbolic",GTK_ICON_SIZE_MENU),FALSE);
+        if (ed_count(PJ(item,"pics"))) pack(row,preview_thumb(PJ(item,"pics")),FALSE);
         pj_label(row,"pj-muted",date,FALSE);
     } else if (intfield(item,"alive")) pj_label(row,"pj-live","●   Running",FALSE);
 }
@@ -546,7 +549,12 @@ static void pj_tabs(void) {
         gtk_widget_set_name(pj.tabs[i],pj.tab==i ? "pj-tab-on" : "pj-tab");
     }
 }
-static void pj_older(void) { pj.limit += 20; pj_draw(); }
+static void pj_older(GtkButton *button,gpointer unused) {
+    gtk_widget_set_sensitive(GTK_WIDGET(button),FALSE);
+    gtk_button_set_label(button,"Loading…");
+    pj.limit = ed_count(PJ(PJ(pj.extra,"done"),"done")) + 20;
+    pj_load_tab();
+}
 static void pj_draw(void) {
     pj_tabs();
     gtk_widget_set_visible(pj.compose,pj.tab==PJ_WORK);
@@ -568,7 +576,11 @@ static void pj_draw(void) {
         GtkWidget *list = group(pj.body,"pj-list",GTK_ORIENTATION_VERTICAL,0,FALSE);
         if (!ed_count(items)) pj_label(list,"pj-empty",items ? "No completed agent work yet." : "Loading…",FALSE);
         for (size_t i=0;i<MIN(pj.limit,ed_count(items));i++) pj_item(list,ed_at(items,i),4);
-        if (pj.limit<ed_count(items)) pj_button(pj.body,"pj-ghost","Show more",G_CALLBACK(pj_older),NULL);
+        int left = intfield(PJ(pj.extra,"done"),"total") - (int)ed_count(items);
+        if (left>0) {
+            g_autofree char *more = g_strdup_printf("Show %d more  ·  %d older",MIN(20,left),left);
+            pj_button(pj.body,"pj-ghost",more,G_CALLBACK(pj_older),NULL);
+        }
     }
     gtk_widget_show_all(pj.body);
 }
@@ -705,6 +717,7 @@ static void project_view_reply(const char *tag,gboolean ok,json_object *data,con
     if (!ok) {
         if (g_str_has_prefix(key,"wait") || !strcmp(key,"sources")) return;
         feedback(error);
+        if (!strcmp(key,"done") && pj.tab==PJ_DONE && PJ(pj.extra,key)) pj_draw();
         if (!PJ(pj.extra,key) && (!strcmp(key,"done") || !strcmp(key,"reports") || !strcmp(key,"links") || !strcmp(key,"rulings"))) {
             if (!strcmp(key,"done")) {
                 json_object *empty=json_object_new_object();

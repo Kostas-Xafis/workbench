@@ -154,8 +154,11 @@ static void metric_add(gboolean feed) {
     GtkWidget *box, *d = ed_dialog(feed ? "Connect traffic" : "Record project metrics","Save",&box);
     GtkWidget *p = metric_select(box,"Project",(const char*[]){NULL});
     json_object *projects = FIELD(board_data,"projects");
-    for (size_t n = 0; n < ed_count(projects); ++n)
-        metric_option(p,strfield(ed_at(projects,n),"slug"),strfield(ed_at(projects,n),"name"));
+    for (size_t n = 0; n < ed_count(projects); ++n) {
+        json_object *project = ed_at(projects,n);
+        if (nav_in_group(strfield(project,"slug")))
+            metric_option(p,strfield(project,"slug"),strfield(project,"name"));
+    }
     gtk_combo_box_set_active(GTK_COMBO_BOX(p),0);
     const char *keys[] = {"date","visits","signups","users","paying","trials","revenue","currency"};
     const char *traffic[] = {"account","host","token"};
@@ -235,6 +238,7 @@ static void metrics_show(int view,json_object *data) {
     json_object *projects = FIELD(m->usage ? data : board_data,"projects");
     for (size_t i = 0; i < ed_count(projects); i++) {
         json_object *p = ed_at(projects,i);
+        if (!m->usage && !nav_in_group(strfield(p,"slug"))) continue;
         g_autofree char *index = g_strdup_printf("%zu",i);
         metric_option(m->project,m->usage ? index : strfield(p,"slug"),strfield(p,"name"));
     }

@@ -1,14 +1,15 @@
 /** Produce a movable Linux directory. Signing is explicit, never generated on an end user's machine. */
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { version } from "../package.json";
 import { artifacts, platform } from "./native-update";
 
-const out = join(import.meta.dir, "../dist", "workbench-native-" + platform);
+const build = join(import.meta.dir, "../dist");
+const out = resolve(process.env.WB_NATIVE_DIST || build, "workbench-native-" + platform);
 await mkdir(out, { recursive: true });
 for (const name of ["native.json", "publisher.pem"]) await rm(join(out, name), { force: true });
-for (const name of ["workbench-native", "workbench-report"]) await copyFile(join(out, "..", name), join(out, name));
+for (const name of ["workbench-native", "workbench-report"]) await copyFile(join(build, name), join(out, name));
 await copyFile(join(import.meta.dir, "../ui/icon.svg"), join(out, "icon.svg"));
 const proc = Bun.spawn([process.execPath, "build", "--compile", "--minify", "scripts/native-session.ts", "--outfile", join(out, "workbench")], {
 	cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit",

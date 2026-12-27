@@ -104,6 +104,7 @@ test("a paired session keeps device scope, handles images, coalesces refresh and
 			}
 			if (url.pathname === "/api/devices") return Response.json({ you: { person: "member", owner: false }, pairing: { code: "private" } });
 			if (url.pathname === "/api/goals") return Response.json([]);
+			if (url.pathname === "/api/orgs") return Response.json([{ slug: "team", name: "Team" }]);
 			if (url.pathname === "/api/projects") return Response.json([{ slug: "visible" }]);
 			if (url.pathname === "/api/images/5" || url.pathname === "/api/projects/visible/logo") return new Response("abc", { headers: { "content-type": "image/png" } });
 			if (url.pathname === "/api/redirect") return Response.redirect(url.origin + "/api/unexpected");
@@ -121,7 +122,7 @@ test("a paired session keeps device scope, handles images, coalesces refresh and
 		expect(reads).toBe(2);
 		expect(conditional).toBe(1);
 		expect(out).toEqual([{ type: "board", items: [{ id: 2, title: "Εργασία", owner: "agent", deferred: false, mine: false }],
-			projects: [{ slug: "visible" }], goals: [], people: [], cloud: true, person: "member", member: true }]);
+			projects: [{ slug: "visible" }], goals: [], orgs: [{ slug: "team", name: "Team" }], people: [], cloud: true, person: "member", member: true }]);
 		await session.dispatch({ op: "logo", slug: "visible", tag: "nav:logo:1" });
 		expect(out.at(-1)).toMatchObject({ ok: true, data: "YWJj" });
 		await session.dispatch({ op: "logo", slug: "private", tag: "nav:logo:2" });
@@ -266,4 +267,102 @@ test("a run conflict offers eligible computers without starting or retrying auto
 		session.close();
 		server.stop(true);
 	}
+});
+
+test("large-board Agents falls back only on the aggregate query limit, with no inferred merge privileges", async () => {
+	const path = join(folder(), "board.db");
+	const calls: string[] = [];
+	const at = new Date().toISOString().slice(0, 19).replace("T", " ");
+	const example = { project: "visible", owner: "agent", status: "done", branch: "feature", done_at: at };
+	const items = [
+		{ ...example, id: 1, title: "Complete", body: "private details" },
+		{ ...example, id: 2, title: "Same branch" },
+		{ ...example, id: 3, status: "doing", branch: "", alive: true },
+		{ ...example, id: 4, status: "doing", branch: "", project: "retired", alive: true },
+		{ ...example, id: 5, status: "doing", branch: "", stale: { why: "stalled", since: at } },
+	];
+	let fail = "too many SQL variables at offset 644: SQLITE_ERROR";
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch(req) {
+			const u = new URL(req.url);
+			calls.push(u.pathname + u.search);
+			if (req.method !== "GET") return new Response(null, { status: 405 });
+			switch (u.pathname) {
+				case "/api/ping": return Response.json({ app: "workbench", db: path });
+				case "/api/items": return Response.json(items);
+				case "/api/projects": return Response.json([{ slug: "visible" }, { slug: "retired", archived_at: at }]);
+				case "/api/devices": return Response.json({ you: { person: "tester" } });
+				case "/api/agents": return Response.json({ error: fail }, { status: 400 });
+				case "/api/git": return Response.json([{ project: "visible", ok: true, base: "main", unmerged: [{ name: "feature" }], worktrees: [] }]);
+				case "/api/today": return Response.json({ since: at, done: [{ id: 1, outcome: "Ready", pics: [{ id: 9 }] }] });
+				case "/api/runs": return Response.json({ active: [{ id: 8, item_id: 3 }], runs: [] });
+				case "/api/images/9": return new Response("abc", { headers: { "content-type": "image/png" } });
+				case "/api/images/10": return new Response(new Uint8Array(20 * 1024 * 1024 + 1), { headers: { "content-type": "image/png" } });
+				default: return Response.json([]);
+			}
+		},
+	});
+	const out: Message[] = [];
+	const session = new NativeSession(msg => out.push(msg), { WB_APP_DB: path, WB_APP_URL: server.url.origin });
+	const list = { op: "api", method: "GET", path: "/api/agents?project=*&since=2026-01-01" };
+	try {
+		await session.refresh();
+		await session.dispatch({ ...list, tag: "nav:running" });
+		expect(calls).not.toContain("/api/git");
+		expect(out.at(-1)).toMatchObject({ ok: true, data: { running: [{ item: { id: 3 }, run: { id: 8 } }], stuck: [{ item: { id: 5 } }] } });
+		await session.dispatch({ ...list, tag: "agents:list:1" });
+		expect(calls).toContain("/api/today?since=2026-01-01");
+		expect(out.at(-1)).toMatchObject({ ok: true, data: {
+			ready: [{ item: { id: 1 }, also: [{ id: 2 }] }], finished: [{ item: { id: 1 }, pics: [{ id: 9 }], merged: false }],
+		} });
+		expect(JSON.stringify(out.at(-1))).not.toContain("private details");
+		expect(JSON.stringify(out.at(-1))).not.toContain('"allowed":true');
+		fail = "invalid request";
+		calls.length = 0;
+		await session.dispatch({ ...list, tag: "agents:list:2" });
+		expect(out.at(-1)).toMatchObject({ ok: false, error: fail });
+		expect(calls).not.toContain("/api/runs");
+		await session.dispatch({ op: "image", id: 9, tag: "nav:preview:1" });
+		expect(out.at(-1)).toMatchObject({ ok: true, data: "YWJj" });
+		await session.dispatch({ op: "image", id: 10, tag: "nav:preview:2" });
+		expect(out.at(-1)).toMatchObject({ ok: false, error: "Image too large." });
+	} finally {
+		session.close();
+		server.stop(true);
+	}
+});
+
+test("project history requests a date window and loads older summaries only as needed", async () => {
+	const { ProjectHistory } = await import("../scripts/native-agents");
+	const history = new ProjectHistory();
+	const items = Array.from({ length: 296 }, (_, n) => ({
+		id: n + 1, project: "visible", owner: "agent", status: "done", updated_at: "first", branch: "",
+		done_at: new Date(Date.UTC(2026, 11, 26, 0, -n)).toISOString().slice(0, 19).replace("T", " "),
+	})) as Item[];
+	const calls: string[] = [];
+	async function read(path: string) {
+		calls.push(path);
+		if (path.startsWith("/api/today?")) {
+			const since = new URL(path, "http://localhost").searchParams.get("since")!;
+			const done = items.filter(i => i.done_at! >= since);
+			if (done.length > 100) throw new Error("too many SQL variables");
+			return { done: done.map(i => ({ id: i.id, outcome: "Complete", pics: [] })) };
+		}
+		const id = Number(path.split("/").pop());
+		return { ...items[id - 1], notes: [], images: [{ id: 8 }] };
+	}
+	const first = await history.load(items, "visible", 20, read);
+	expect(first.total).toBe(296);
+	expect(first.done.map(d => d.id)).toEqual(items.slice(0, 20).map(i => i.id));
+	expect(calls).toHaveLength(1);
+	const more = await history.load(items, "visible", 80, read);
+	expect(more.done.at(-1)).toMatchObject({ id: 80, pics: [{ id: 8 }] });
+	expect(calls.filter(p => p.startsWith("/api/items/"))).toHaveLength(20);
+	calls.length = 0;
+	await history.load(items, "visible", 80, read);
+	expect(calls).toHaveLength(1);
+	items[75].updated_at = "second";
+	await history.load(items, "visible", 80, read);
+	expect(calls.at(-1)).toBe("/api/items/76");
 });

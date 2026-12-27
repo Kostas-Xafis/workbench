@@ -48,3 +48,20 @@
 .dark #ib-rec { border-color: #b794f6; }
 .dark #ib-recommended { color: #b794f6; }
 .dark #ib-quick #ib-link { color: #8c9eff; }
+#ib-view #ib-strip { padding: 8px; border-radius: 9px; }
+#ib-summary { padding: 0 4px; }
+#ib-agent { font-size: 13px; }
+#ib-composer { padding: 10px; border: 1px solid #e3e0da; border-radius: 10px; }
+#ib-composer scrolledwindow { border: 0; }
+#ib-reply, #ib-reply text { background: white; color: #1d1c1a; font-size: 15px; }
+#ib-reply-actions button { min-height: 28px; padding: 0 10px; font-size: 13px; }
+.dark #ib-composer { border-color: #3a3937; }
+.dark #ib-reply, .dark #ib-reply text { background: #1f1f1d; color: #ecebe8; }
+#ib-view #ib-swipe, #ib-view #ib-later, #ib-view #ib-confirm {
+    min-height: 42px; padding: 12px 16px; border-radius: 0; border: 0;
+    border-top: 1px solid transparent; font-weight: bold; outline: none;
+}
+#ib-view #ib-swipe { background: #efede8; color: #595650; }
+.dark #ib-view #ib-swipe { background: #33322f; color: #ecebe8; }
+#ib-view #ib-later { background: #3d5afe; color: white; }
+#ib-view #ib-confirm { background: #0f766e; color: white; }

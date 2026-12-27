@@ -35,3 +35,12 @@
 .dark #lv-page #lv-warn { color: #ffcf7a; }
 .dark #lv-page #lv-bad { color: #ff8a8a; }
 .dark #lv-page progressbar trough { background: #33322f; }
+#lv-page button#cu-card, #lv-page button#cu-shot, #lv-page #cu-film button {
+    background: transparent; padding: 3px; border: 1px solid transparent; box-shadow: none; min-height: 0; min-width: 0;
+}
+#lv-page button#cu-card:hover, #lv-page button#cu-shot:hover, #lv-page #cu-film button:hover { border-color: #acb8ff; }
+#lv-page #cu-film button#cu-current { border: 2px solid #3d5afe; padding: 2px; }
+#lv-page #cu-text #lv-caption { font-size: 23px; }
+#lv-page #cu-text #lv-description { font-size: 16px; }
+#lv-page #cu-end { padding: 60px 0; }
+#lv-page #cu-acts { margin-top: 6px; }

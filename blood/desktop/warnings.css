@@ -1,0 +1,11 @@
+#nav-warnings { padding-top: 8px; }
+#nav-warn, #nav-bad {
+    border: 0; border-radius: 6px; min-height: 28px;
+    padding: 1px 8px; font-size: 12px; box-shadow: none;
+}
+#nav-warn { background: #fff4dc; color: #8a5300; }
+#nav-bad { background: #fde8e8; color: #c0262d; }
+.dark #nav-warn { background: #3a2c10; color: #ffcf7a; }
+.dark #nav-bad { background: #3a1717; color: #ff8a8a; }
+#nav-warn:hover, #nav-bad:hover { opacity: 0.8; }
+#nav-meter { font-weight: bold; }

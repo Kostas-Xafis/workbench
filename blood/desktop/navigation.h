@@ -3,14 +3,18 @@
 #pragma once
 static struct {
     GtkWidget *rail, *projects, *entries, *footer, *brand, *heading, *back;
-    GtkWidget *here, *badge, *running, *inbox, *agents, *project;
-    GtkWidget *lists, *settings, *dashboards[2];
+    GtkWidget *here, *badge, *running, *jobs, *inbox, *agents, *project;
+    GtkWidget *lists, *settings, *dashboards[2], *warnings;
     int list_index;
-    gboolean changing, compact;
+    gboolean changing, compact, loading_jobs, loading_agents, reset_inbox;
+    gint64 polled;
+    guint resize;
     GQueue history, logo_queue;
     GtkWidget *pending;
+    GHashTable *logo_cache;
+    gboolean loading_logo, loading_trackers;
     guint logo_serial;
-    json_object *logos;
+    json_object *logos, *trackers;
 } nav;
 static const char *nav_page(void) {
     return gtk_stack_get_visible_child_name(GTK_STACK(pages));
@@ -94,6 +98,9 @@ static GtkWidget *nav_row(GtkWidget *box,const char *key,const char *name,const 
     } else if (symbol) {
         GtkWidget *image = pack(line,gtk_image_new_from_icon_name(symbol,GTK_ICON_SIZE_MENU),FALSE);
         gtk_widget_set_size_request(image,20,20);
+    } else if (g_hash_table_lookup(nav.logo_cache,key+8)) {
+        GdkPixbuf *pix = g_hash_table_lookup(nav.logo_cache,key+8);
+        gtk_widget_set_size_request(pack(line,gtk_image_new_from_pixbuf(pix),FALSE),20,20);
     } else {
         g_autofree char *initial = g_utf8_substring(*name ? name : "?",0,1);
         g_autofree char *upper = g_utf8_strup(initial,-1);
@@ -102,7 +109,7 @@ static GtkWidget *nav_row(GtkWidget *box,const char *key,const char *name,const 
         gtk_widget_set_valign(letter,GTK_ALIGN_CENTER);
         gtk_widget_set_name(letter,"monogram");
         g_object_set_data_full(G_OBJECT(letter),"slug",g_strdup(key+8),g_free);
-        g_queue_push_tail(&nav.logo_queue,letter);
+        if (!g_hash_table_contains(nav.logo_cache,key+8)) g_queue_push_tail(&nav.logo_queue,letter);
         g_autofree char *color = g_strdup_printf("tone%u",g_str_hash(key)%6);
         gtk_style_context_add_class(gtk_widget_get_style_context(letter),color);
     }
@@ -121,28 +128,86 @@ static void nav_count(GtkWidget *label,int count) {
     g_autofree char *str = count ? g_strdup_printf("%d",count) : g_strdup("");
     gtk_label_set_text(GTK_LABEL(label),str);
 }
-static void nav_agent_count(int count) {
-    nav_count(nav.running,count);
+#include "scope.h"
+static json_object *nav_find(const char *slug);
+#include "warnings.h"
+
+static int nav_agents_in(json_object *list) {
+    int n = 0;
+    for (size_t i=0;i<ed_count(list);++i)
+        if (nav_in_group(strfield(json_object_object_get(ed_at(list,i),"item"),"project"))) n++;
+    return n;
+}
+static void nav_agent_count(json_object *data) {
+    av_record_ready(data);
+    int running = nav_agents_in(json_object_object_get(data,"running"));
+    int stuck = !running ? nav_agents_in(json_object_object_get(data,"stuck")) : 0;
+    gtk_widget_set_name(nav.running,stuck ? "snapshot" : "running-count");
+    gtk_widget_set_tooltip_text(gtk_widget_get_parent(gtk_widget_get_parent(nav.running)),
+        running ? "Agents · Running now" : stuck ? "Agents · Stuck" : "Agents");
+    nav_count(nav.running,running ? running : stuck);
+}
+static void nav_job_count(json_object *data) {
+    int n = 0;
+    json_object *devices = json_object_object_get(data,"devices");
+    for (size_t i=0;i<ed_count(devices);++i) {
+        json_object *running = json_object_object_get(ed_at(devices,i),"running");
+        for (size_t j=0;j<ed_count(running);++j)
+            if (nav_in_group(strfield(ed_at(running,j),"project"))) n++;
+    }
+    json_object *ci = json_object_object_get(json_object_object_get(data,"github"),"projects");
+    for (size_t i=0;i<ed_count(ci);++i) {
+        json_object *p = ed_at(ci,i);
+        if (nav_in_group(strfield(p,"project"))) n += ed_count(json_object_object_get(p,"running"));
+    }
+    nav_count(nav.jobs,n);
+}
+// These counts can change without an item changing. Keep the two slow reads
+// independent and let an open page supply its own, more frequent updates.
+static gboolean nav_poll_counts(gpointer unused) {
+    if (event==CLOSE) return G_SOURCE_REMOVE;
+    if (!board_data) return G_SOURCE_CONTINUE;
+    nav.polled = g_get_monotonic_time();
+    if (!nav_is("agents") && !nav.loading_agents) {
+        nav.loading_agents = TRUE;
+        request_api("nav:running","GET","/api/agents?project=*",NULL);
+    }
+    if (g_strcmp0(nav_route_key(),"jobs") && !nav.loading_jobs) {
+        nav.loading_jobs = TRUE;
+        request_api("nav:jobs","GET","/api/jobs",NULL);
+    }
+    nav_tracker_load();
+    return G_SOURCE_CONTINUE;
 }
 static void nav_width(gboolean compact) {
     nav.compact = compact;
     gtk_widget_set_size_request(nav.rail,compact ? 56 : 208,-1);
     gtk_widget_set_visible(nav.brand,!compact);
+    gtk_widget_set_visible(scope.caption,!compact);
     gtk_widget_set_visible(nav.heading,!compact);
-    GtkWidget *groups[] = {nav.entries,nav.projects,nav.footer};
+    GtkWidget *groups[] = {nav.entries,nav.projects,nav.warnings,nav.footer};
     for (guint i=0;i<G_N_ELEMENTS(groups);i++) {
         g_autoptr(GList) items = gtk_container_get_children(GTK_CONTAINER(groups[i]));
         for (GList *p=items;p;p=p->next) {
             GtkWidget *label = g_object_get_data(G_OBJECT(p->data),"caption");
             if (label) {
                 gtk_widget_set_visible(label,!compact);
+                GtkWidget *size = g_object_get_data(G_OBJECT(p->data),"size");
+                if (size) gtk_widget_set_visible(size,!compact);
                 gtk_widget_set_visible(g_object_get_data(G_OBJECT(p->data),"count"),!compact);
             } else gtk_widget_set_visible(p->data,!compact);
         }
     }
 }
+// A resize request made during size-allocate itself can be lost. In that case
+// the narrow layout hides its labels but keeps the wide sidebar's allocation.
+static gboolean nav_reflow(gpointer unused) {
+    nav.resize = 0;
+    if (event!=CLOSE) nav_width(gtk_widget_get_allocated_width(window)<1100);
+    return G_SOURCE_REMOVE;
+}
 static void nav_resize(GtkWidget *w,GtkAllocation *rect,gpointer unused) {
-    if (nav.compact != (rect->width < 1100)) nav_width(rect->width < 1100);
+    if (!nav.resize && nav.compact != (rect->width < 1100)) nav.resize = g_idle_add(nav_reflow,NULL);
 }
 static json_object *nav_find(const char *slug) {
     json_object *projects = json_object_object_get(board_data,"projects");
@@ -150,28 +215,35 @@ static json_object *nav_find(const char *slug) {
         if (ed_is(ed_at(projects,i),"slug",slug)) return ed_at(projects,i);
     return NULL;
 }
-// One outstanding logo read at a time. A widget retains only its 20px
-// rendition. Stale replies never apply to a new project list.
+// One outstanding logo read at a time. Keep only the 20px rendition (or
+// a missing logo) across group changes. Project updates clear the cache.
+static void nav_release_logo(gpointer pix) { if (pix) g_object_unref(pix); }
 static void nav_next_logo(void) {
-    if (!nav.logos || g_queue_is_empty(&nav.logo_queue)) return;
+    if (nav.loading_logo || !nav.logos || g_queue_is_empty(&nav.logo_queue)) return;
     GtkWidget *letter = g_queue_pop_head(&nav.logo_queue);
     const char *slug = g_object_get_data(G_OBJECT(letter),"slug");
     json_object *msg = json_object_new_object();
     ed_set(msg,"slug",slug);
     g_autofree char *tag = g_strdup_printf("nav:logo:%u",++nav.logo_serial);
     nav.pending = letter;
+    nav.loading_logo = TRUE;
     send_request("logo",tag,msg);
 }
 static void nav_logo_reply(const char *tag,gboolean ok,json_object *data) {
-    if (!nav.pending || g_ascii_strtoull(tag+9,NULL,10)!=nav.logo_serial) return;
+    if (!nav.loading_logo || g_ascii_strtoull(tag+9,NULL,10)!=nav.logo_serial) return;
+    nav.loading_logo = FALSE;
+    if (!nav.pending) { nav_next_logo(); return; }
     GtkWidget *letter = nav.pending;
     nav.pending = NULL;
+    const char *slug = g_object_get_data(G_OBJECT(letter),"slug");
+    if (ok && !data) g_hash_table_insert(nav.logo_cache,g_strdup(slug),NULL);
     if (ok && json_object_is_type(data,json_type_string)) {
         gsize length;
         g_autofree guchar *raw = g_base64_decode(json_object_get_string(data),&length);
         g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_data(raw,length,NULL);
         g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_stream_at_scale(stream,20,20,TRUE,NULL,NULL);
         if (icon) {
+            g_hash_table_insert(nav.logo_cache,g_strdup(slug),g_object_ref(icon));
             GtkWidget *line = gtk_widget_get_parent(letter);
             GtkWidget *img = pack(line,gtk_image_new_from_pixbuf(icon),FALSE);
             gtk_widget_set_size_request(img,20,20);
@@ -182,45 +254,57 @@ static void nav_logo_reply(const char *tag,gboolean ok,json_object *data) {
     }
     nav_next_logo();
 }
-static void nav_draw_projects(void) {
-    json_object *projects = json_object_object_get(board_data,"projects");
+static void nav_draw_projects(gboolean rebuild) {
+    if (rebuild) {
+        g_queue_clear(&nav.logo_queue);
+        nav.pending = NULL;
+        g_autoptr(GList) old = gtk_container_get_children(GTK_CONTAINER(nav.projects));
+        for (GList *p=old;p;p=p->next) gtk_widget_destroy(p->data);
+        gboolean grouped = !nav_scoped() && ed_count(scope.orgs);
+        gboolean empty = TRUE;
+        for (guint i=0;i<scope.groups->len;i++) {
+            NavGroup *g = g_ptr_array_index(scope.groups,i);
+            if (!g->projects->len || (nav_scoped() && g!=scope.active)) continue;
+            empty = FALSE;
+            if (grouped) {
+                nav_group_heading(g);
+                if (g->folded) continue;
+            }
+            for (guint j=0;j<g->projects->len;j++) {
+                json_object *pr = g_ptr_array_index(g->projects,j);
+                g_autofree char *key = g_strconcat("project/",strfield(pr,"slug"),NULL);
+                nav_row(nav.projects,key,strfield(pr,"name"),NULL);
+            }
+        }
+        if (empty) gtk_widget_set_name(pack(nav.projects,gtk_label_new(nav_scoped() ?
+            "No projects here" : "No projects yet"),FALSE),"snapshot");
+        gtk_widget_show_all(nav.projects);
+        nav_warnings();
+        nav_width(nav.compact);
+        nav_next_logo();
+    }
+
     json_object *items = json_object_object_get(board_data,"items");
     g_autoptr(GHashTable) counts = g_hash_table_new(g_str_hash,g_str_equal);
     int mine = 0;
     for (size_t i=0;i<ed_count(items);++i) {
         json_object *row = ed_at(items,i);
         if (!ib_needs_action(row)) continue;
-        mine++;
         const char *slug = strfield(row,"project");
+        if (!nav_in_group(slug)) continue;
+        mine++;
         int n = GPOINTER_TO_INT(g_hash_table_lookup(counts,slug));
         g_hash_table_insert(counts,(gpointer)slug,GINT_TO_POINTER(n+1));
     }
     nav_count(nav.badge,mine);
-    g_autoptr(GList) old = gtk_container_get_children(GTK_CONTAINER(nav.projects));
-    if (nav.logos && json_object_equal(nav.logos,projects)) {
-        for (GList *p=old;p;p=p->next) {
-            const char *key = g_object_get_data(G_OBJECT(p->data),"route");
-            if (key) nav_count(g_object_get_data(G_OBJECT(p->data),"count"),
-                GPOINTER_TO_INT(g_hash_table_lookup(counts,key+8)));
-        }
-        return;
+    g_autoptr(GList) rows = gtk_container_get_children(GTK_CONTAINER(nav.projects));
+    for (GList *p=rows;p;p=p->next) {
+        const char *key = g_object_get_data(G_OBJECT(p->data),"route");
+        NavGroup *g = g_object_get_data(G_OBJECT(p->data),"nav-group");
+        if (g) nav_group_count(p->data,g,counts);
+        if (key) nav_count(g_object_get_data(G_OBJECT(p->data),"count"),
+            GPOINTER_TO_INT(g_hash_table_lookup(counts,key+8)));
     }
-    json_object_put(nav.logos);
-    nav.logos = json_object_get(projects);
-    g_queue_clear(&nav.logo_queue);
-    nav.pending = NULL;
-    for (GList *p=old;p;p=p->next) gtk_widget_destroy(p->data);
-
-    for (size_t i=0;i<ed_count(projects);++i) {
-        json_object *pr = ed_at(projects,i);
-        if (*strfield(pr,"archived_at")) continue;
-        const char *slug = strfield(pr,"slug");
-        g_autofree char *key = g_strconcat("project/",slug,NULL);
-        nav_count(nav_row(nav.projects,key,strfield(pr,"name"),NULL),GPOINTER_TO_INT(g_hash_table_lookup(counts,slug)));
-    }
-    gtk_widget_show_all(nav.projects);
-    nav_width(nav.compact);
-    nav_next_logo();
 }
 static void nav_filter_project(const char *slug) {
     GtkComboBox *box = GTK_COMBO_BOX(filters[2]);
@@ -235,14 +319,30 @@ static void nav_filter_project(const char *slug) {
     }
     gtk_combo_box_set_active(box,0);
 }
+static void nav_scope_changed(void) {
+    nav_count(nav.jobs,0);
+    nav_count(nav.running,0);
+    nav_poll_counts(NULL);
+    if (nav_is("agents")) agents_view_project(NULL);
+    if (nav_is("inbox")) inbox_view_scope();
+    else nav.reset_inbox = TRUE;
+    if (nav_is("lists")) lists_view_enter(nav.list_index);
+    if (nav_is("analytics")) panel_load(ANALYTICS);
+}
 static void nav_board(void) {
     shell_board(board_data);
     settings_first_board();
-    nav_draw_projects();
-    if (nav_is("agents")) agents_view_update();
-    else request_api("nav:running","GET","/api/agents?project=*",NULL);
+    gboolean scoped = nav_scoped();
+    gboolean changed_groups = nav_scope_index();
+    nav_draw_projects(changed_groups);
+    if (changed_groups && (scoped || nav_scoped())) nav_scope_changed();
+    else {
+        if (changed_groups || g_get_monotonic_time()-nav.polled>5*G_USEC_PER_SEC) nav_poll_counts(NULL);
+        if (nav_is("agents")) agents_view_update();
+        if (changed_groups && nav_is("analytics")) panel_load(ANALYTICS);
+        if (nav_is("lists") && !lv.busy && nav.list_index!=CATCHUP) lists_view_enter(nav.list_index);
+    }
     if (nav_is("inbox")) inbox_view_update(board_data);
-    if (nav_is("lists") && !lv.busy && nav.list_index != CATCHUP) lists_view_enter(nav.list_index);
     if (nav_is("project")) {
         json_object *p = nav_find(nav_slug);
         if (!p) { nav_inbox(2); return; }
@@ -289,6 +389,10 @@ static gboolean nav_switch(const char *page,const char *title,const char *slug) 
 static void nav_inbox(int mode) {
     nav_mount(&nav.inbox,"inbox",inbox_view_new);
     if (!nav_switch("inbox","Inbox",NULL)) return;
+    if (nav.reset_inbox) {
+        nav.reset_inbox = FALSE;
+        inbox_view_scope();
+    }
     if (board_data) inbox_view_update(board_data);
     inbox_view_mode(mode);
 }
@@ -358,6 +462,7 @@ static void nav_back(void) {
 }
 static void nav_refresh(void) {
     refresh_board();
+    nav_poll_counts(NULL);
     if (nav_is("settings")) settings_view_reload();
     if (nav_is("usage")) panel_load(USAGE);
     if (nav_is("analytics")) panel_load(ANALYTICS);
@@ -377,6 +482,8 @@ static void nav_search(GtkEditable *entry,gpointer unused) {
 static gboolean nav_key(GdkEventKey *k) {
     guint code = gdk_keyval_to_lower(k->keyval);
     if (code == GDK_KEY_Left && (k->state&GDK_MOD1_MASK)) { nav_back(); return TRUE; }
+    if (nav_is("lists") && lv.index==CATCHUP && lv.data && !gtk_widget_has_focus(search) &&
+        lv_key(lv.page,k,NULL)) return TRUE;
     if (code == GDK_KEY_Escape && *gtk_entry_get_text(GTK_ENTRY(search))) {
         gtk_entry_set_text(GTK_ENTRY(search),"");
         if (nav.history.length) nav_back();
@@ -392,9 +499,28 @@ static gboolean nav_key(GdkEventKey *k) {
 }
 static void nav_reply(const char *tag,gboolean ok,json_object *data,const char *error) {
     if (g_str_has_prefix(tag,"nav:logo:")) nav_logo_reply(tag,ok,data);
-    if (!strcmp(tag,"nav:running") && ok && !nav_is("agents"))
-        nav_agent_count(ed_count(json_object_object_get(data,"running")));
-    if (nav.lists && g_str_has_prefix(tag,"lists:")) lists_view_reply(tag,ok,data,error);
+    if (g_str_has_prefix(tag,"nav:preview:")) { preview_reply(tag,ok,data); return; }
+    if (!strcmp(tag,"nav:trackers")) {
+        nav.loading_trackers = FALSE;
+        if (ok && json_object_is_type(data,json_type_array) && !json_object_equal(nav.trackers,data)) {
+            json_object_put(nav.trackers);
+            nav.trackers = json_object_get(data);
+            nav_warnings();
+            if (nav.compact) nav_width(TRUE);
+        }
+    }
+    if (!strcmp(tag,"nav:running")) {
+        nav.loading_agents = FALSE;
+        if (ok && !nav_is("agents")) nav_agent_count(data);
+    }
+    if (!strcmp(tag,"nav:jobs")) {
+        nav.loading_jobs = FALSE;
+        if (ok && g_strcmp0(nav_route_key(),"jobs")) nav_job_count(data);
+    }
+    if (nav.lists && g_str_has_prefix(tag,"lists:")) {
+        lists_view_reply(tag,ok,data,error);
+        if (ok && lv.index==JOBS && data && data==lv.data) nav_job_count(data);
+    }
     if (nav.inbox && g_str_has_prefix(tag,"inbox:")) inbox_view_reply(tag,ok,data,error);
     if (nav.agents && g_str_has_prefix(tag,"agents:")) agents_view_reply(tag,ok,data,error);
     if (nav.project && g_str_has_prefix(tag,"project:")) project_view_reply(tag,ok,data,error);
@@ -403,6 +529,7 @@ static void nav_manage(void) { projects_open("projects"); }
 
 void desk_sidebar(GtkWidget *rail) {
     nav.rail = rail;
+    nav.logo_cache = g_hash_table_new_full(g_str_hash,g_str_equal,g_free,nav_release_logo);
     gtk_widget_set_name(rail,"sidebar");
     gtk_widget_set_size_request(rail,208,-1);
     GtkWidget *brand = group(rail,"identity",GTK_ORIENTATION_HORIZONTAL,9,FALSE);
@@ -421,14 +548,18 @@ void desk_sidebar(GtkWidget *rail) {
     gtk_widget_set_name(nav.running,"running-count");
     nav_row(nav.entries,"work","All work","view-list-symbolic");
     nav_row(nav.entries,"catchup","Catch up","document-open-recent-symbolic");
+    nav_scope_new(rail);
     GtkWidget *head = group(rail,"nav-head",GTK_ORIENTATION_HORIZONTAL,0,FALSE);
     nav.heading = label(head,"section-title","PROJECTS",TRUE);
     nav_icon(head,"list-add-symbolic","Manage projects",G_CALLBACK(nav_manage));
-    nav.projects = gtk_box_new(GTK_ORIENTATION_VERTICAL,2);
-    GtkWidget *scroll = scroller(rail,nav.projects);
+    GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL,0);
+    nav.projects = group(column,"nav-projects",GTK_ORIENTATION_VERTICAL,2,FALSE);
+    nav.warnings = group(column,"nav-warnings",GTK_ORIENTATION_VERTICAL,4,FALSE);
+    GtkWidget *scroll = scroller(rail,column);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_EXTERNAL,GTK_POLICY_AUTOMATIC);
     nav.footer = group(rail,"nav-footer",GTK_ORIENTATION_VERTICAL,1,FALSE);
-    nav_row(nav.footer,"jobs","Jobs","computer-symbolic");
+    nav.jobs = nav_row(nav.footer,"jobs","Jobs","computer-symbolic");
+    gtk_widget_set_name(nav.jobs,"running-count");
     nav_row(nav.footer,"settings","Settings","preferences-system-symbolic");
     nav_row(nav.footer,"usage","Usage",NULL);
     nav_row(nav.footer,"analytics","Analytics",NULL);
@@ -452,6 +583,7 @@ void desk_header(GtkWidget *top) {
     if (live_mode) nav_icon(top,"view-refresh-symbolic","Refresh  ·  Ctrl R",G_CALLBACK(nav_refresh));
 }
 static void nav_init(void) {
+    g_timeout_add_seconds(30,nav_poll_counts,NULL);
     nav.changing = TRUE;
     nav_inbox(2);
     nav.changing = FALSE;

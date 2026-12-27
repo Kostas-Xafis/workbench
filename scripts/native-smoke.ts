@@ -54,6 +54,19 @@ async function selected(id: number) {
 	await until("selection " + id, () => messages.some(msg => msg.path === "/api/items/" + id));
 	messages.length = 0;
 }
+async function inbox(items: Message[]) {
+	const queue = await until("refreshed inbox", () => messages.find(m => m.path === "/api/queue"));
+	messages.length = 0;
+	send({ type: "reply", tag: queue.tag, ok: true, data: { items } });
+	await until("updated reader", () => messages.some(m => String(m.tag).startsWith("inbox:item:")));
+	messages.length = 0;
+}
+function drag(dx: number, dy = 0) {
+	// Target the middle of the list in the default desktop window. The
+	// receiving row may vary with theme metrics, so each has a unique answer.
+	x("mousemove", "372", "420", "mousedown", "1", "sleep", "0.05",
+		"mousemove", String(372 + dx), String(420 + dy), "sleep", "0.05", "mouseup", "1");
+}
 try {
 	board(first, second);
 	await focus("Workbench");
@@ -69,8 +82,46 @@ try {
 	x("key", "2");
 	const answer = await until("inbox answer", () => messages.find(m => m.path === "/api/items/1/answer"));
 	assert.deepEqual(answer.body, { answer: "Evening" });
-	send({ type: "reply", tag: answer.tag, ok: true, data: {} });
 	messages.length = 0;
+	send({ type: "reply", tag: answer.tag, ok: true, data: {} });
+	const decisions = Array.from({ length: 10 }, (_, n) => ({
+		...ask, id: n + 2, title: "Time " + n, options: ["Pick " + (n + 2), "Other"], recommended: ["Pick " + (n + 2)],
+	}));
+	await inbox(decisions);
+	// The draft must survive both a live change and a rejected submission.
+	x("key", "o", "type", "After lunch");
+	board(first, second);
+	decisions.pop();
+	await inbox(decisions);
+	for (const ok of [false, true]) {
+		x("key", "Return");
+		const written = await until("written reply", () => messages.find(m => m.method === "POST"));
+		assert.equal(written.path, "/api/items/2/answer");
+		assert.deepEqual(written.body, { answer: "After lunch" });
+		messages.length = 0;
+		send({ type: "reply", tag: written.tag, ok, data: {}, error: "Try again" });
+		if (ok) decisions.shift();
+		await inbox(decisions);
+	}
+	drag(45);
+	drag(120, 110);
+	await Bun.sleep(100);
+	assert.equal(messages.some(m => m.method === "POST"), false);
+	drag(120);
+	const swipe = await until("swipe recommendation", () => messages.find(m => m.method === "POST"));
+	const id = /^\/api\/items\/(\d+)\/answer$/.exec(String(swipe.path))?.[1];
+	assert.ok(id && Number(id) > decisions[0]!.id);
+	assert.deepEqual(swipe.body, { answer: "Pick " + id });
+	messages.length = 0;
+	send({ type: "reply", tag: swipe.tag, ok: true, data: {} });
+	await inbox(decisions.filter(d => d.id !== Number(id)));
+	drag(-120);
+	const later = await until("swipe defer", () => messages.find(m => m.method === "POST"));
+	assert.match(String(later.path), /^\/api\/items\/\d+\/defer$/);
+	assert.deepEqual(later.body, { until: "tomorrow" });
+	messages.length = 0;
+	send({ type: "reply", tag: later.tag, ok: true, data: {} });
+	await inbox([ask]);
 	x("key", "ctrl+g");
 	const agents = await until("agent lanes", () => messages.find(m => String(m.tag).startsWith("agents:list:")));
 	send({ type: "reply", tag: agents.tag, ok: true, data: { running: [], ready: [], finished: [], stuck: [] } });
@@ -117,7 +168,7 @@ try {
 	await until("quit", () => child.exitCode !== null);
 	await read;
 	assert.equal(child.exitCode, 0);
-	console.log("GTK inbox, agent navigation, search, refresh, draft recovery, creation, selection and computer choice passed.");
+	console.log("GTK inbox replies, swipes, agent navigation, search, refresh, draft recovery, creation, selection and computer choice passed.");
 } finally {
 	if (child.exitCode === null) child.kill();
 	await child.exited;

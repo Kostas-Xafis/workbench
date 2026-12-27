@@ -3,9 +3,9 @@
 #pragma once
 #define LV(o,k) json_object_object_get((o),(k))
 static struct {
-    GtkWidget *page,*scroll,*body,*query,*scope,*status,*tool,*picture;
+    GtkWidget *page,*scroll,*body,*query,*scope,*status,*tool;
     int index;
-    guint serial, timer, limit, image_seq, position, pic;
+    guint serial, timer, limit, position, pic;
     json_object *data;
     char *until;
     GHashTable *folds;
@@ -34,9 +34,14 @@ static void lv_badge(GtkWidget *box,const char *label,const char *state) {
 static void lv_progress(GtkWidget *box,double ratio,const char *state) {
     GtkWidget *bar = pack(box,gtk_progress_bar_new(),FALSE);
     gtk_widget_set_name(bar,state);
+    if (lv.index==CATCHUP) {
+        gtk_widget_set_hexpand(bar,TRUE);
+        gtk_widget_set_valign(bar,GTK_ALIGN_CENTER);
+    }
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar),CLAMP(ratio,0.0,1.0));
 }
 static gboolean lv_matches(json_object *row) {
+    if (!nav_in_group(strfield(row,"project"))) return FALSE;
     const char *scope = gtk_combo_box_get_active_id(GTK_COMBO_BOX(lv.scope));
     if (scope && *scope && *strfield(row,"project") && !ed_is(row,"project",scope)) return FALSE;
     const char *query = gtk_entry_get_text(GTK_ENTRY(lv.query));
@@ -77,12 +82,7 @@ static void lv_remove(GtkWidget *w,gpointer value) {
     g_autofree char *path=g_strdup_printf("/api/links/%d",id);
     lv_write("DELETE",path,NULL,"saved");
 }
-static void lv_seen(void) {
-    if (!lv.until || !*lv.until || lv.busy) return;
-    json_object *body=json_object_new_object();
-    ed_set(body,"until",lv.until);
-    lv_write("PUT","/api/catchup",body,"saved");
-}
+#include "catchup-view.h"
 static void lv_tool(void) {
     if (lv.index==CATCHUP) lv_seen();
     if (lv.index==LINKS) lv_edit(NULL,NULL);
@@ -133,6 +133,7 @@ static int lv_jobs(json_object *groups,gboolean github,int *active) {
     for (size_t i=0;i<ed_count(groups);i++) {
         json_object *device=ed_at(groups,i);
         const char *key=strfield(device,github ? "project" : "device");
+        if (github && !nav_in_group(key)) continue;
         json_object *runs=LV(device,"running"), *recent=LV(device,"recent");
         int live=0,finished=0;
         for (size_t j=0;j<ed_count(runs);j++) if (lv_matches(ed_at(runs,j))) live++;
@@ -229,107 +230,8 @@ static int lv_resources(void) {
     return count;
 }
 
-// Fetch only the current picture. Advancing invalidates any late image reply.
-static void lv_slide(GtkWidget *b,gpointer delta) {
-    int pos=(int)lv.position+GPOINTER_TO_INT(delta);
-    if (pos<0 || pos>=(int)ed_count(LV(lv.data,"done"))) return;
-    lv.position=pos;
-    lv.pic=0;
-    lv_draw();
-    gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(lv.scroll)),0);
-    gtk_widget_grab_focus(lv.page);
-}
-static void lv_picture(GtkWidget *b,gpointer direction) {
-    json_object *pics=LV(ed_at(LV(lv.data,"done"),lv.position),"pics");
-    int n=(int)lv.pic+GPOINTER_TO_INT(direction);
-    if (n<0 || n>=(int)ed_count(pics)) return;
-    lv.pic=n;
-    lv_draw();
-    gtk_widget_grab_focus(lv.page);
-}
-static void lv_changes(GtkWidget *b,gpointer id) {
-    if (lv.busy) return;
-    g_autofree char *message=ed_prompt("Ask for changes","Send to agent","",FALSE,NULL,NULL);
-    if (!message) return;
-    g_autofree char *path=g_strdup_printf("/api/items/%d/notes",GPOINTER_TO_INT(id));
-    g_autofree char *key=g_strdup_printf("note:%d",GPOINTER_TO_INT(id));
-    json_object *note=json_object_new_object();
-    ed_set(note,"text",message);
-    lv_write("POST",path,note,key);
-}
-static gboolean lv_key(GtkWidget *w,GdkEventKey *key,gpointer data) {
-    if (lv.index!=CATCHUP || !lv.data || (key->state&(GDK_CONTROL_MASK|GDK_MOD1_MASK))) return FALSE;
-    json_object *item=ed_at(LV(lv.data,"done"),lv.position);
-    if (!item) return FALSE;
-    switch (gdk_keyval_to_lower(key->keyval)) {
-        case GDK_KEY_Return:
-            if (!gtk_widget_has_focus(lv.page)) return FALSE;
-            G_GNUC_FALLTHROUGH;
-        case GDK_KEY_Right: lv_slide(NULL,GINT_TO_POINTER(1)); break;
-        case GDK_KEY_Left: lv_slide(NULL,GINT_TO_POINTER(-1)); break;
-        case GDK_KEY_Up: lv_picture(NULL,GINT_TO_POINTER(-1)); break;
-        case GDK_KEY_Down: lv_picture(NULL,GINT_TO_POINTER(1)); break;
-        case GDK_KEY_r: reveal_item(intfield(item,"id")); break;
-        case GDK_KEY_o: lv_changes(NULL,GINT_TO_POINTER(intfield(item,"id"))); break;
-        default: return FALSE;
-    }
-    return TRUE;
-}
-static void lv_catchup(void) {
-    json_object *list=LV(lv.data,"done");
-    guint n=ed_count(list);
-    g_clear_pointer(&lv.until,g_free);
-    gtk_widget_set_visible(lv.tool,n>0);
-    if (!n) {
-        lv_status("You're caught up");
-        ed_line(lv.body,"No newly finished work.","lv-empty");
-        return;
-    }
-    const char *until="";
-    for (guint i=0;i<n;i++) {
-        const char *date=strfield(ed_at(list,i),"done_at");
-        if (strcmp(date,until)>0) until=date;
-    }
-    lv.until=g_strdup(until);
-    lv.position=MIN(lv.position,n-1);
-    json_object *item=ed_at(list,lv.position), *pics=LV(item,"pics");
-    g_autofree char *count=g_strdup_printf("%u of %u finished",lv.position+1,n);
-    lv_status(count);
-    GtkWidget *nav=group(lv.body,"lv-line",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
-    pj_label(nav,"lv-strong",lv_name(strfield(item,"project")),TRUE);
-    gtk_widget_set_sensitive(pj_button(nav,"lv-button","←  Previous",G_CALLBACK(lv_slide),GINT_TO_POINTER(-1)),lv.position>0);
-    if (lv.position+1<n) pj_button(nav,"primary","Next  →",G_CALLBACK(lv_slide),GINT_TO_POINTER(1));
-    else pj_button(nav,"primary","Finish",G_CALLBACK(lv_seen),NULL);
-    lv_progress(lv.body,(double)(lv.position+1)/n,"running");
-    GtkWidget *card=group(lv.body,"lv-slide",GTK_ORIENTATION_VERTICAL,12,FALSE);
-    if (ed_count(pics)) {
-        lv.pic=MIN(lv.pic,ed_count(pics)-1);
-        json_object *pic=ed_at(pics,lv.pic);
-        lv.picture=pack(card,gtk_image_new_from_icon_name("image-loading-symbolic",GTK_ICON_SIZE_DIALOG),FALSE);
-        gtk_widget_set_size_request(lv.picture,-1,165);
-        g_autofree char *tag=g_strdup_printf("lists:image:%u",lv.image_seq);
-        request_image(tag,intfield(pic,"id"));
-        GtkWidget *strip=group(card,"lv-line",GTK_ORIENTATION_HORIZONTAL,10,FALSE);
-        pj_label(strip,"lv-muted",strfield(pic,"caption"),TRUE);
-        if (ed_count(pics)>1) {
-            g_autofree char *caption=g_strdup_printf("%u / %zu",lv.pic+1,ed_count(pics));
-            gtk_widget_set_sensitive(pj_icon(strip,"go-previous-symbolic","Previous picture",G_CALLBACK(lv_picture),GINT_TO_POINTER(-1)),lv.pic>0);
-            pj_label(strip,"lv-muted",caption,FALSE);
-            gtk_widget_set_sensitive(pj_icon(strip,"go-next-symbolic","Next picture",G_CALLBACK(lv_picture),GINT_TO_POINTER(1)),lv.pic+1<ed_count(pics));
-        }
-    }
-    ed_line(card,strfield(item,"title"),"lv-caption");
-    ed_line(card,*strfield(item,"outcome") ? strfield(item,"outcome") : strfield(item,"note"),"lv-description");
-    GtkWidget *tools=group(card,"lv-line",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
-    pj_label(tools,"lv-muted",strfield(item,"done_at"),TRUE);
-    gpointer id=GINT_TO_POINTER(intfield(item,"id"));
-    pj_button(tools,"lv-button","Open item",G_CALLBACK(pj_open),id);
-    pj_button(tools,"lv-button","Ask for changes…",G_CALLBACK(lv_changes),id);
-}
 static void lv_draw(void) {
     if (lv.changing || !lv.data) return;
-    lv.image_seq++;
-    lv.picture=NULL;
     pj_clear(lv.body);
     if (lv.index==CATCHUP) lv_catchup();
     else {
@@ -367,10 +269,6 @@ static gboolean lv_poll(gpointer data) {
 }
 static void lv_stop(void) {
     if (lv.timer) { g_source_remove(lv.timer); lv.timer=0; }
-    if (lv.picture && !gtk_widget_get_mapped(lv.page)) {
-        lv.image_seq++;
-        gtk_image_clear(GTK_IMAGE(lv.picture));
-    }
 }
 static GtkWidget *lists_view_new(void) {
     lv.index=-1;
@@ -393,24 +291,21 @@ static GtkWidget *lists_view_new(void) {
     g_signal_connect_swapped(lv.query,"search-changed",G_CALLBACK(lv_filter),NULL);
     g_signal_connect_swapped(lv.scope,"changed",G_CALLBACK(lv_filter),NULL);
     g_signal_connect_swapped(lv.page,"unmap",G_CALLBACK(lv_stop),NULL);
-    g_signal_connect(lv.page,"key-press-event",G_CALLBACK(lv_key),NULL);
+    preview_gestures(lv.page,lv_slide);
     return lv.page;
 }
 static void lists_view_enter(int index) {
     lv_stop();
     lv.changing=TRUE;
-    if (lv.index!=index) {
+    if (lv.index!=index || index==CATCHUP) {
         lv.serial++;
-        lv.image_seq++;
         lv.busy=FALSE;
         lv.index=index;
-        lv.position=lv.pic=0;
-        lv.picture=NULL;
         lv.limit=60;
         pj_clear(lv.body);
         json_object_put(lv.data);
         lv.data=NULL;
-        g_clear_pointer(&lv.until,g_free);
+        cu_clear();
         gtk_entry_set_text(GTK_ENTRY(lv.query),"");
         gtk_combo_box_set_active(GTK_COMBO_BOX(lv.scope),0);
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(lv.scroll)),0);
@@ -421,7 +316,7 @@ static void lists_view_enter(int index) {
     json_object *projects=LV(board_data,"projects");
     for (size_t i=0;i<ed_count(projects);++i) {
         json_object *p=ed_at(projects,i);
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(lv.scope),strfield(p,"slug"),strfield(p,"name"));
+        if (nav_in_group(strfield(p,"slug"))) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(lv.scope),strfield(p,"slug"),strfield(p,"name"));
     }
     if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(lv.scope),scope)) gtk_combo_box_set_active(GTK_COMBO_BOX(lv.scope),0);
     gtk_widget_set_visible(lv.scope,index!=CATCHUP);
@@ -429,26 +324,13 @@ static void lists_view_enter(int index) {
     gtk_button_set_label(GTK_BUTTON(lv.tool),index==CATCHUP ? "Mark all as seen" : index==TRACKERS ? "Add tracker…" : "Add link…");
     gtk_widget_set_visible(lv.tool,index==LINKS || index==TRACKERS || (index==CATCHUP && lv.until && *lv.until));
     lv.changing=FALSE;
+    GtkEventController *drag=g_object_get_data(G_OBJECT(lv.page),"swipe-drag");
+    gtk_event_controller_set_propagation_phase(drag,index==CATCHUP ? GTK_PHASE_CAPTURE : GTK_PHASE_NONE);
     if (index==CATCHUP) gtk_widget_grab_focus(lv.page);
     lv_load();
     if (index==JOBS || index==PERMISSIONS) lv.timer=g_timeout_add_seconds(5,lv_poll,NULL);
 }
 static void lists_view_reply(const char *tag,gboolean ok,json_object *data,const char *error) {
-    if (g_str_has_prefix(tag,"lists:image:")) {
-        if (!lv.picture || g_ascii_strtoull(tag+12,NULL,10)!=lv.image_seq) return;
-        gsize n=0;
-        g_autofree guchar *raw=ok ? g_base64_decode(json_object_get_string(data),&n) : NULL;
-        g_autoptr(GInputStream) stream=raw ? g_memory_input_stream_new_from_data(raw,n,NULL) : NULL;
-        g_autoptr(GdkPixbuf) image=stream ? gdk_pixbuf_new_from_stream_at_scale(stream,
-            MAX(240,gtk_widget_get_allocated_width(lv.page)-110),
-            MAX(180,gtk_widget_get_allocated_height(lv.page)-380),TRUE,NULL,NULL) : NULL;
-        if (image) gtk_image_set_from_pixbuf(GTK_IMAGE(lv.picture),image);
-        else {
-            gtk_image_set_from_icon_name(GTK_IMAGE(lv.picture),"image-missing-symbolic",GTK_ICON_SIZE_DIALOG);
-            lv_status(ok ? "Unreadable picture" : error);
-        }
-        return;
-    }
     g_autofree char *prefix=g_strdup_printf("lists:%u:",lv.serial);
     gboolean current=g_str_has_prefix(tag,prefix);
     const char *op=strchr(tag+6,':');
@@ -460,7 +342,7 @@ static void lists_view_reply(const char *tag,gboolean ok,json_object *data,const
         g_autofree char *path=g_strdup_printf("/api/items/%d",atoi(op+5));
         json_object *body=json_object_new_object();
         ed_set(body,"status","todo");
-        if (current) lv_write("PATCH",path,body,"saved");
+        if (current) lv_write("PATCH",path,body,"changed");
         else request_api("saved","PATCH",path,body);
         return;
     }
@@ -470,10 +352,16 @@ static void lists_view_reply(const char *tag,gboolean ok,json_object *data,const
     }
     lv.busy=FALSE;
     if (!ok) { lv_status(error); return; }
+    if (!strcmp(op,"changed") && gtk_widget_get_mapped(lv.page) && lv.position+1<cu.end) {
+        // Advance in this snapshot. Reloading here would move the cover and
+        // discard the reader's place when the changed item leaves Done.
+        lv_slide(NULL,GINT_TO_POINTER(1));
+        return;
+    }
     if (strcmp(op,"list")) { lv_load(); return; }
-    if (lv.index==CATCHUP && lv.until && !ed_is(ed_at(LV(data,"done"),0),"done_at",lv.until)) lv.position=lv.pic=0;
     json_object_put(lv.data);
     lv.data=json_object_get(data);
+    if (lv.index==CATCHUP) cu_start();
     lv_draw();
 }
 #undef LV
