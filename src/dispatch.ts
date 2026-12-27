@@ -1476,11 +1476,14 @@ const oneLine = (s: string, n = 160) => {
 	const t = s.replace(/\s+/g, " ").trim();
 	return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+// JS substring views in a small tail can retain hundreds of entire log chunks. Copy only
+// the displayed characters. UTF-16 also preserves a code unit at a truncation boundary.
+const logCopy = (s: string) => Buffer.from(s, "utf16le").toString("utf16le");
 function push(l: Live, text: string, prefix = "") {
 	for (const raw of text.split("\n")) {
 		const t = raw.trimEnd();
 		if (!t.trim()) continue;
-		l.lines.push((prefix + t).slice(0, LINE_MAX));
+		l.lines.push(logCopy((prefix + t).slice(0, LINE_MAX)));
 	}
 	if (l.lines.length > TAIL_LINES) l.lines.splice(0, l.lines.length - TAIL_LINES);
 }
@@ -1569,7 +1572,7 @@ export function readLine(l: Live, line: string) {
 export const newLive = (): Live => ({ offset: 0, partial: "", lines: [], session: "", cost: null, result: "", isError: false, refused: {}, cwd: "", events: [], seq: 0 });
 
 function event(l: Live, e: Omit<RunEvent, "n" | "at">) {
-	l.events.push({ n: ++l.seq, at: sqlTime(new Date()), ...e });
+	l.events.push({ n: ++l.seq, at: sqlTime(new Date()), ...e, text: logCopy(e.text) });
 	if (l.events.length > EVENTS_KEPT) l.events.splice(0, l.events.length - EVENTS_KEPT);
 }
 
@@ -1696,6 +1699,9 @@ export const refusedText = (refused: Record<string, number> = {}) =>
 		.map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool))
 		.join(", ");
 
+// A UTF-8 character may straddle either a block or two separate polls.
+const decoders = new WeakMap<Live, TextDecoder>();
+
 /** Reads what the log got since the last look. */
 export function readLog(r: Pick<Run, "id" | "tag">): Live {
 	let l = live.get(r.id);
@@ -1708,17 +1714,27 @@ export function readLog(r: Pick<Run, "id" | "tag">): Live {
 	}
 	try {
 		const size = fstatSync(fd).size;
-		if (size < l.offset) Object.assign(l, newLive());
+		if (size < l.offset) {
+			decoders.delete(l);
+			Object.assign(l, newLive());
+		}
 		while (l.offset < size) {
 			const buf = Buffer.alloc(Math.min(1 << 20, size - l.offset));
 			const n = readSync(fd, buf, 0, buf.length, l.offset);
 			if (!n) break;
 			l.offset += n;
 			l.grew = Date.now();
-			const text = l.partial + buf.subarray(0, n).toString("utf8");
-			const lines = text.split("\n");
-			l.partial = lines.pop() ?? "";
-			for (const line of lines) readLine(l, line);
+			let decoder = decoders.get(l);
+			if (!decoder) decoders.set(l, (decoder = new TextDecoder("utf-8", { ignoreBOM: true })));
+			const text = decoder.decode(buf.subarray(0, n), { stream: true });
+			let start = 0;
+			for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+				readLine(l, l.partial + text.slice(start, end));
+				l.partial = "";
+				start = end + 1;
+			}
+			if (!start) l.partial += text;
+			else if (start < text.length) l.partial = logCopy(text.slice(start));
 		}
 	} finally {
 		closeSync(fd);
@@ -1790,6 +1806,8 @@ function finish(db: Db, r: Run, code: number | null) {
 
 /** Reads the log's last line, which has no newline yet, as a line: the process is gone. */
 export function flushLog(l: Live) {
+	l.partial += decoders.get(l)?.decode() ?? "";
+	decoders.delete(l);
 	if (l.partial) {
 		readLine(l, l.partial);
 		l.partial = "";
