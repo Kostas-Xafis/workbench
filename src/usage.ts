@@ -135,7 +135,10 @@ function readLines(st: FileState, text: string, sidechainFile: boolean, index: b
 		if (line.includes('"gitBranch":"')) {
 			const b = /"gitBranch":"([^"]*)"/.exec(line)?.[1];
 			const s = /"sessionId":"([^"]+)"/.exec(line)?.[1];
-			if (b && s && b !== "HEAD") st.branches.set(s, b);
+			if (b && s && b !== "HEAD" && st.branches.get(s) !== b) {
+				// Regex captures can keep the entire decoded transcript chunk alive. Own only the two short strings.
+				st.branches.set(Buffer.from(s).toString(), Buffer.from(b).toString());
+			}
 		}
 	}
 }

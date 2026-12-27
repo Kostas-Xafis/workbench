@@ -83,7 +83,7 @@ describe("server", () => {
 		mkdirSync(archive);
 		mkdirSync(join(dir, "claude/projects"), { recursive: true });
 		writeFileSync(join(dir, "claude/projects/chat.jsonl"), JSON.stringify({
-			type: "assistant", cwd: dir, timestamp, sessionId: "chat", entrypoint: "cli",
+			type: "assistant", cwd: dir, timestamp, sessionId: "chat", entrypoint: "cli", gitBranch: "feature/δοκιμή",
 			message: { id: "one", model: "claude-sonnet-4", usage: { input_tokens: 100, output_tokens: 20 } },
 		}) + "\n");
 		writeFileSync(join(dir, "codex/session_index.jsonl"), JSON.stringify({ id: "main", thread_name: "Release prep" }) + "\n");
@@ -101,6 +101,10 @@ describe("server", () => {
 		const main = d.rows.find((r) => d.apps[r[4]] === "codex" && !r[5])!;
 		expect(d.sessions[main[3]]).toMatchObject({ id: "main", title: "Release prep", branch: "feature" });
 		expect(d.projects[main[2]].key).toBe(project.slug);
+		expect(d.sessions.find((s) => s.id === "chat")?.branch).toBe("feature/δοκιμή");
+		const branch = (gitBranch: string) => JSON.stringify({ sessionId: "chat", gitBranch }) + "\n";
+		appendFileSync(join(dir, "claude/projects/chat.jsonl"), branch("feature/δοκιμή") + branch("next") + branch("HEAD"));
+		expect((await usage()).sessions.find((s) => s.id === "chat")?.branch).toBe("next");
 		expect(main.slice(6, 13)).toEqual([1, 200, 0, 0, 800, 100, 0.00592]);
 		expect(d.rows.find((r) => r[5])!.slice(3, 12)).toEqual([main[3], main[4], 1, 1, 100, 0, 0, 0, 10]);
 		expect(d.rows.find((r) => d.apps[r[4]] === "cli")!.slice(6, 13)).toEqual([1, 100, 0, 0, 0, 20, 0.0006]);
