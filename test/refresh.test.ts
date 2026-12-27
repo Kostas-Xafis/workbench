@@ -1,0 +1,115 @@
+// Exercise the page's actual refresh functions, with a controllable frame clock and in-memory answers.
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+function ui(file: string, from = "", to?: string) {
+	const code = readFileSync(join(import.meta.dir, "../ui", file + ".js"), "utf8");
+	const a = code.indexOf(from), b = to ? code.indexOf(to, a) : code.length;
+	if (a < 0 || b < 0) throw new Error(`Missing section in ${file}.js`);
+	return code.slice(a, b);
+}
+
+test("cached answers skip serialization but a full replacement is compared by value", () => {
+	let reads = 0;
+	const cached = [{ toJSON: () => { reads++; return { id: 5 }; } }];
+	const sameAnswer = new Function(`${ui("core", "const sameAnswer =", "// The last answer")} return sameAnswer;`)();
+	expect(sameAnswer(cached, cached)).toBe(true);
+	expect(reads).toBe(0);
+	expect(sameAnswer(cached, [{ id: 5 }])).toBe(true);
+	expect(sameAnswer(cached, [{ id: 7 }])).toBe(false);
+});
+
+test("unchanged badge counts don't rebuild the nav, a colour change still does", () => {
+	let renders = 0;
+	const { navCount, navCountMany, navMine } = new Function("renderNav", `
+		${ui("nav", "const navCounts", "const navN =")}
+		return { navCount, navCountMany, navMine };`)(() => renders++);
+	const counts = [["inbox", 2, "yours"], ["project:demo", 1, "yours"]];
+	navCountMany(counts);
+	expect(navMine("demo")).toBe(1);
+	navCount("agents", 2, "stuck");
+	for (let i = 0; i < 50; i++) {
+		navCountMany(counts);
+		navCount("agents", 2, "stuck");
+	}
+	expect(renders).toBe(2);
+	navCount("agents", 2, "running");
+	navCountMany([["inbox", 1, "yours"], ["project:demo", 0, "yours"]]);
+	expect(navMine("demo")).toBe(0);
+	expect(renders).toBe(4);
+});
+
+test("Jobs keeps both counts fresh off screen without touching its rows", async () => {
+	const jobsEl = { hidden: true, append() {} };
+	const recent = [{ id: 1 }], running = [{ id: 2 }];
+	let answer: unknown = { devices: [{ running, recent }], github: { projects: [{ project: "demo", running, recent }] } };
+	const counts: (number | string)[] = [];
+	let draws = 0, agentDraws = 0;
+	const { jobsLoad, jobsRender } = new Function("jobsElStub", "api", "navCount", "agRender", "countDraw", `
+		const $ = () => jobsElStub, onScope = () => {}, defineView = () => {};
+		const document = { createElement: () => ({ setAttribute() {}, addEventListener() {},
+			querySelector() { countDraw(); return {}; } }) };
+		const hooks = { start: [], refresh: [] }, scopeNow = () => "", inGroup = () => true;
+		const agOn = () => true, paint = () => {};
+		${ui("jobs")}
+		return { jobsLoad, jobsRender };`)(jobsEl, async () => answer, (_: string, count: number | string) => counts.push(count),
+			() => agentDraws++, () => draws++);
+	await jobsLoad();
+	await jobsLoad();
+	answer = null;
+	await jobsLoad();
+	expect(counts).toEqual([2, 2, ""]);
+	expect(agentDraws).toBe(2);
+	expect(draws).toBe(0);
+	jobsEl.hidden = false;
+	jobsRender();
+	expect(draws).toBeGreaterThan(0);
+});
+
+test("waiting replies and loader updates draw once per frame, newest details win", async () => {
+	const frames = new Map<number, () => void>();
+	let serial = 0, draws = 0;
+	const pending: ((value: { notes: { text: string }[] }) => void)[] = [];
+	const { pv, pjLoadWaits, redraw, projectDraw, projectView } = new Function(
+		"requestAnimationFrame", "cancelAnimationFrame", "api", "countDraw", `
+		const pv = { waits: new Map(), tab: "work" }, projectView = { hidden: false };
+		const $ = () => ({}), pjProject = () => null, state = { projects: [] }, paint = countDraw;
+		const hooks = { redraw: [], readerClosed: [], refresh: [] };
+		${ui("project", "function pjWaitWhy", "function pjSection")}
+		${ui("project", "/* ---------- Drawing ---------- */", "function pjSetTab")}
+		${ui("project", "hooks.redraw.push(")}
+		return { pv, pjLoadWaits, redraw: hooks.redraw[0], projectDraw, projectView };`)(
+		(fn: () => void) => { frames.set(++serial, fn); return serial; },
+		(id: number) => frames.delete(id),
+		() => new Promise((resolve) => pending.push(resolve)),
+		() => draws++,
+	);
+	const rows = Array.from({ length: 20 }, (_, id) => ({ id, updated_at: "first" }));
+	pjLoadWaits(rows);
+	pjLoadWaits(rows);
+	expect(pending).toHaveLength(20);
+	pjLoadWaits([{ id: 0, updated_at: "second" }]);
+	pending.pop()!({ notes: [{ text: "new" }] });
+	for (const send of pending) send({ notes: [{ text: "old" }] });
+	await Promise.resolve();
+	for (let i = 0; i < 4; i++) redraw();
+	expect(pv.waits.get(0).why).toBe("new");
+	expect(pv.waits.get(19).why).toBe("old");
+	expect(frames.size).toBe(1);
+	for (const fn of [...frames.values()]) fn();
+	expect(draws).toBe(1);
+	redraw();
+	expect(frames.size).toBe(1);
+	projectDraw(); // An immediate action consumes any pending refresh.
+	expect(draws).toBe(2);
+	expect(frames.size).toBe(0);
+	projectView.hidden = true;
+	redraw();
+	expect(frames.size).toBe(0);
+	projectView.hidden = false;
+	pv.tab = "pages";
+	redraw(); // Moving a report group restores focus on the new heading right after redraw().
+	expect(draws).toBe(3);
+	expect(frames.size).toBe(0);
+});

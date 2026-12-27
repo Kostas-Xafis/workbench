@@ -281,7 +281,6 @@ function agRender() {
 	draw(agLane("stuck"), v.stuck, agStuckCard, empty.stuck, "stuck");
 	if (v.lost.length) draw(lostBox.querySelector(".ag-list"), v.lost, agLostCard, ["", ""], "lost");
 	draw(agEl.querySelector(".ag-log .ag-list"), v.finished, agLogRow, [`Nothing finished ${sinceWords}`, ""]);
-	if (typeof jobsRender === "function") jobsRender();
 }
 
 /* ---------- Acting ---------- */

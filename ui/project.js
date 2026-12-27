@@ -51,7 +51,7 @@ defineView({
 		pv.rulings.slug = p.slug;
 		useProject(p.slug);
 		projectDraw();
-		if (typeof runsLoad === "function") runsLoad().then(projectDraw);
+		if (typeof runsLoad === "function") runsLoad().then(pjDrawSoon);
 		if (pv.tab === "done") loadProjectDone();
 	},
 	title: (p) => projectName(p.slug),
@@ -204,12 +204,18 @@ function pjLoadWaits(list) {
 	for (const i of list) {
 		const had = pv.waits.get(i.id);
 		if (had && had.at === i.updated_at) continue;
-		pv.waits.set(i.id, { at: i.updated_at, why: had?.why ?? "", on: had?.on ?? [], since: had?.since ?? null });
+		const pending = { at: i.updated_at, why: had?.why ?? "", on: had?.on ?? [], since: had?.since ?? null };
+		pv.waits.set(i.id, pending);
 		api(`/api/items/${i.id}`).then((full) => {
+			// A later refresh or a project change may already have replaced this request.
+			if (pv.waits.get(i.id) !== pending) return;
 			const since = [...full.notes].reverse().find((n) => /→ waiting$/.test(n.text) || /^Waits on /.test(n.text))?.at ?? null;
 			pv.waits.set(i.id, { at: i.updated_at, why: pjWaitWhy(full.notes), on: full.waits_on ?? [], since });
-			projectDraw();
-		}).catch(() => {});
+			pjDrawSoon();
+		}).catch(() => {
+			// A failed read should be retried on the next draw, unless a newer request has already taken over.
+			if (pv.waits.get(i.id) === pending) pv.waits.delete(i.id);
+		});
 	}
 }
 
@@ -299,7 +305,10 @@ function pjRoving(pane) {
 	const rows = [...pane.querySelectorAll(".k-row")];
 	if (!rows.length) return;
 	const on = rows.find((r) => Number(r.dataset.id) === pv.sel) ?? rows[0];
-	for (const r of rows) r.tabIndex = r === on ? 0 : -1;
+	for (const r of rows) {
+		const index = r === on ? 0 : -1;
+		if (r.tabIndex !== index) r.tabIndex = index;
+	}
 }
 const pjFit = (ta) => { if (!ta) return; ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`; ta.style.overflowY = ta.scrollHeight > 220 ? "auto" : "hidden"; };
 
@@ -342,7 +351,14 @@ function pjDone() {
 
 /* ---------- Drawing ---------- */
 
+// Several loaders can finish between paints, especially one detail request per waiting item.
+// Draw their latest state together. A direct action (tab, reorder, selection) still draws immediately.
+let pjFrame = null;
+function pjDrawSoon() {
+	if (!projectView.hidden && pjFrame === null) pjFrame = requestAnimationFrame(projectDraw);
+}
 function projectDraw() {
+	if (pjFrame !== null) { cancelAnimationFrame(pjFrame); pjFrame = null; }
 	if (projectView.hidden || pv.dragging) return;
 	const p = pjProject();
 	$("#pj").hidden = !p;
@@ -543,8 +559,8 @@ wireRulings($("#pj-pane-rulings"), pv.rulings);
 
 /* ---------- Drawing again when what it shows changed ---------- */
 
-// Every loader calls redraw() when what it loaded changed, and so do the goal and link dialogs when they save.
-hooks.redraw.push(() => projectDraw());
+// Batch the long Work list. Other tabs need synchronous redraws, e.g. moving a Pages group restores focus immediately.
+hooks.redraw.push(() => pv.tab === "work" ? pjDrawSoon() : projectDraw());
 // The run box and the tracker dialog change what a row or a meter shows.
 hooks.readerClosed.push(() => projectDraw());
 hooks.refresh.push(() => { if (!projectView.hidden && pv.tab === "done") loadProjectDone(); });

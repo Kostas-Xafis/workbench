@@ -9,7 +9,7 @@ let rulingsLoaded = false;
 async function loadRulings() {
 	try {
 		const list = await api("/api/rulings");
-		const changed = JSON.stringify(list) !== JSON.stringify(state.rulings);
+		const changed = !sameAnswer(list, state.rulings);
 		state.rulings = list;
 		rulingsLoaded = true;
 		if (changed) { redraw(); for (const [el, st] of rulingPanes) if (rulingPaneShown(el)) renderRulings(el, st); }

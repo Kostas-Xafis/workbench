@@ -19,16 +19,17 @@
 
 const runs = { info: null, byItem: new Map(), timer: 0, fast: 0, test: null, testing: false, panel: null };
 const RUN_ASKS = ["decision", "review", "notice"];
+const runSummary = (info) => [info?.active ?? [], info?.runs?.[0] ?? null, info?.starts ?? null];
 
 async function runsLoad() {
 	try {
 		const info = await api("/api/runs");
-		const before = JSON.stringify(runs.info?.active ?? []) + JSON.stringify(runs.info?.runs?.[0] ?? null) + JSON.stringify(runs.info?.starts ?? null);
+		const changed = info !== runs.info && !sameAnswer(runSummary(info), runSummary(runs.info));
 		runs.info = info;
 		// The newest run per item: the ones still going first.
 		runs.byItem = new Map();
 		for (const r of [...info.active, ...info.runs]) if (!runs.byItem.has(r.item_id)) runs.byItem.set(r.item_id, r);
-		if (before !== JSON.stringify(info.active) + JSON.stringify(info.runs[0] ?? null) + JSON.stringify(info.starts ?? null)) {
+		if (changed) {
 			redraw();
 			if (settings.tab === "agents" && !$("#settings-view").hidden) renderSettings();
 		}

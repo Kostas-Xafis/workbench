@@ -24,13 +24,18 @@ const NAV_IC = {
 const navSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.5">${d}</g></svg>`;
 const navCounts = new Map();
 function navCount(name, n, st) {
-	navCounts.set(name, { n, st });
-	renderNav();
+	navCountMany([[name, n, st]]);
 }
 // Several at once ([[name, n, state], …]), drawn once.
 function navCountMany(list) {
-	for (const [name, n, st] of list) navCounts.set(name, { n, st });
-	renderNav();
+	let changed = false;
+	for (const [name, n, st] of list) {
+		const last = navCounts.get(name);
+		if (last && last.n === n && last.st === st) continue;
+		navCounts.set(name, { n, st });
+		changed = true;
+	}
+	if (changed) renderNav();
 }
 // What waits on you in a project (the Inbox's count, inbox.js): the same number in the nav's row, the phone's Projects
 // sheet and the project's page.

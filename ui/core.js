@@ -183,6 +183,9 @@ function patched(old, d) {
 	if (order.length !== by.size || order.some((k) => !by.has(k))) throw new Error("delta doesn't fit");
 	return list ? order.map((k) => by.get(k)) : Object.fromEntries(order.map((k) => [k, by.get(k)]));
 }
+// Some loaders also get full answers from edits. For a cached GET, skip serializing the same data twice.
+const sameAnswer = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 // The last answer to each plain GET, by its ETag (src/fresh.ts). Asked again, the board answers 304 with no body when
 // nothing changed, and api() gives back the very same object: a loader that gets what it already has can skip its
 // render (`data === before`). Most of the 10 s poll is this. Don't change what api() gives you; copy it first.

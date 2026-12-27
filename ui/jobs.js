@@ -39,7 +39,6 @@ async function jobsLoad() {
 		// (kept.js), what it said last.
 		if (!keep.lost) jobs.data = null;
 	}
-	// Drawn on every poll even when the answer is the same: "12 min left" ticks with the clock.
 	const before = jobs.running;
 	jobsRender();
 	navCount("jobs", jobs.running || "", "running");
@@ -149,18 +148,18 @@ function jbGhRender() {
 }
 
 function jobsRender() {
+	// Every view needs the count. Only Jobs needs the rows, refreshed even on a 304 so the times tick.
+	jobs.running = jobsRunning();
+	if (!jobsOn()) return;
 	jbSec.hidden = false;
 	const none = jbSec.querySelector(".jb-none");
 	if (!jobs.data) {
-		jobs.running = 0;
 		none.hidden = false;
 		paint(none, "This board doesn't list jobs yet: update it, and they show here.");
 		return;
 	}
 	const devs = jbView(), gh = jbGhView();
-	const running = jobsRunning();
-	jobs.running = running;
-	jbSec.querySelector("h2 i").textContent = running || "";
+	jbSec.querySelector("h2 i").textContent = jobs.running || "";
 	none.hidden = !!(devs.length || gh.length);
 	const empty = `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " Runs on GitHub show by themselves." : ""}`;
 	paint(none, devs.length || gh.length ? "" : empty);

@@ -59,7 +59,7 @@ function meterRow(m, { none = "", detail = false } = {}) {
 
 async function loadTrackers() {
 	const list = await api("/api/trackers");
-	if (JSON.stringify(list) === JSON.stringify(state.trackers)) return;
+	if (sameAnswer(list, state.trackers)) return;
 	state.trackers = list;
 	redraw();
 	renderNav();

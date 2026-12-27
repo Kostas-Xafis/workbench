@@ -21,7 +21,7 @@ function runSettingsHooks(key) {
 async function loadSettings() {
 	try {
 		const [values, defs] = await Promise.all([api("/api/settings"), Object.keys(state.settingDefs).length ? state.settingDefs : api("/api/settings/defs")]);
-		const changed = JSON.stringify(values) !== JSON.stringify(state.settings);
+		const changed = !sameAnswer(values, state.settings);
 		state.settingDefs = defs;
 		state.settings = values;
 		if (changed) { runSettingsHooks(); renderSettings(); }

@@ -11,7 +11,7 @@ const apState = (slug) => ap.list.find((x) => x.slug === slug);
 async function apLoad() {
 	try {
 		const list = await api("/api/autopilot");
-		if (JSON.stringify(list) === JSON.stringify(ap.list)) return;
+		if (sameAnswer(list, ap.list)) return;
 		ap.list = list;
 		redraw();
 	} catch {}
