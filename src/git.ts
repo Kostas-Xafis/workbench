@@ -49,6 +49,39 @@ export async function defaultBranch(cwd: string) {
 	}
 }
 
+/** Count the first 60 unmerged branches on each side in one history walk. Use full refs so
+ * a local and an origin branch with the same name can have different tips. */
+async function countAhead(cwd: string, base: string, local: RepoState["unmerged"], remote: NonNullable<RepoState["remoteUnmerged"]>) {
+	const refs = new Map<string, { ahead?: number }>();
+	for (const b of local.slice(0, 60)) refs.set(`refs/heads/${b.name}`, b);
+	for (const b of remote.slice(0, 60)) refs.set(`refs/remotes/origin/${b.name}`, b);
+	if (!refs.size) return;
+	// A closing parenthesis in a legal branch name would end the format field early.
+	if (!base.includes(")")) {
+		try {
+			const counts = await git(cwd, "for-each-ref", `--format=%(refname)\t%(ahead-behind:${base})`, "--", ...refs.keys());
+			for (const line of lines(counts)) {
+				const [ref, pair] = line.split("\t");
+				const branch = refs.get(ref);
+				if (!branch || !/^\d+ \d+$/.test(pair)) continue;
+				branch.ahead = Number(pair.split(" ")[0]);
+				refs.delete(ref);
+			}
+		} catch {} // Older Git has no ahead-behind field.
+	}
+	// Keep the fallback bounded even when several projects are refreshing at once.
+	const pending = [...refs];
+	while (pending.length) {
+		await Promise.all(
+			pending.splice(0, 4).map(async ([ref, branch]) => {
+				try {
+					branch.ahead = Number(await git(cwd, "rev-list", "--count", `${base}..${ref}`)) || 0;
+				} catch {} // A branch may have disappeared since we listed it.
+			}),
+		);
+	}
+}
+
 export async function repoState(p: Project): Promise<RepoState> {
 	const empty = {
 		project: p.slug,
@@ -80,27 +113,13 @@ export async function repoState(p: Project): Promise<RepoState> {
 				.filter((r) => r.startsWith("origin/") && r !== "origin/HEAD")
 				.map((r) => r.slice("origin/".length));
 		const remoteUnmerged = fromOrigin(remoteOpen).map((name) => ({ name }) as { name: string; ahead?: number });
-		await Promise.all(
-			remoteUnmerged.slice(0, 60).map(async (b) => {
-				try {
-					b.ahead = Number(await git(cwd, "rev-list", "--count", `${base}..origin/${b.name}`)) || 0;
-				} catch {}
-			}),
-		);
 		// On an integration branch: what isn't merged there either.
 		const unmergedHead = branch && branch !== base ? heads(await git(cwd, "branch", "--no-merged", "HEAD", "--format=%(refname)").catch(() => "")) : undefined;
-		// How far each unmerged branch is ahead of the main branch (the first 60: one git each).
 		const branches = heads(unmerged).map((l) => {
 			const [name, date] = l.split("\t");
 			return { name, date } as { name: string; date: string; ahead?: number };
 		});
-		await Promise.all(
-			branches.slice(0, 60).map(async (b) => {
-				try {
-					b.ahead = Number(await git(cwd, "rev-list", "--count", `${base}..${b.name}`)) || 0;
-				} catch {}
-			}),
-		);
+		await countAhead(cwd, base, branches, remoteUnmerged);
 		let ahead = 0;
 		let behind = 0;
 		try {
