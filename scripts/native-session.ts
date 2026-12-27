@@ -1,8 +1,12 @@
 /** The live desktop's pipe to the existing board. The native window never needs a database or device token. */
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { open, unlink, mkdir } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { sqlTime } from "../src/asks";
-import { instanceId, localOrigin, nativeDatabase } from "./native-config";
+import { launcher, startsOnLogin } from "./native-launcher";
+import { updateCommand } from "./native-update";
+import type { NativeReports } from "./native-reports";
+import { binDir, packaged, instanceId, localOrigin, nativeDatabase } from "./native-config";
 import type { Item, Project } from "../src/db";
 import { cleanUrl, readSync, syncFile } from "../src/sync";
 import { DELTA, hashOf } from "../src/fresh";
@@ -43,7 +47,10 @@ export class NativeSession {
 	private readonly local: string;
 	private readonly cloud: { url: string; token: string } | null;
 	private readonly stop = new AbortController();
+	private reports?: NativeReports;
 	private server?: Bun.Subprocess;
+	private lan = false;
+	private ownsListener = false;
 	private starting?: Promise<void>;
 	private timer?: ReturnType<typeof setInterval>;
 	private socket?: WebSocket;
@@ -73,6 +80,7 @@ export class NativeSession {
 	}
 
 	private async ping() {
+		this.ownsListener = false;
 		let response: Response;
 		try {
 			response = await fetch(this.local + "/api/ping", {
@@ -89,17 +97,23 @@ export class NativeSession {
 		const info = await answer(response);
 		if (info?.app !== "workbench" || typeof info.db !== "string" || resolve(info.db) !== this.db)
 			throw new Error("The local address is not serving the selected Workbench database.");
+		this.ownsListener = this.server?.exitCode === null && info.pid === this.server.pid;
+		this.lan = info.lan === true;
 		return true;
 	}
 
 	// Only start the existing server when nobody is listening. It also owns the cloud helper.
-	private async ensureServer() {
+	private async ensureServer(enableLan = false) {
 		if (await this.ping()) return;
 		if (this.env.WB_APP_URL && (!this.env.WB_APP_DB && !this.env.WB_DB || existsSync(syncFile(this.db))))
 			throw new Error("The local test board is unavailable.");
 		this.stop.signal.throwIfAborted();
 		if (!this.server || this.server.exitCode !== null) {
-			this.server = Bun.spawn([process.execPath, join(import.meta.dir, "../src/server.ts")], {
+			await mkdir(dirname(this.db), { recursive: true, mode: 0o700 });
+			this.stop.signal.throwIfAborted();
+			const command = packaged ? [process.execPath, "--server"] : [process.execPath, join(import.meta.dir, "../src/server.ts")];
+			if (enableLan && !this.cloud) command.push("--lan");
+			this.server = Bun.spawn(command, {
 				env: { ...this.env, WB_DB: this.db, WB_PORT: new URL(this.local).port || "80" },
 				stdin: "ignore", stdout: "ignore", stderr: "ignore",
 			});
@@ -110,6 +124,24 @@ export class NativeSession {
 			if (this.server.exitCode !== null) break;
 		}
 		throw new Error("The Workbench server could not start.");
+	}
+
+	private async phoneAccess(enable: boolean) {
+		await this.connect();
+		const child = this.server;
+		if (this.cloud || !this.ownsListener || !child || child.exitCode !== null)
+			throw new Error("Only the local server started by this window can change phone access.");
+		if (this.lan === enable) return;
+		this.starting = (async () => {
+			child.kill();
+			await child.exited;
+			this.stop.signal.throwIfAborted();
+			this.server = undefined;
+			await this.ensureServer(enable);
+			if (!this.ownsListener || this.lan !== enable) throw new Error("Phone access could not be changed.");
+		})().finally(() => { this.starting = undefined; });
+		await this.starting;
+		void this.refresh();
 	}
 
 	private async connect() {
@@ -124,13 +156,23 @@ export class NativeSession {
 		else void this.starting.catch(() => {}); // The helper is optional. Do not delay a cloud request on it.
 	}
 
-	private request(path: string, method = "GET", body?: unknown, etag?: string) {
+	private request(path: string, method = "GET", body?: unknown, etag?: string, vaultAuth?: unknown) {
 		const origin = this.cloud?.url || this.local;
 		const url = new URL(path, origin);
-		if (!path.startsWith("/api/") || !url.pathname.startsWith("/api/") || url.origin !== origin || url.hash
+		const report = method === "GET" && /^\/r\/[1-9]\d*\?v=[1-9]\d*$/.test(path);
+		if ((!report && (!path.startsWith("/api/") || !url.pathname.startsWith("/api/"))) || url.origin !== origin || url.hash
 			|| /[\\\r\n]/.test(path) || !["GET", "POST", "PUT", "DELETE", "PATCH"].includes(method))
 			throw new Error("Invalid board request.");
 		const headers = new Headers();
+		if (/^\/api\/(vault|secrets)(?:\/|$)/.test(url.pathname)
+			&& url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+			throw new Error("Remote vault access requires HTTPS.");
+		if (vaultAuth !== undefined) {
+			if (typeof vaultAuth !== "string" || !/^[a-f0-9]{64}$/i.test(vaultAuth)
+				|| !/^\/api\/(?:secrets(?:\/[1-9]\d*)?|vault\/(?:access|rekey))$/.test(path))
+				throw new Error("Invalid vault request.");
+			headers.set("x-vault-auth", vaultAuth);
+		}
 		if (etag) headers.set("if-none-match", etag);
 		if (method === "GET" && path === "/api/items?bodies=open") headers.set(DELTA, etag || "0");
 		if (this.cloud) headers.set("authorization", `Bearer ${this.cloud.token}`);
@@ -231,20 +273,17 @@ export class NativeSession {
 
 	async dispatch(msg: Message) {
 		if (msg.op === "refresh") return this.refresh();
-		if (msg.op === "open") {
-			try {
-				if (typeof msg.route !== "string" || !msg.route.startsWith("#")) throw new Error("Invalid board route.");
-				await this.connect();
-				const { openBoard } = await import("./native-open");
-				await openBoard(msg.route);
-			} catch (error) {
-				this.setStatus(this.message(error));
-			}
-			return;
-		}
 		if (typeof msg.tag !== "string") return;
 		const reply = { type: "reply", tag: msg.tag };
 		try {
+			if (msg.op === "desktop" && msg.tag.startsWith("desktop:")) {
+				if (msg.action === "lan" && typeof msg.lan === "boolean") await this.phoneAccess(msg.lan);
+				if (msg.action === "login" && typeof msg.login === "boolean") launcher(msg.login ? "--start-on-login" : "--stop-on-login");
+				const data = await updateCommand(msg);
+				const canLan = !this.cloud && this.ownsListener && this.server?.exitCode === null;
+				this.send({ ...reply, ok: true, data: { ...data, login: startsOnLogin(), lan: this.lan, canLan } });
+				return;
+			}
 			await this.connect();
 			let data: unknown;
 			if (msg.op === "image" && Number.isSafeInteger(msg.id) && Number(msg.id) > 0) {
@@ -252,13 +291,50 @@ export class NativeSession {
 				if (!res.ok) await answer(res);
 				if (!res.headers.get("content-type")?.startsWith("image/")) throw new Error("Invalid board image.");
 				data = Buffer.from(await res.arrayBuffer()).toString("base64");
+			} else if (msg.op === "download" && msg.tag.startsWith("settings:")) {
+				if (typeof msg.path !== "string" || !/^\/api\/data\/(export|backups\/workbench-\d{4}-\d{2}-\d{2}-\d{6}\.db)$/.test(msg.path)
+					|| typeof msg.destination !== "string" || !isAbsolute(msg.destination)) throw new Error("Invalid export location.");
+				const res = await this.request(msg.path);
+				if (!res.ok) await answer(res);
+				if (!res.body) throw new Error("Export unavailable.");
+				const file = await open(msg.destination, "wx", 0o600).catch(err => { void res.body?.cancel(); throw err; });
+				try {
+					for await (const chunk of res.body) await file.writeFile(chunk);
+					await file.sync();
+				} catch (error) {
+					await unlink(msg.destination).catch(() => {});
+					throw error;
+				} finally { await file.close(); }
+				data = { saved: true };
+			} else if (msg.op === "report" && msg.tag.startsWith("reports:")) {
+				const { NativeReports } = await import("./native-reports");
+				this.reports ??= new NativeReports(async (path, method, body) => {
+					await this.connect();
+					return this.request(path, method, body);
+				}, this.send, !!this.cloud);
+				data = await this.reports.open(Number(msg.id));
 			} else if (msg.op === "api" && typeof msg.path === "string" && typeof msg.method === "string") {
-				data = await answer(await this.request(msg.path, msg.method, msg.body));
+				if (msg.vaultAuth !== undefined && !msg.tag.startsWith("vault:")) throw new Error("Invalid vault request.");
+				const response = await this.request(msg.path, msg.method, msg.body, undefined, msg.vaultAuth);
+				if (response.status === 409 && msg.method === "POST" && msg.path === "/api/runs"
+					&& msg.body && typeof msg.body === "object" && !("computer" in msg.body)) {
+					const conflict = await response.clone().json().catch(() => null);
+					const choices = conflict?.computers;
+					if (Array.isArray(choices) && choices.length && choices.every(c =>
+						typeof c?.device === "string" && c.device && typeof c.name === "string" && c.name)) {
+						const computers = choices.map(({ device, name }) => ({ device, name }));
+						this.send({ ...reply, ok: false, error: "No computer selected. Agent not started.", data: { computers, run: msg.body } });
+						return;
+					}
+				}
+				data = await answer(response);
 			} else throw new Error("Invalid board command.");
 			this.send({ ...reply, ok: true, data, error: "" });
 			if (msg.op === "api" && msg.method !== "GET") await this.refresh();
 		} catch (error) {
-			this.send({ ...reply, ok: false, data: null, error: this.message(error) });
+			const message = this.message(error);
+			this.send({ ...reply, ok: false, data: null, error: typeof msg.vaultAuth === "string" && msg.vaultAuth
+				? message.replaceAll(msg.vaultAuth, "[redacted]") : message });
 		}
 	}
 
@@ -267,6 +343,7 @@ export class NativeSession {
 		this.stop.abort();
 		if (this.timer) clearInterval(this.timer);
 		this.socket?.close();
+		this.reports?.close();
 		if (this.server?.exitCode === null) this.server.kill();
 	}
 }
@@ -274,7 +351,7 @@ export class NativeSession {
 async function main() {
 	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
 		/^(HOME|USER|PATH|LANG|LC_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_.*|DBUS_SESSION_BUS_ADDRESS|GTK_.*|GDK_.*|LD_LIBRARY_PATH|TMPDIR)$/.test(key)));
-	const child = Bun.spawn([join(import.meta.dir, "../dist/workbench-native"), "--live"], {
+	const child = Bun.spawn([join(binDir, "workbench-native"), "--live"], {
 		env: { ...env, WB_NATIVE_INSTANCE: instanceId(nativeDatabase(), process.env.WB_APP_URL || process.env.WB_PORT) },
 		stdin: "pipe", stdout: "pipe", stderr: "inherit",
 	});
@@ -312,4 +389,15 @@ async function main() {
 	}
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) {
+	if (Bun.argv[2] === "--launcher") launcher(Bun.argv[3]);
+	else if (packaged && Bun.argv[2] === "--server") {
+		if (!process.env.WB_DB) throw new Error("Missing packaged server database.");
+		// Share the packaged Bun executable with the window's parent process.
+		const { serve, serveMoved, exitWhenBoardMoves } = await import("../src/server");
+		const synced = readSync();
+		exitWhenBoardMoves(synced);
+		if (synced) serveMoved(synced);
+		else serve({ lan: Bun.argv.includes("--lan") });
+	} else await main();
+}

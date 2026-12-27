@@ -2,8 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-// Follow the installed desktop's lookup in src-tauri/src/server.rs. A local
-// checkout and its on-demand companion must always open the same board.
+// Resolve the same board path as the other desktop client.
 export function nativeDatabase(env = process.env) {
 	const home = env.HOME || homedir();
 	const dev = join(home, "Projects/workbench/workbench.db");
@@ -22,3 +21,6 @@ export function localOrigin(address: string) {
 		throw new Error("WB_APP_URL must point to a local Workbench server.");
 	return url.origin;
 }
+
+export const packaged = import.meta.dir.startsWith("/$bunfs/");
+export const binDir = packaged ? resolve(process.execPath, "..") : resolve(import.meta.dir, "../dist");

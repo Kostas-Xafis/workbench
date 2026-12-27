@@ -544,9 +544,12 @@ static void ed_action(GtkWidget *unused, gpointer data) {
     else if (!strcmp(action,"approve")) {
         if (ed_confirm(window,"Allow agents to read what members wrote here and start automatically?","Allow"))
             ed_send(id,"/agents-ok",NULL,NULL);
-    } else if (!strcmp(action,"full")) {
-        g_autofree char *route = g_strdup_printf("#item/wb-%s",strfield(i,"ref"));
-        open_board(route);
+    } else if (!strcmp(action,"diff") || !strcmp(action,"events")) {
+        gboolean diff = !strcmp(action,"diff");
+        int target = diff ? id : intfield(ed_at(ed_runs,0),"id");
+        g_autofree char *path = g_strdup_printf(diff ? "/api/items/%d/diff" : "/api/runs/%d/events",target);
+        g_autofree char *tag = g_strdup_printf("activity:%s:%d",action,target);
+        request_api(tag,"GET",path,NULL);
     } else if (!strcmp(action,"copy")) {
         g_autofree char *ref = g_strdup_printf("wb-%s",strfield(i,"ref"));
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD),ref,-1);
@@ -666,7 +669,8 @@ static void ed_render(void) {
     }
     ed_menu(menu,"Attach picture…","attach");
     ed_menu(menu,"Copy reference","copy");
-    ed_menu(menu,"Open in full board ↗","full");
+    if (*strfield(i,"branch")) ed_menu(menu,"Review branch changes…","diff");
+    if (run) ed_menu(menu,"Agent activity…","events");
     ed_menu(menu,NULL,NULL);
     if (*strfield(i,"member_wrote")) ed_menu(menu,"Allow agents…","approve");
     if (running) {
@@ -706,7 +710,32 @@ static void ed_render(void) {
     gtk_widget_show_all(ed_box);
 }
 
+// Retry only a launch that the board declined pending an explicit choice.
+static gboolean choose_computer(GtkWidget *parent, const char *tag, json_object *data) {
+    json_object *computers = json_object_object_get(data,"computers");
+    json_object *run = json_object_object_get(data,"run");
+    if (!ed_count(computers) || !run) return FALSE;
+    GtkWidget *box, *d = ed_dialog("Choose a computer","Start agent",&box);
+    gtk_window_set_transient_for(GTK_WINDOW(d),GTK_WINDOW(parent));
+    ed_line(box,"Which computer should run this agent?","brand");
+    GtkWidget *combo = pack(box,gtk_combo_box_text_new(),FALSE);
+    for (size_t i = 0; i < ed_count(computers); i++) {
+        json_object *c = ed_at(computers,i);
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo),strfield(c,"device"),strfield(c,"name"));
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(combo),0);
+    gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
+    gboolean retry = ed_show(d) == GTK_RESPONSE_OK;
+    if (retry) {
+        ed_set(run,"computer",gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)));
+        request_api(tag,"POST","/api/runs",json_object_get(run));
+    }
+    gtk_widget_destroy(d);
+    return retry;
+}
+
 static void editor_reply(const char *tag, gboolean ok, json_object *data, const char *error) {
+    if (!ok && data && choose_computer(ed_saving ? ed_saving : window,tag,data)) return;
     if (ed_saving && (!strcmp(tag,"edit:submit") || !strcmp(tag,"edit:create"))) {
         if (!ok) gtk_label_set_text(GTK_LABEL(ed_error),error);
         gtk_dialog_response(GTK_DIALOG(ed_saving),ok ? GTK_RESPONSE_APPLY : GTK_RESPONSE_REJECT);

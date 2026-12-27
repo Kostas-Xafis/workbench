@@ -87,6 +87,15 @@ static GtkWidget *scroller(GtkWidget *parent, GtkWidget *child) {
     gtk_container_add(GTK_CONTAINER(scroll), child);
     return pack(parent, scroll, TRUE);
 }
+static const char *scope_titles[] = {"All work", "Open work", "My inbox", "Agent work", "Closed work", "Deferred", "Decisions", "To do myself", "Reviews & notices", NULL};
+void desk_scope_count(int mode, uint64_t count) {
+    if (!live_mode || mode < 0 || mode >= (int)G_N_ELEMENTS(scope_titles) - 1) return;
+    GtkTreeModel *model = gtk_combo_box_get_model(GTK_COMBO_BOX(filters[3]));
+    GtkTreeIter iter;
+    if (!gtk_tree_model_iter_nth_child(model, &iter, NULL, mode)) return;
+    g_autofree char *label = g_strdup_printf("%s  (%" G_GUINT64_FORMAT ")", scope_titles[mode], count);
+    gtk_list_store_set(GTK_LIST_STORE(model), &iter, 0, label, -1);
+}
 static void filter(GtkWidget *box, int index, const char **options) {
     GtkWidget *combo = filters[index] = pack(box, gtk_combo_box_text_new(), index == 2);
     for (int i = 0; options[i]; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), options[i]);
@@ -111,8 +120,22 @@ static void column(int index, int width) {
 
 #include "session.h"
 #include "editor.h"
+#include "projects.h"
+#include "options.h"
+#include "vault.h"
+static gboolean native_notifying(void);
+static gboolean native_notify_set(gboolean enabled);
+#include "settings.h"
+#include "reports.h"
 #include "panels.h"
 #include "shell.h"
+static gboolean native_notifying(void) {
+    return gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(shell.notify_check));
+}
+static gboolean native_notify_set(gboolean enabled) {
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(shell.notify_check),enabled);
+    return native_notifying();
+}
 static void search_archive(void) { panel_load(ARCHIVE); }
 
 void desk_active(uint64_t id) {
@@ -120,7 +143,7 @@ void desk_active(uint64_t id) {
     current_id = id;
     if (id == requested_id) requested_id = 0;
     if (!live_mode || (!selection_changed && !refreshed)) return;
-    if (refreshed) shell_board(board_data);
+    if (refreshed) { shell_board(board_data); settings_first_board(); }
     refreshed = FALSE;
     json_object *items = json_object_object_get(board_data, "items");
     json_object *selected = NULL;
@@ -170,7 +193,7 @@ int desk_start(int live) {
     connection = label(top, "snapshot", live ? "Connecting…" : "Read-only snapshot", TRUE);
     if (live) {
         panel_menu(top);
-        filter(top, 3, (const char *[]){"All work", "Open work", "My inbox", "Agent work", "Closed work", "Deferred", "Decisions", "To do myself", "Reviews & notices", NULL});
+        filter(top, 3, scope_titles);
         gtk_combo_box_set_active(GTK_COMBO_BOX(filters[3]), 1);
     }
     GtkWidget *panels = group(root, "panels", GTK_ORIENTATION_HORIZONTAL, 0, TRUE);

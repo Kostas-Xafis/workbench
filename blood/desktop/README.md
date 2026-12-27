@@ -1,19 +1,29 @@
 # Workbench Native for Linux
 
-The live desktop uses a Blood event loop and search index, GTK 3 widgets implemented in C, and a Bun process for the existing board API. The primary window runs without WebKit. Opening a tool marked ↗ or choosing **Full view** starts the checkout’s Tauri host on demand. This is a separate Linux client with a shared board. Saving an edit affects the same items that appear on the web and on paired devices.
+Workbench Native shares the live board with the web client and paired devices. Blood runs the event loop, holds the current snapshot and handles search, filters and counts. C implements the GTK 3 widgets. A Bun parent handles the board API and starts the existing server when necessary. The main window does not load WebKit. Only opening an interactive HTML report starts a separate WebKitGTK reader.
 
-## Run
+## Build and run
 
-From a built checkout, run `bun run desktop:native`. For a fresh build, use Blood 0.0.24, Clang 21 with C23 `#embed`, pkg-config, GTK 3 and json-c development files. The Debian and Ubuntu packages are `libgtk-3-dev` and `libjson-c-dev`. For a versioned Clang, set `BLOOD_CC=clang-21`. The full build also needs the [desktop build prerequisites](../../docs/desktop-app.md).
+For a source build, install Bun, Blood 0.0.24, Clang 21 with C23 `#embed`, a C compiler, pkg-config and the development packages for GTK 3, json-c, OpenSSL and WebKitGTK 4.1 (2.40+). On Debian or Ubuntu the library packages are `libgtk-3-dev`, `libjson-c-dev`, `libssl-dev` and `libwebkit2gtk-4.1-dev`. Set `BLOOD_CC=clang-21` if needed. No Rust, Cargo or Tauri installation is required.
 
 ```sh
-bun run build:native:full
-bun run desktop:native
+bun run build:native           # GTK executable and HTML report reader
+bun run desktop:native         # launch from the checkout
+bun run build:native:full      # build a movable directory with Bun included
+./dist/workbench-native-linux-x64/workbench
 ```
 
-For GTK development, `bun run build:native` rebuilds just `dist/workbench-native`. The on-demand views need the matching `src-tauri/target/release/workbench-app` and its server. The launcher accepts an absolute `WB_NATIVE_HOST` path to another trusted build with native routing support.
+The example shows x86-64. Keep the entire architecture-specific directory together. The packaged launcher and local server share one executable and run in separate processes. The computer needs the runtime libraries listed above. The package needs neither the source checkout nor a separate Bun or Blood installation.
 
-The optional `bun run desktop:launcher` command adds **Workbench Native** to the Linux applications menu. The shortcut points into the checkout. Run it again after moving the folder. Pass `--start-on-login` to also start at login, `--stop-on-login` to disable that behavior or `--remove` to remove both shortcuts. The installed release and nightly shortcuts stay separate. This checkout build has no signed native update channel. Rebuild it after source changes.
+To add **Workbench Native** to the applications menu, run `./workbench --launcher` inside the package or `bun run desktop:launcher` from the checkout. This opts into the native window for `wb open` on Linux with gtk-launch. Append `--start-on-login` to also start at login, `--stop-on-login` to disable autostart, or `--remove` to remove both shortcuts. Run the command again after moving the folder. The other desktop shortcuts are separate.
+
+## Desktop controls
+
+The top-right menu controls notifications, tray use and zoom. Notifications are opt-in and omit item contents. Tray support requires XEmbed. Without a tray, closing exits. Window preferences live under `$XDG_CONFIG_HOME/workbench-native/desktop.ini` (normally `~/.config/workbench-native/desktop.ini`). A second launch for the same board raises the existing window when a session bus is available.
+
+**Desktop & updates** controls login startup and phone access. Only the local server started by the current window can be restarted here. Turning on phone access makes the pairing page reachable on the local network for that server session. Use a trusted network and pair phones in Settings. If another service runs the board, configure network access there.
+
+Unsigned packages and checkout builds update by rebuilding. For release builds, the publisher can set `WB_NATIVE_SIGNING_KEY` to the path of a protected Ed25519 PEM private key before running `bun run build:native:full`. Only the public key and signed manifest ship with the binaries. Start from a trusted package. For later versions, enter an absolute folder or HTTPS directory containing the published files, or supply `WB_NATIVE_FEED` to prefill it. The updater verifies the pinned signature, platform, newer version and file sizes and hashes. Installation stages a new directory under `$XDG_DATA_HOME/workbench-native/versions` and switches the shortcuts. Quit and reopen from the applications menu to use it. No public update feed is configured by default.
 
 ## Working with the board
 
@@ -29,11 +39,11 @@ The optional `bun run desktop:launcher` command adds **Workbench Native** to the
 | Ctrl + / − / 0 | Change or reset zoom |
 | Ctrl M / W / Q | Minimize, close or quit |
 
-**More** on an item provides status changes, handoffs, deferral, pictures, agent operations and a link to the same item on the full board. Actions depend on the item. Select a linked item to follow a dependency. Decisions accept a single option, several options or written answers. Checks save results step by step.
+**More** on an item provides status changes, handoffs, deferral, pictures and agent operations. Actions depend on the item. Select a linked item to follow a dependency. Decisions accept a single option, several options or written answers. Checks save results step by step.
 
-**Workspace** opens project, goal and ruling editors, as well as lists for agents, jobs, catch-up, reports, links, trackers, usage and analytics. Those lists refresh with **Reload**. **Full view** opens the detailed dashboards, such as agent merge review and usage charts. Report contents, the vault, setup, board settings and the complete board use the authenticated Tauri window. Close it with **Quit** to release WebKit when its own close-to-tray option is enabled.
+**Workspace** opens project, goal and ruling editors, agent runs and permissions, jobs, catch-up, reports, links, trackers, usage, analytics, Vault, Settings and the setup guide. Use the charts’ menus to change the date range, project and metric. Tracker readings and history use native dialogs. The report reader offers version selection, interactive board data and saved state. Sharing is available on a local board.
 
-The top-right menu controls native notifications, tray use and zoom. Notifications are opt-in and omit item contents. Tray support requires XEmbed. Without a tray, closing exits. Window preferences live under `$XDG_CONFIG_HOME/workbench-native/desktop.ini` (normally `~/.config/workbench-native/desktop.ini`). A second launch for the same board raises the existing window when a session bus is available.
+The vault uses the existing board format. The desktop asks for the password again for sensitive actions. Agent requests still go through the computer’s separate vault consent dialog. Board exports and backup downloads require a new destination file and are private to the current user.
 
 ## Data and isolation
 
@@ -45,4 +55,12 @@ For a **read-only snapshot**, run `./dist/workbench-native blood/desktop/demo.js
 
 ## Verification
 
-`bun run test:blood` runs Blood lint, model and usage scanner tests, release builds and Bun integration tests. `bun run test:native-ui` needs the built GTK binary, Xvfb, xauth and xdotool. It exercises search, live board replacement while editing, a rejected save, retry, selection and exit on a synthetic board. The routing tests for the Tauri host run with `cargo test --locked` in `src-tauri`.
+`bun run test:blood` runs Blood lint, model and usage scanner tests, release builds and Bun integration tests. Run these additional checks with Xvfb, xauth, xdotool and a session bus installed.
+
+```sh
+bun run test:native-ui
+bun run test:native-vault
+WB_TEST_NATIVE_REPORT_READER=1 dbus-run-session -- xvfb-run -a bun test test/native-reports.test.ts
+```
+
+The UI check exercises search, live board replacement while editing, rejected saves, retry, selection and exit. The vault check uses a disposable board and checks interoperability with WebCrypto. The optional reader test opens a real report, saves state and follows an item link.

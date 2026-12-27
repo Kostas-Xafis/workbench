@@ -55,14 +55,18 @@ static void request_image(const char *tag, int id) {
     json_object_object_add(obj, "id", json_object_new_int(id));
     send_request("image", tag, obj);
 }
-static void open_board(const char *hash) {
-    json_object *obj = json_object_new_object();
-    json_object_object_add(obj, "route", json_object_new_string(hash));
-    send_request("open", NULL, obj);
-}
 static void refresh_board(void) {
     send_request("refresh", NULL, json_object_new_object());
     if (current_id) editor_refresh();
+}
+// A list or activity reply can open a modal window. Let the input watch
+// return first so live updates continue to drain while the window is open.
+static gboolean show_panel_reply(gpointer ptr) {
+    json_object *msg = ptr;
+    if (event != CLOSE) panel_reply(strfield(msg,"tag"),intfield(msg,"ok"),
+        json_object_object_get(msg,"data"),strfield(msg,"error"));
+    json_object_put(msg);
+    return G_SOURCE_REMOVE;
 }
 static gboolean receive_line(GIOChannel *source, GIOCondition condition, gpointer unused) {
     gchar *line = NULL;
@@ -89,6 +93,8 @@ static gboolean receive_line(GIOChannel *source, GIOCondition condition, gpointe
         json_object *data = json_object_object_get(msg, "data");
         const char *error = strfield(msg, "error");
         if (g_str_has_prefix(tag, "edit:")) editor_reply(tag, ok, data, error);
+        else if (g_str_has_prefix(tag,"list:") || g_str_has_prefix(tag,"activity:"))
+            g_idle_add(show_panel_reply,json_object_get(msg));
         else panel_reply(tag, ok, data, error);
     }
     json_object_put(msg);

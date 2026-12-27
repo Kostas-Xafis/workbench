@@ -165,3 +165,100 @@ test("the inbox respects assignment, project archival and deferrals even without
 	expect(after.items[3].mine).toBe(true);
 	expect(after.wake).toBe("");
 });
+
+test("vault authorization stays on vault requests and exports create private files without overwriting", async () => {
+	const home = folder();
+	const path = join(home, "board.db");
+	const destination = join(home, "export.json");
+	const vaultAuth = "ab".repeat(32);
+	const seen: [string, string | null][] = [];
+	const exported = "export\n".repeat(200000);
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch(req) {
+			const route = new URL(req.url).pathname;
+			if (route === "/api/ping") return Response.json({ app: "workbench", db: path });
+			seen.push([route, req.headers.get("x-vault-auth")]);
+			if (route === "/api/data/export") return new Response(exported);
+			return Response.json({});
+		},
+	});
+	const out: Message[] = [];
+	const session = new NativeSession(msg => out.push(msg), { WB_APP_DB: path, WB_APP_URL: server.url.origin });
+	try {
+		const request = { op: "api", tag: "vault:read", method: "GET", path: "/api/secrets/1", vaultAuth };
+		await session.dispatch(request);
+		expect(out.at(-1)).toMatchObject({ ok: true });
+		for (const change of [{ tag: "other" }, { path: "/api/projects" }, { vaultAuth: "bad" }]) {
+			await session.dispatch({ ...request, ...change });
+			expect(out.at(-1)).toMatchObject({ ok: false });
+		}
+		expect(seen).toEqual([[request.path, vaultAuth]]);
+		const download = { op: "download", tag: "settings:export", path: "/api/data/export", destination };
+		await session.dispatch(download);
+		expect(out.at(-1)).toMatchObject({ ok: true, data: { saved: true } });
+		expect(seen.at(-1)).toEqual([download.path, null]);
+		expect((await Bun.file(destination).stat()).mode & 0o777).toBe(0o600);
+		expect(await Bun.file(destination).text() === exported).toBe(true);
+		writeFileSync(destination, "keep");
+		for (const change of [{}, { path: "/api/data/backups/other.db" }, { destination: "relative" }]) {
+			await session.dispatch({ ...download, ...change });
+			expect(out.at(-1)).toMatchObject({ ok: false });
+		}
+		expect(await Bun.file(destination).text()).toBe("keep");
+		expect(JSON.stringify(out)).not.toContain(vaultAuth);
+	} finally {
+		session.close();
+		server.stop(true);
+	}
+});
+
+test("desktop phone access cannot restart an independently managed local server", async () => {
+	const path = join(folder(), "managed.db");
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		fetch: () => Response.json({ app: "workbench", db: path, pid: process.pid, lan: false }),
+	});
+	const out: Message[] = [];
+	const session = new NativeSession(msg => out.push(msg), { WB_APP_DB: path, WB_APP_URL: server.url.origin });
+	try {
+		const desktop = { op: "desktop", tag: "desktop:1" };
+		await session.dispatch({ ...desktop, action: "lan", lan: true });
+		expect(out.at(-1)).toMatchObject({ ok: false, error: expect.stringContaining("started by this window") });
+		await session.dispatch({ ...desktop, action: "info" });
+		expect(out.at(-1)).toMatchObject({ ok: true, data: { canLan: false, lan: false } });
+	} finally {
+		session.close();
+		server.stop(true);
+	}
+});
+
+test("a run conflict offers eligible computers without starting or retrying automatically", async () => {
+	const path = join(folder(), "picker.db");
+	const computers = [{ device: "a", name: "Laptop" }, { device: "b", name: "Office" }];
+	const attempts: unknown[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		async fetch(req) {
+			if (new URL(req.url).pathname === "/api/ping") return Response.json({ app: "workbench", db: path });
+			attempts.push(await req.json());
+			return Response.json({ error: "Choose a computer", computers }, { status: 409 });
+		},
+	});
+	const out: Message[] = [];
+	const session = new NativeSession(msg => out.push(msg), { WB_APP_DB: path, WB_APP_URL: server.url.origin });
+	try {
+		const run = { item: 12, answer: "Option B" };
+		const request = { op: "api", method: "POST", path: "/api/runs", tag: "edit:submit", body: run };
+		await session.dispatch(request);
+		expect(out.at(-1)).toMatchObject({ ok: false, data: { computers, run } });
+		expect(attempts).toEqual([run]);
+		const selected = { ...run, computer: "b" };
+		await session.dispatch({ ...request, body: selected });
+		expect(attempts).toEqual([run, selected]);
+		expect(out.at(-1)).toMatchObject({ ok: false, error: "Choose a computer", data: null });
+	} finally {
+		session.close();
+		server.stop(true);
+	}
+});

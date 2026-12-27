@@ -5348,7 +5348,6 @@ dependencies = [
  "dlopen2",
  "gtk",
  "libc",
- "regex",
  "semver",
  "serde",
  "serde_json",

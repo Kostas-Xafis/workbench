@@ -79,12 +79,25 @@ try {
 	send({ type: "reply", tag: retry.tag, ok: true, data: { id: 3 } });
 	board(first, second, item(3, "Third"));
 	await selected(3);
+	const conflict = { type: "reply", tag: "edit:save", ok: false, error: "No computer selected.", data: {
+		computers: [{ device: "a", name: "Laptop" }, { device: "b", name: "Office" }], run: { item: 3 },
+	} };
+	send(conflict);
+	await focus("Choose a computer");
+	x("key", "Escape");
+	await Bun.sleep(120);
+	assert.equal(messages.some(m => m.path === "/api/runs"), false);
+	send(conflict);
+	await focus("Choose a computer");
+	x("key", "Down", "Tab", "Tab", "Return");
+	const start = await until("run on selected computer", () => messages.find(m => m.path === "/api/runs"));
+	assert.deepEqual(start.body, { item: 3, computer: "b" });
 	await focus("Workbench");
 	x("key", "ctrl+q");
 	await until("quit", () => child.exitCode !== null);
 	await read;
 	assert.equal(child.exitCode, 0);
-	console.log("GTK search, refresh, draft recovery, creation and selection passed.");
+	console.log("GTK search, refresh, draft recovery, creation, selection and computer choice passed.");
 } finally {
 	if (child.exitCode === null) child.kill();
 	await child.exited;

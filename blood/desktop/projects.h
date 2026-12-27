@@ -11,6 +11,7 @@ static struct {
     char *focus;
 } proj;
 static guint proj_request;
+#include "queue.h"
 
 static void proj_call(const char *method, const char *path, json_object *body) {
     gtk_widget_set_sensitive(proj.content, FALSE);
@@ -207,6 +208,7 @@ static void proj_show(json_object *item) {
         button(actions, retired ? "Restore" : proj.project ? "Archive" : "Retire", G_CALLBACK(proj_toggle));
     }
     if (item && proj.project) {
+        button(actions, "Next up & Autopilot", G_CALLBACK(queue_project));
         GtkWidget *more = pack(actions, gtk_menu_button_new(), FALSE);
         gtk_button_set_label(GTK_BUTTON(more), "More ▾");
         GtkWidget *menu = gtk_menu_new();
@@ -273,6 +275,7 @@ static void proj_filter(void) {
     }
 }
 static void projects_reply(const char *tag, gboolean ok, json_object *data, const char *error) {
+    if (g_str_has_prefix(tag, "proj:queue:")) { queue_reply(tag, ok, data, error); return; }
     g_autofree char *prefix = g_strdup_printf("proj:%u:", proj_request);
     if (!proj.dialog || !g_str_has_prefix(tag, prefix)) {
         if (!ok) feedback(error);
@@ -313,6 +316,7 @@ static void projects_open(const char *view) {
         g_signal_connect_swapped(proj.scope, "changed", G_CALLBACK(proj_filter), NULL);
     }
     button(bar, "Refresh", G_CALLBACK(proj_load));
+    if (proj.project) button(bar, "Start next…", G_CALLBACK(queue_preview));
     button(bar, "New", G_CALLBACK(proj_new));
     GtkWidget *split = group(proj.content, "columns", GTK_ORIENTATION_HORIZONTAL, 18, TRUE);
     GtkListStore *store = gtk_list_store_new(2, G_TYPE_INT, G_TYPE_STRING);

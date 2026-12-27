@@ -114,25 +114,14 @@ enum Cmd {
 
 /// Builder-time setup: the single-instance plugin, which has to be the first plugin.
 pub fn init<R: Runtime>(builder: Builder<R>) -> Builder<R> {
-    let plugin = tauri_plugin_single_instance::Builder::new().callback(|app, argv, _cwd| {
+    builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
         // A second start on login (`--hidden`) has nothing to show.
         if argv.iter().any(|a| a == crate::HIDDEN_ARG) {
             return;
         }
         eprintln!("workbench-app: launched again: bringing this window to the front");
-        crate::route::relaunch(app, &argv);
         crate::show_main(app);
-    });
-    // The checkout companion must not forward to an older installed build that
-    // ignores route arguments. Normal launches retain their usual instance name.
-    #[cfg(target_os = "linux")]
-    let plugin = match std::env::var("WB_NATIVE_INSTANCE") {
-        Ok(id) if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            plugin.dbus_id(format!("io.github.workbench.Board_{id}"))
-        }
-        _ => plugin,
-    };
-    builder.manage(crate::route::Pending::from_args()).plugin(plugin.build())
+    }))
 }
 
 /// Starts finding or starting the board in the background and returns at once. Runs inside Tauri's setup,

@@ -57,6 +57,13 @@ static void shell_zoom(gpointer data) {
     feedback(message);
 }
 
+static gboolean shell_scroll(GtkWidget *widget, GdkEventScroll *e, gpointer unused) {
+    if (!(e->state & GDK_CONTROL_MASK)) return FALSE;
+    if (e->direction == GDK_SCROLL_UP || e->delta_y < 0) shell_zoom(GINT_TO_POINTER(10));
+    else if (e->direction == GDK_SCROLL_DOWN || e->delta_y > 0) shell_zoom(GINT_TO_POINTER(-10));
+    return TRUE;
+}
+
 static void shell_present(void) {
     gtk_widget_show(window);
     gtk_window_deiconify(GTK_WINDOW(window));
@@ -88,9 +95,14 @@ static void shell_action(GtkWidget *menu, const char *label, GCallback fn, int a
 // Legacy XEmbed is the tray protocol available in GTK 3. Never hide a window if
 // the desktop has no tray, and bring it back if the tray disappears.
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+static void shell_tray_options(void) {
+    shell_present();
+    desktop_options();
+}
 static void shell_tray_popup(GtkStatusIcon *icon, guint button, guint time, gpointer unused) {
     GtkWidget *menu = gtk_menu_new();
     shell_action(menu, "Show Workbench", G_CALLBACK(shell_present), 0);
+    shell_action(menu, "Desktop & updates…", G_CALLBACK(shell_tray_options), 0);
     shell_action(menu, "Quit", G_CALLBACK(shell_quit), 0);
     g_signal_connect(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
     gtk_widget_show_all(menu);
@@ -189,6 +201,7 @@ static void shell_menu(GtkWidget *box) {
     shell_action(menu, "Zoom out   Ctrl −", G_CALLBACK(shell_zoom), -10);
     shell_action(menu, "Reset zoom   Ctrl 0", G_CALLBACK(shell_zoom), 0);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    shell_action(menu, "Desktop & updates…", G_CALLBACK(desktop_options), 0);
     shell_action(menu, "Minimize", G_CALLBACK(shell_minimize), 0);
     shell_action(menu, "Quit   Ctrl Q", G_CALLBACK(shell_quit), 0);
     gtk_widget_show_all(menu);
@@ -228,6 +241,8 @@ static void shell_init(GtkWidget *widget) {
                                    g_key_file_get_boolean(shell.prefs, "Desktop", "tray", NULL));
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(shell.notify_check),
                                    g_key_file_get_boolean(shell.prefs, "Desktop", "notifications", NULL));
+    g_signal_connect(tree,"scroll-event",G_CALLBACK(shell_scroll),NULL);
+    g_signal_connect(details,"scroll-event",G_CALLBACK(shell_scroll),NULL);
     g_signal_connect(widget, "configure-event", G_CALLBACK(shell_size), NULL);
     g_signal_connect(widget, "delete-event", G_CALLBACK(shell_close), NULL);
     g_signal_connect(widget, "destroy", G_CALLBACK(shell_save), NULL);

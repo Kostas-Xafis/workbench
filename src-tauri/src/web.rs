@@ -42,7 +42,6 @@ pub fn attach<'a, R: Runtime, M: Manager<R>>(
     let nav_app = app.clone();
     let win_app = app.clone();
     builder
-        .on_page_load(crate::route::page_load)
         .on_navigation(move |url| {
             if stays_in_app(&nav_app, url) {
                 return true;

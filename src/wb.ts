@@ -33,6 +33,18 @@ const { values: o, positionals: args } = (() => {
 	}
 })();
 
+// Installing the per-user Native shortcut opts into it for both kinds of
+// board. Leave the existing app and browser fallback alone if unavailable.
+if (args[0] === "open" && !o.help && process.platform === "linux") {
+	const dir = process.env.XDG_DATA_HOME || `${process.env.HOME}/.local/share`;
+	const entry = Bun.file(`${dir}/applications/workbench-native.desktop`);
+	const launcher = Bun.which("gtk-launch");
+	if (launcher && (await entry.text().catch(() => "")).split("\n").includes("X-Workbench-Native=true")) {
+		const result = Bun.spawn([launcher, "workbench-native"], { stdio: ["ignore", "ignore", "ignore"] });
+		if (await result.exited === 0) process.exit(0);
+	}
+}
+
 // `wb sync …`, and every command while the board is in the cloud: then this computer's database stays closed.
 if (cloudFirst(args[0])) {
 	try {

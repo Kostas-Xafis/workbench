@@ -31,12 +31,14 @@ A new board opens the setup guide by itself: your name, your first projects, the
 
 ## Optional Blood tools on Linux
 
-The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It opens the Tauri host on demand for report contents, Vault, settings and detailed dashboards. The [Usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both are experimental. The web board, Tauri app and cloud deployment work without them.
+The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It builds and runs independently of Tauri. A separate WebKitGTK reader starts when you open an interactive HTML report. The optional [usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both tools are experimental. The existing web board, Tauri app and cloud deployment remain available.
 
-With Blood 0.0.24, Clang 21, pkg-config and the GTK 3 and json-c development files available, run `bun run test:blood` to build and check both tools. The binaries go in `dist/`.
+For the native build, install Blood 0.0.24, Bun, Clang 21, pkg-config and development files for GTK 3, json-c, OpenSSL and WebKitGTK 4.1. See the [build and launcher instructions](blood/desktop/README.md) for details.
 
 ```bash
-bun run build:native:full                    # build GTK and the companion desktop host
+bun run test:blood                           # build and check both tools
+bun run build:native:full                    # also package the launcher and server
+./dist/workbench-native-linux-x64/workbench  # run the standalone x86-64 build
 bun run desktop:native                       # open the live board
 bun run desktop:snapshot                     # open a read-only snapshot
 ./dist/workbench-native blood/desktop/demo.json  # try the viewer with sample items

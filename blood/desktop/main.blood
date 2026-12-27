@@ -11,6 +11,7 @@ extern service Gtk {
     fn active(id: u64) = "desk_active"
     fn start(live: i32) -> i32 = "desk_start"
     fn option(filter: i32, name: [u8]) = "desk_option"
+    fn scope_count(mode: i32, count: u64) = "desk_scope_count"
     fn next() -> i32 = "desk_next"
     fn selected() -> i32 = "desk_selected"
     fn choices(filter: i32) -> i32 = "desk_choices"
@@ -93,25 +94,42 @@ fn index_items(items: Vec<Item>) -> Index {
     Index { projects, statuses, text }
 }
 
+// The workspace menu shows totals before local project and text filters.
+fn in_scope(item: Item, mode: i32) -> bool {
+    if mode == 0 { return true }
+    let closed = item.status == "done" || item.status == "dropped"
+    if mode == 4 { return closed }
+    if closed { return false }
+    match mode {
+        1 => true
+        2 => item.mine
+        3 => item.owner == "agent"
+        5 => item.deferred
+        6 => item.mine && item.kind == "decision"
+        7 => item.mine && item.kind != "decision" && item.kind != "review" && item.kind != "notice"
+        8 => item.mine && (item.kind == "review" || item.kind == "notice")
+        _ => false
+    }
+}
+
+fn update_counts(items: Vec<Item>) needs { Gtk } {
+    let mode: i32 = 0
+    while mode < 9 {
+        let count: u64 = 0
+        for item in items {
+            if in_scope(item, mode) { count += 1 }
+        }
+        Gtk.scope_count(mode, count)
+        mode += 1
+    }
+}
+
 fn visible(items: Vec<Item>, idx: Index, filter: Filters) -> Vec<u64> {
     let words = std.text.split_whitespace(std.text.lower(filter.query))
     let rows: Vec<u64> = []
     for i in 0..items.len() {
         let item = items[i]
-        let closed = item.status == "done" || item.status == "dropped"
-        if filter.mode > 0 && filter.mode != 4 && closed { continue }
-        if filter.mode == 2 && !item.mine { continue }
-        if filter.mode == 3 && item.owner != "agent" { continue }
-        if filter.mode == 4 && !closed { continue }
-        if filter.mode == 5 && !item.deferred { continue }
-        if filter.mode >= 6 {
-            if !item.mine { continue }
-            let decide = item.kind == "decision"
-            let look = item.kind == "review" || item.kind == "notice"
-            if filter.mode == 6 && !decide { continue }
-            if filter.mode == 7 && (decide || look) { continue }
-            if filter.mode == 8 && !look { continue }
-        }
+        if !in_scope(item, filter.mode) { continue }
         if filter.owner == 1 && item.owner == "agent" { continue }
         if filter.owner == 2 && item.owner != "agent" { continue }
         if filter.status > 0 && item.status != idx.statuses[filter.status.to_u64() - 1] { continue }
@@ -194,6 +212,7 @@ fn run(move board: Snapshot, live: i32) -> u8 needs { Gtk, std.sys.Stdio } {
             Gtk.reset()
             for project in idx.projects { Gtk.option(2, project) }
             for status in idx.statuses { Gtk.option(1, status_text(status)) }
+            update_counts(board.items)
             Gtk.restored()
             event = 1
         }
