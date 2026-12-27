@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CodexUsage } from "./codex-usage";
 import { toBoard } from "./folders";
+import { readUsageBatch, type Segment } from "./usage-helper";
 
 export const CLAUDE_PROJECTS = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 
@@ -143,6 +144,24 @@ function readLines(st: FileState, text: string, sidechainFile: boolean, index: b
 	}
 }
 
+function emptyState(kind: Segment["kind"]): FileState {
+	return {
+		size: 0, offset: 0, msgs: new Map(), titles: new Map(), branches: new Map(),
+		codex: kind === "codex" ? new CodexUsage() : undefined,
+	};
+}
+
+async function readLocal({ path, size }: Segment, st: FileState) {
+	try {
+		st.offset += await readFrom(path, st, size);
+		st.size = size;
+	} catch (e) {
+		// A session may move to the archive between the directory scan and the read.
+		if (!["ENOENT", "EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+		files.delete(path);
+	}
+}
+
 async function scan() {
 	const paths: string[] = [];
 	walk(CLAUDE_PROJECTS, paths);
@@ -152,6 +171,31 @@ async function scan() {
 	if (existsSync(CODEX_INDEX)) paths.push(CODEX_INDEX);
 	const seen = new Set(paths);
 	for (const p of files.keys()) if (!seen.has(p)) files.delete(p);
+	// Only use the optional scanner for new files. On an append the existing reader already has the
+	// context, counters and offset. A failed batch is discarded in full and retried locally.
+	let helper = process.env.WB_USAGE_HELPER;
+	let batch: Segment[] = [];
+	let bytes = 0;
+	async function flush() {
+		if (!batch.length) return;
+		const staged = batch.map(({ kind }) => emptyState(kind));
+		const offsets = await readUsageBatch(helper!, batch, (i, line) => {
+			readLines(staged[i], line, batch[i].path.includes("/subagents/"), batch[i].kind === "index");
+		});
+		if (!offsets) {
+			helper = undefined;
+			console.warn("Usage helper unavailable or incomplete. Retrying with the built-in reader.");
+		}
+		for (const [i, segment] of batch.entries()) {
+			if (offsets) {
+				staged[i].offset = offsets[i];
+				staged[i].size = segment.size;
+				files.set(segment.path, staged[i]);
+			} else await readLocal(segment, files.get(segment.path)!);
+		}
+		batch = [];
+		bytes = 0;
+	}
 	for (const [i, p] of paths.entries()) {
 		let size;
 		try {
@@ -161,20 +205,19 @@ async function scan() {
 		}
 		let st = files.get(p);
 		if (st && st.size === size) continue;
+		const kind = i < claudeFiles ? "claude" : p === CODEX_INDEX ? "index" : "codex";
 		if (!st || size < st.size) {
-			st = { size: 0, offset: 0, msgs: new Map(), titles: new Map(), branches: new Map() };
-			if (i >= claudeFiles && p !== CODEX_INDEX) st.codex = new CodexUsage();
+			st = emptyState(kind);
 			files.set(p, st);
 		}
-		try {
-			st.offset += await readFrom(p, st, size);
-			st.size = size;
-		} catch (e) {
-			// A session may move to the archive between the directory scan and the read.
-			if (!["ENOENT", "EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-			files.delete(p);
-		}
+		const segment: Segment = { path: p, size, offset: st.offset, kind };
+		if (helper && !st.size && size) {
+			batch.push(segment);
+			bytes += size;
+			if (batch.length >= 256 || bytes >= 256 * 1024 * 1024) await flush();
+		} else await readLocal(segment, st);
 	}
+	await flush();
 	lastScan = Date.now();
 }
 

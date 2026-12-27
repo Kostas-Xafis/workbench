@@ -1,0 +1,140 @@
+namespace usagescan
+
+@derive(std.Json)
+priv struct Segment {
+    path: str
+    offset: u64
+    size: u64
+    kind: str
+}
+
+priv const BLOCK: u64 = 262144
+priv const MAX_LINE: u64 = 16 * 1024 * 1024
+priv const MAX_REQUEST: u64 = 4 * 1024 * 1024
+
+priv fn has(data: [u8], pattern: str) -> bool {
+    data.find(0, data.len(), pattern) < data.len()
+}
+
+// The Claude reader extracts these two fields with regular expressions even
+// on non-JSON lines. Keep their exact bytes up to (but excluding) the next
+// quote. The session expression requires a nonempty value.
+priv fn capture(data: [u8], pattern: str, empty: bool) -> [u8] {
+    let pos: u64 = 0
+    while pos < data.len() {
+        let start = data.find(pos, data.len(), pattern)
+        if start == data.len() { break }
+        pos = start + pattern.len()
+        let end = data.find_byte(pos, data.len(), '"')
+        if end == data.len() { break }
+        if empty || end > pos { return data[pos..end] }
+    }
+    data[0..0]
+}
+
+// The JS reader never consumes message.content. Remove its JSON value,
+// keeping the rest of the line verbatim so duplicate keys, numbers,
+// timestamps, and whitespace still go through the same parser.
+priv fn trim_content(data: [u8], mut small: std.bytes.Bytes) -> bool {
+    let key = "\"content\":"
+    let pos = data.find(0, data.len(), key)
+    if pos == data.len() { return false }
+    let from = pos + key.len()
+    let c = std.json.Cursor.new(data[from..])
+    let value = c.raw() ?? data[0..0]
+    if value.len() < 32 || value[0] != data[from] { return false }
+    if has(value, "\"gitBranch\":\"") || has(value, "\"sessionId\":\"")
+        || has(value, "\"usage\"") || has(value, "\"type\":\"assistant\"") { return false }
+    small.push_bytes(data[..from])
+    small.push_str("null")
+    small.push_bytes(data[from + value.len()..])
+    true
+}
+
+priv fn emit(index: u64, data: [u8], mut out: std.bytes.Bytes) fails { std.Malformed } {
+    std.bytes.validate_utf8(data)?
+    let start = out.len()
+    out.push_byte('[')
+    out.push_u64(index)
+    out.push_byte(',')
+    std.json.push_str_bytes(mut out, data)
+    out.push_str("]\n")
+    if out.len() - start > MAX_LINE { fail std.Malformed { at: 0 } }
+}
+
+priv fn select_line(index: u64, kind: str, data: [u8], mut out: std.bytes.Bytes) fails { std.Malformed } {
+    // A BOM is decoded differently at a Bun block boundary. Let the original
+    // reader handle such files instead of guessing its streaming boundaries.
+    if data.starts_with(b"\xef\xbb\xbf") { fail std.Malformed { at: 0 } }
+    if kind == "codex" {
+        if !has(data, "\"token_count\"") && !has(data, "\"turn_context\"") && !has(data, "\"session_meta\"") { return }
+    } else if kind == "claude" {
+        if has(data, "\"usage\"") && has(data, "\"type\":\"assistant\"") {
+            let small = std.bytes.Bytes.new()
+            if trim_content(data, mut small) { return emit(index, small, mut out)? }
+        } else if !data.starts_with("{\"type\":\"custom-title\"") && !data.starts_with("{\"type\":\"ai-title\"") {
+            let branch = capture(data, "\"gitBranch\":\"", true)
+            if branch.len() == 0 || std.bytes.eq(branch, "HEAD") { return }
+            let session = capture(data, "\"sessionId\":\"", false)
+            if session.len() == 0 { return }
+            let small = std.bytes.Bytes.new()
+            small.push_str("{\"gitBranch\":\"")
+            small.push_bytes(branch)
+            small.push_str("\",\"sessionId\":\"")
+            small.push_bytes(session)
+            small.push_str("\"}")
+            return emit(index, small, mut out)?
+        }
+    }
+    emit(index, data, mut out)?
+}
+
+priv fn flush(mut out: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if out.len() > 0 {
+        std.sys.Stdio.write_out(out)?
+        out.clear()
+    }
+}
+
+priv fn scan(index: u64, segment: Segment, mut out: std.bytes.Bytes)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if segment.offset > segment.size || (segment.kind != "claude" && segment.kind != "codex" && segment.kind != "index") {
+        fail std.Malformed { at: 0 }
+    }
+    let fd = std.sys.Fs.open(segment.path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File || info.len < segment.size { fail std.Malformed { at: 0 } }
+    let buf = std.bytes.Bytes.with_capacity(BLOCK)
+    let pos = segment.offset
+    let at: u64 = 0
+    while pos < segment.size {
+        let length = std.num.min(BLOCK, segment.size - pos)
+        if std.sys.Fs.read_at(fd, pos, length, mut buf)? != length { fail std.Malformed { at: 0 } }
+        pos += length
+        let first: u64 = 0
+        while at < buf.len() {
+            let nl = buf.view_of().find_byte(at, buf.len(), '\n')
+            if nl - first > MAX_LINE { fail std.Malformed { at: 0 } }
+            if nl == buf.len() { break }
+            select_line(index, segment.kind, buf.view_range(first, nl), mut out)?
+            if out.len() >= BLOCK { flush(mut out)? }
+            first = nl + 1
+            at = first
+        }
+        // Keep only the incomplete tail. Resume searching at the old end.
+        buf.consume(first)
+        at = buf.len()
+    }
+    let consumed = pos - segment.offset - buf.len()
+    out.push_str("[$index,$consumed]\n")
+    if out.len() >= BLOCK { flush(mut out)? }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let request = std.sys.Stdio.read_all_bytes(MAX_REQUEST)?
+    let list = std.json.decode<Vec<Segment>>(request.to_str()?)?
+    let out = std.bytes.Bytes.with_capacity(BLOCK)
+    for index in 0..list.len() { scan(index, list[index], mut out)? }
+    flush(mut out)?
+}

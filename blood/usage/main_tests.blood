@@ -1,0 +1,78 @@
+namespace usagescan
+
+test "Claude sends assistant metadata, title and branch, dropping unrelated text" {
+    let out = std.bytes.Bytes.new()
+    select_line(1, "claude", "{\"type\":\"user\",\"message\":\"skip\"}", mut out)?
+    select_line(1, "claude", "{\"sessionId\":\"a\",\"gitBranch\":\"HEAD\"}", mut out)?
+    select_line(1, "claude", "{\"type\":\"user\",\"sessionId\":\"a\",\"gitBranch\":\"δοκιμή\",\"message\":\"skip\"}", mut out)?
+    select_line(1, "claude", "{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"skip this assistant answer\"}],\"usage\":{}}}", mut out)?
+    select_line(1, "claude", "{\"type\":\"custom-title\",\"title\":\"Example\"}", mut out)?
+    select_line(1, "claude", "{\"type\":\"ai-title\",\"title\":\"Example\"}", mut out)?
+    let lines = out.to_str()?.trim().lines()
+    assert lines.len() == 4
+    assert lines[0].contains("δοκιμή")
+    assert !out.to_str()?.contains("skip")
+    let message = std.json.Cursor.new(lines[1]).index(1)?.as_str()?
+    assert message == "{\"type\":\"assistant\",\"message\":{\"content\":null,\"usage\":{}}}"
+}
+
+test "A marker inside content is visible to the original parser" {
+    let small = std.bytes.Bytes.new()
+    assert !trim_content("{\"message\":{\"content\":[{\"gitBranch\":\"other\",\"sessionId\":\"child\"}]}}", mut small)
+    assert !trim_content("{\"content\":", mut small)
+}
+
+test "Codex includes session, context and token lines only" {
+    let out = std.bytes.Bytes.new()
+    select_line(2, "codex", "{\"type\":\"session_meta\"}", mut out)?
+    select_line(2, "codex", "{\"type\":\"turn_context\"}", mut out)?
+    select_line(2, "codex", "{\"type\":\"response_item\"}", mut out)?
+    select_line(2, "codex", "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}", mut out)?
+    assert out.to_str()?.trim().lines().len() == 3
+    assert !out.to_str()?.contains("response_item")
+}
+
+test "A snapshot ends at size and counts only full UTF-8 lines after offset" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("test.jsonl", "old\nλ\r\nnext\n")?
+        let out = std.bytes.Bytes.new()
+        scan(0, Segment { path: "test.jsonl", offset: 4, size: 10, kind: "index" }, mut out)?
+        scan(1, Segment { path: "test.jsonl", offset: 8, size: 12, kind: "index" }, mut out)?
+        scan(2, Segment { path: "test.jsonl", offset: 8, size: 13, kind: "index" }, mut out)?
+        assert out.to_str()? == "[0,\"λ\\r\"]\n[0,4]\n[1,0]\n[2,\"next\"]\n[2,5]\n"
+    }
+}
+
+test "Multiple blocks of ignored content do not swallow the following record" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let data = std.bytes.Bytes.new()
+        data.resize(BLOCK * 2 + 11, 'x')
+        data.push_str("\n\"turn_context\"\nunfinished")
+        std.sys.Fs.write("test.jsonl", data.into_vec())?
+        let len = BLOCK * 2 + 27
+        let out = std.bytes.Bytes.new()
+        scan(0, Segment { path: "test.jsonl", offset: 0, size: len + 5, kind: "codex" }, mut out)?
+        assert out.to_str()? == "[0,\"\\\"turn_context\\\"\"]\n[0,$len]\n"
+    }
+}
+
+test "Truncation and invalid ranges fail instead of advancing the offset" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("test.jsonl", "x\n")?
+        let out = std.bytes.Bytes.new()
+        let short: Option<()> = try scan(0, Segment { path: "test.jsonl", offset: 0, size: 3, kind: "codex" }, mut out)
+        let bad: Option<()> = try scan(0, Segment { path: "test.jsonl", offset: 2, size: 1, kind: "index" }, mut out)
+        assert short.is_none()
+        assert bad.is_none()
+        assert out.len() == 0
+    }
+}
+
+test "Ambiguous decoding leaves the segment for the original reader" {
+    let out = std.bytes.Bytes.new()
+    let bom = try select_line(0, "claude", b"\xef\xbb\xbf{}", mut out)
+    let bad = try select_line(0, "index", b"\xff", mut out)
+    assert bom.is_err()
+    assert bad.is_err()
+    assert out.len() == 0
+}
