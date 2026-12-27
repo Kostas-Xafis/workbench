@@ -1,6 +1,6 @@
 # Workbench Native for Linux
 
-Workbench Native shares the live board with the web client and paired devices. Blood runs the event loop, holds the current snapshot and handles search, filters and counts. C implements the GTK 3 widgets. A Bun parent handles the board API and starts the existing server when necessary. The main window does not load WebKit. Only opening an interactive HTML report starts a separate WebKitGTK reader.
+Workbench Native shares the live board with the web client and paired devices. Blood calls GTK 3 directly to construct the main window, navigation column, page stack and work list container. It runs the event loop, holds the current snapshot and handles search, filters and counts. C implements individual views, widget ownership, GTK signals and I/O. A Bun parent handles the board API and starts the existing server when necessary. The main window does not load WebKit. Only opening an interactive HTML report starts a separate WebKitGTK reader.
 
 ## Build and run
 
@@ -27,10 +27,16 @@ Unsigned packages and checkout builds update by rebuilding. For release builds, 
 
 ## Working with the board
 
+The app starts in **Inbox**. The project list and tools stay on the left as you move between pages. Below 1100 pixels the column folds into icons. The top bar offers search and **New**. The top-right menu includes Reports, Trackers, Links, Permissions, Goals, Rulings, project management and the setup guide.
+
+In **Inbox**, switch between Decide, Do and Review. Read a brief, answer a decision, defer an item or work through checks. **One at a time** hides the list. **Agents** shows running work, branches waiting for a merge, stuck work and recently finished items. Select a project in the sidebar for its composer, active goal, ordered queue, pages, rulings and completed work.
+
 | Control | Behavior |
 | --- | --- |
-| Open work menu | All work, open work, your inbox, agent work, closed work, deferred items, decisions, errands and reviews |
+| All work and its filter menu | All work, open work, your inbox, agent work, closed work, deferred items, decisions, errands and reviews |
 | Ctrl I or Ctrl 1 / 2 / 3 | Your inbox or its decisions, errands and reviews respectively |
+| Ctrl G | Open Agents |
+| Alt Left | Go back to the previous page |
 | Ctrl K or Ctrl F | Search the local index by words across fields. Combine with project, status and owner filters. |
 | Ctrl Shift F | Search the server, including closed descriptions and notes |
 | Esc, Enter and arrow keys | Clear search, focus results and move between items. J and K move in the list too. |
@@ -41,7 +47,9 @@ Unsigned packages and checkout builds update by rebuilding. For release builds, 
 
 **More** on an item provides status changes, handoffs, deferral, pictures and agent operations. Actions depend on the item. Select a linked item to follow a dependency. Decisions accept a single option, several options or written answers. Checks save results step by step.
 
-**Workspace** opens project, goal and ruling editors, agent runs and permissions, jobs, catch-up, reports, links, trackers, usage, analytics, Vault, Settings and the setup guide. Use the charts’ menus to change the date range, project and metric. Tracker readings and history use native dialogs. The report reader offers version selection, interactive board data and saved state. Sharing is available on a local board.
+Jobs, Catch up, Reports, Links, Trackers, Permissions, Settings, Usage and Analytics open in the main window. The dashboards filter by date range, project and metric. The vault, item editor and detailed operations use native dialogs. The report reader offers version selection, interactive board data and saved state. Sharing is available on a local board.
+
+Some interactions differ from the web board. Catch up steps through items one at a time. Finished agent cards show image counts and the item opens its pictures. Inbox actions use buttons or keyboard shortcuts. In a project’s Pages tab, use the arrows next to a group to change its position.
 
 The vault uses the existing board format. The desktop asks for the password again for sensitive actions. Agent requests still go through the computer’s separate vault consent dialog. Board exports and backup downloads require a new destination file and are private to the current user.
 
@@ -63,4 +71,4 @@ bun run test:native-vault
 WB_TEST_NATIVE_REPORT_READER=1 dbus-run-session -- xvfb-run -a bun test test/native-reports.test.ts
 ```
 
-The UI check exercises search, live board replacement while editing, rejected saves, retry, selection and exit. The vault check uses a disposable board and checks interoperability with WebCrypto. The optional reader test opens a real report, saves state and follows an item link.
+The UI check exercises an inbox decision, navigation to Agents and back, search, live board replacement while editing, rejected saves, retry, selection and exit. The vault check uses a disposable board and checks interoperability with WebCrypto. The optional reader test opens a real report, saves state and follows an item link.

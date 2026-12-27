@@ -12,9 +12,11 @@ static struct {
     json_object *result;
     char *tag, *error, *focus;
     int page, step;
-    gboolean ok, quit, owner, dirty;
+    gboolean ok, quit, owner, dirty, embedded;
 } st;
 static guint st_serial;
+static void settings_view_reload(void);
+static void settings_view_enter(const char *section);
 static void settings_open(const char *section);
 static void desktop_options(void);
 static gboolean native_notifying(void);
@@ -39,6 +41,7 @@ static const char *st_owner_name(const char *name) {
     return !g_ascii_strcasecmp(name,"kostas") ? "Konstantinos" : name;
 }
 static void st_status(const char *text) {
+    if (st.quit) return;
     gtk_label_set_text(GTK_LABEL(st.status),text);
     gtk_widget_set_tooltip_text(st.status,text);
 }
@@ -93,7 +96,7 @@ static json_object *st_call(const char *method, const char *path, json_object *b
     g_main_loop_run(st.wait);
     g_clear_pointer(&st.wait,g_main_loop_unref);
     g_clear_pointer(&st.tag,g_free);
-    gtk_widget_set_sensitive(st.dialog,TRUE);
+    if (!st.quit) gtk_widget_set_sensitive(st.dialog,TRUE);
     st_status(st.error ? st.error : reading ? "" : download ? "Download saved." : "Saved.");
     g_clear_pointer(&st.error,g_free);
     if (st.result) g_ptr_array_add(st.responses,st.result);
@@ -104,7 +107,10 @@ static gboolean st_write(const char *method, const char *path, json_object *body
     st_call(method,path,body ? body : json_object_new_object());
     return st.ok;
 }
-static void st_reload(void) { gtk_dialog_response(GTK_DIALOG(st.dialog),ST_RELOAD); }
+static void st_reload(void) {
+    if (st.embedded) settings_view_reload();
+    else gtk_dialog_response(GTK_DIALOG(st.dialog),ST_RELOAD);
+}
 static void st_update(const char *method, const char *path, json_object *body) {
     if (st_write(method,path,body)) st_reload();
 }
@@ -163,6 +169,7 @@ static void st_select(GtkWidget *w, gpointer unused) {
 }
 static void st_dirty(GtkWidget *w, gpointer unused) {
     st.dirty = TRUE;
+    if (st.embedded) st_status("Unsaved changes");
     gtk_style_context_add_class(gtk_widget_get_style_context(st.save),"suggested-action");
     gtk_widget_set_sensitive(st.save,TRUE);
 }
@@ -207,14 +214,17 @@ static void st_test_agent(GtkWidget *button, gpointer unused) {
 }
 static void st_controls(void) {
     if (!st.owner || !st.defs || !st.values) return;
+    GtkWidget *list = NULL;
     json_object_object_foreach(st.defs,key,def) {
         if (st_group(key) != st.page || !st_get(st.values,key)) continue;
         const char *value = strfield(st.values,key), *choices = st_options(key);
         if (!strcmp(key,"name")) value = st_owner_name(value);
-        GtkWidget *row = st_row(), *w;
+        if (st.embedded && !list) list = group(st.body,"sv-options",GTK_ORIENTATION_VERTICAL,0,FALSE);
+        GtkWidget *row = list ? group(list,"sv-option",GTK_ORIENTATION_HORIZONTAL,12,FALSE) : st_row(), *w;
         GtkWidget *caption = st_label(row,strfield(def,"about"),"caption");
-        gtk_widget_set_size_request(caption,258,-1);
-        gtk_label_set_max_width_chars(GTK_LABEL(caption),28);
+        gtk_widget_set_size_request(caption,st.embedded ? 146 : 258,-1);
+        gtk_label_set_max_width_chars(GTK_LABEL(caption),st.embedded ? 36 : 28);
+        if (st.embedded) gtk_widget_set_hexpand(caption,TRUE);
         if (choices) {
             w = pack(row,gtk_combo_box_text_new(),TRUE);
             g_auto(GStrv) opts = g_strsplit(choices,"|",-1);
@@ -236,8 +246,14 @@ static void st_controls(void) {
             w = ed_entry(row,"",value);
             g_signal_connect(w,"changed",G_CALLBACK(st_dirty),NULL);
         }
+        if (st.embedded) {
+            gtk_widget_set_valign(w,GTK_ALIGN_CENTER);
+            gtk_widget_set_tooltip_text(w,strfield(def,"about"));
+            atk_object_set_name(gtk_widget_get_accessible(w),strfield(def,"about"));
+            if (GTK_IS_ENTRY(w)) gtk_entry_set_width_chars(GTK_ENTRY(w),12);
+        }
         g_hash_table_insert(st.fields,key,w);
-        if (strcmp(key,"name")) st_action(row,"Reset",G_CALLBACK(st_default),key);
+        if (strcmp(key,"name")) gtk_widget_set_name(st_action(row,"Reset",G_CALLBACK(st_default),key),"sv-reset");
         if (!strcmp(key,"agents.command") || !strcmp(key,"agents.dsh-command"))
             st_action(row,"Test…",G_CALLBACK(st_test_agent),key);
     }
@@ -299,9 +315,14 @@ static gboolean st_save_fields(void) {
 static const char *st_steps[] = {"name","projects","agents","rules","notify","board"};
 static const char *st_step_names[] = {"Your name","Add projects","Connect agents","Project rules","Notifications","Your board"};
 
+static void st_setup_name_changed(GtkEntry *field, gpointer unused) {
+    st.dirty = strcmp(gtk_entry_get_text(field),st_owner_name(strfield(st.values,"name"))) != 0;
+    st_status(st.dirty ? "Continue to save your name." : "");
+}
 static void st_step(GtkWidget *button, gpointer unused) {
     const char *action = st_key(button);
     int step = st.step;
+    if (st.dirty && !strcmp(action,"skipped") && !st_confirm("Skip without saving your name?","Skip")) return;
     if (!strcmp(action,"back")) { st.step--; st_reload(); return; }
     json_object *state = st_get(st.values,"setup"), *steps = st_get(state,"steps");
     json_object *next = json_object_new_object();
@@ -327,7 +348,9 @@ static void st_step(GtkWidget *button, gpointer unused) {
         ed_set(body,"name",name);
     }
     if (st_write("PATCH","/api/settings",body)) {
-        if (last) gtk_dialog_response(GTK_DIALOG(st.dialog),GTK_RESPONSE_CLOSE);
+        st.dirty = FALSE;
+        if (last && st.embedded) { st.step = -1; settings_view_enter("projects"); }
+        else if (last) gtk_dialog_response(GTK_DIALOG(st.dialog),GTK_RESPONSE_CLOSE);
         else { st.step++; st_reload(); }
     }
 }
@@ -363,6 +386,7 @@ static void st_guide(void) {
         case 0:
             st_hint("Welcome to Workbench. Set the name people see on your board.");
             st.extra = ed_entry(ed_row(st.body,"Your name"),"Name",st_owner_name(strfield(st.values,"name")));
+            g_signal_connect(st.extra,"changed",G_CALLBACK(st_setup_name_changed),NULL);
             break;
         case 1:
             st_hint("Choose the project folders you want on your board. You can add or archive projects at any time.");
@@ -391,7 +415,7 @@ static void st_guide(void) {
             st_desktop_controls();
             break;
         case 5:
-            st_hint("Use Ctrl I for your inbox. Ctrl N creates work for you or an agent. Workspace opens projects, reports, tools and settings. Resume this guide from Settings at any time.");
+            st_hint("Use Ctrl I for your inbox. Ctrl N creates work for you or an agent. The sidebar opens projects, reports, tools and settings. Resume this guide from Settings at any time.");
             break;
     }
     GtkWidget *nav = st_row();
@@ -458,6 +482,7 @@ static void st_draw(void) {
     }
 }
 static void settings_open(const char *section) {
+    if (st.embedded) { settings_view_enter(section); return; }
     if (st.dialog) { gtk_window_present(GTK_WINDOW(st.dialog)); return; }
     st.responses = g_ptr_array_new_with_free_func(st_release);
     st.fields = g_hash_table_new(g_str_hash,g_str_equal);
@@ -520,3 +545,4 @@ static void settings_open(const char *section) {
     g_free(st.focus);
     memset(&st,0,sizeof st);
 }
+#include "settings-view.h"

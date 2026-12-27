@@ -2,11 +2,13 @@ Package {
     name: "desktop"
     entry: "desktop.main"
     ffi: Ffi {
-        symbols: ["desk_*"]
+        symbols: ["desk_*", "gtk_window_new", "gtk_window_set_title", "gtk_window_set_default_size",
+                  "gtk_box_new", "gtk_container_add", "gtk_box_pack_start", "gtk_stack_new",
+                  "gtk_stack_add_named", "gtk_stack_set_homogeneous"]
         linux: Link {
             c_sources: ["gtk.c"]
             c_flags: ["-std=c23"]
-            libs: ["json-c", "crypto", "cairo", "gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "gio-2.0", "gdk_pixbuf-2.0"]
+            libs: ["json-c", "crypto", "cairo", "gtk-3", "atk-1.0", "gdk-3", "gobject-2.0", "glib-2.0", "gio-2.0", "gdk_pixbuf-2.0"]
         }
     }
 }

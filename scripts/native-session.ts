@@ -24,7 +24,7 @@ export function desktopItems(rows: Item[], projects: Project[], person: string, 
 	const items = rows.map(item => {
 		const { id, ref, project, title, kind, status, owner, priority } = item;
 		if (status === "done" || status === "dropped")
-			return { id, ref, project, title, kind, status, owner, priority, mine: false };
+			return { id, ref, project, title, kind, status, owner, priority, goal_id: item.goal_id, mine: false };
 		const assigned = owner !== "agent" && !archived.has(project)
 			&& (item.for_person === "*" || (item.for_person || owner) === person);
 		const until = item.deferred_until;
@@ -218,11 +218,12 @@ export class NativeSession {
 			if (typeof person !== "string") throw new Error("The board did not identify this device.");
 			if (this.stop.signal.aborted) return;
 			const people = (devices.people ?? []).map(({ id, name }: { id: string; name: string }) => ({ id, name }));
-			const names = JSON.stringify(people);
+			const member = devices.you.owner === false;
+			const names = JSON.stringify([people, member]);
 			if (items !== this.items || projects !== this.projects || goals !== this.goals || person !== this.person
 				|| this.people !== names || (this.wake && this.wake <= sqlTime(new Date()))) {
 				const view = desktopItems(items.rows as Item[], projects.rows as Project[], person);
-				this.send({ type: "board", items: view.items, projects: projects.rows, goals: goals.rows, cloud: !!this.cloud, person, people });
+				this.send({ type: "board", items: view.items, projects: projects.rows, goals: goals.rows, cloud: !!this.cloud, person, people, ...(member ? { member } : {}) });
 				this.people = names;
 				this.wake = view.wake;
 				this.items = items;
@@ -286,7 +287,22 @@ export class NativeSession {
 			}
 			await this.connect();
 			let data: unknown;
-			if (msg.op === "image" && Number.isSafeInteger(msg.id) && Number(msg.id) > 0) {
+			if (msg.op === "logo" && msg.tag.startsWith("nav:logo:") && typeof msg.slug === "string"
+				&& this.projects?.rows.some(p => (p as Project).slug === msg.slug)) {
+				const res = await this.request("/api/projects/" + encodeURIComponent(msg.slug) + "/logo");
+				if (!res.ok || !res.body || !res.headers.get("content-type")?.startsWith("image/")) {
+					await res.body?.cancel();
+					data = null;
+				} else {
+					const parts: Uint8Array[] = [];
+					let bytes = 0;
+					for await (const part of res.body) {
+						if ((bytes += part.length) > 2 * 1024 * 1024) throw new Error("Project image too large.");
+						parts.push(part);
+					}
+					data = Buffer.concat(parts).toString("base64");
+				}
+			} else if (msg.op === "image" && Number.isSafeInteger(msg.id) && Number(msg.id) > 0) {
 				const res = await this.request(`/api/images/${msg.id}`);
 				if (!res.ok) await answer(res);
 				if (!res.headers.get("content-type")?.startsWith("image/")) throw new Error("Invalid board image.");
@@ -379,7 +395,12 @@ async function main() {
 				if (!started && msg.op === "ready") {
 					started = true;
 					void session.start();
-				} else if (started) await session.dispatch(msg);
+				} else if (started) {
+					// The rail serializes logo reads. Slow project folders must never
+					// delay decisions, settings, or opening the selected item.
+					if (msg.op === "logo" || msg.tag === "nav:running") void session.dispatch(msg);
+					else await session.dispatch(msg);
+				}
 			}
 		}
 		process.exitCode = await child.exited;

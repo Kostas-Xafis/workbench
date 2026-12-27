@@ -99,7 +99,7 @@ static void queue_show(void) {
     gtk_tree_model_get(GTK_TREE_MODEL(queue_ui.rows), &iter, 2, &id, -1);
     reveal_item(id);
     gtk_dialog_response(GTK_DIALOG(queue_ui.dialog), GTK_RESPONSE_CLOSE);
-    gtk_dialog_response(GTK_DIALOG(proj.dialog), GTK_RESPONSE_CLOSE);
+    if (proj.dialog) gtk_dialog_response(GTK_DIALOG(proj.dialog), GTK_RESPONSE_CLOSE);
 }
 static void queue_candidates(json_object *info) {
     int slots = MIN(intfield(info, "atOnce") - intfield(info, "running"), intfield(info, "perDay") - intfield(info, "today"));
@@ -198,7 +198,7 @@ static void queue_open(const char *slug) {
     g_autofree char *title = slug ? g_strdup_printf("Next up · %s", slug) : g_strdup("Start next · All projects");
     GtkWidget *box;
     queue_ui.dialog = ed_dialog(title, NULL, &box);
-    gtk_window_set_transient_for(GTK_WINDOW(queue_ui.dialog), GTK_WINDOW(proj.dialog));
+    gtk_window_set_transient_for(GTK_WINDOW(queue_ui.dialog), GTK_WINDOW(proj.dialog ? proj.dialog : window));
     gtk_window_set_default_size(GTK_WINDOW(queue_ui.dialog), 640, 490);
     queue_ui.content = group(box, "queue", GTK_ORIENTATION_VERTICAL, 10, TRUE);
     if (slug) {

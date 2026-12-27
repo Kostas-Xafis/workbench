@@ -128,7 +128,8 @@ static void st_project_dialog(void) {
 }
 static void st_project_action(GtkWidget *button, gpointer unused) {
     const char *key = st_key(button);
-    json_object *p = st_selected();
+    json_object *p = g_object_get_data(G_OBJECT(button),"project");
+    if (!p) p = st_selected();
     const char *slug = strfield(p,"slug");
     if (!strcmp(key,"update")) {
         if (!st_confirm("Create an agent task and start a run to update this project’s rules?","Start agent")) return;
@@ -141,6 +142,19 @@ static void st_project_action(GtkWidget *button, gpointer unused) {
         if (!st_confirm(msg,"Remove project")) return;
         g_autofree char *path = g_strdup_printf("/api/projects/%s",slug);
         st_update("DELETE",path,NULL);
+    } else if (!strcmp(key,"archive")) {
+        gboolean archive = !*strfield(p,"archived_at");
+        if (archive && !st_confirm("Archive this project and hide it from the sidebar?","Archive")) return;
+        g_autofree char *path = g_strdup_printf("/api/projects/%s",slug);
+        json_object *body = json_object_new_object();
+        json_object_object_add(body,"archived",json_object_new_boolean(archive));
+        st_update("PATCH",path,body);
+    } else if (!strcmp(key,"name")) {
+        g_autofree char *name = st_prompt("Project name",strfield(p,"name"),"Rename");
+        if (name && *name && strcmp(name,strfield(p,"name"))) {
+            g_autofree char *path = g_strdup_printf("/api/projects/%s",slug);
+            st_update("PATCH",path,st_pair("name",name));
+        }
     } else {
         json_object *device = ed_at(st_get(p,"folders"),atoi(key));
         g_autofree char *folder = st_prompt("Folder on this computer · leave empty to reset",strfield(device,"path"),"Save");
@@ -152,6 +166,7 @@ static void st_project_action(GtkWidget *button, gpointer unused) {
         }
     }
 }
+static void sv_projects(json_object *projects);
 static void st_add_folder(GtkWidget *button, gpointer unused) {
     int selected = gtk_combo_box_get_active(GTK_COMBO_BOX(st.extra));
     json_object *f = ed_at(g_object_get_data(G_OBJECT(button),"folders"),selected);
@@ -165,7 +180,9 @@ static void st_projects(gboolean rules) {
     button(st_row(),"Manage projects…",G_CALLBACK(st_project_dialog));
     json_object *projects = st_read("/api/settings/projects");
     if (!projects) return;
-    json_object *p = st_list("Project",projects,"slug");
+    gboolean inline_list = st.embedded && st.page == ST_PROJECTS;
+    if (inline_list) sv_projects(projects);
+    json_object *p = inline_list ? NULL : st_list("Project",projects,"slug");
     if (p) {
         st_hint(strfield(p,"path"));
         json_object *agent = st_get(p,"agents"), *folders = st_get(p,"folders");

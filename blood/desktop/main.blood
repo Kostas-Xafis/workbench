@@ -10,6 +10,21 @@ extern service Gtk {
     fn restored() = "desk_restored"
     fn active(id: u64) = "desk_active"
     fn start(live: i32) -> i32 = "desk_start"
+    fn window_new(kind: i32) -> std.ffi.MutPtr<u8> = "gtk_window_new"
+    fn title(window: std.ffi.MutPtr<u8>, title: std.ffi.CStr) = "gtk_window_set_title"
+    fn size(window: std.ffi.MutPtr<u8>, width: i32, height: i32) = "gtk_window_set_default_size"
+    fn box_new(axis: i32, gap: i32) -> std.ffi.MutPtr<u8> = "gtk_box_new"
+    fn add(parent: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>) = "gtk_container_add"
+    fn pack(parent: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>, expand: i32, fill: i32, padding: u32) = "gtk_box_pack_start"
+    fn stack() -> std.ffi.MutPtr<u8> = "gtk_stack_new"
+    fn homogeneous(stack: std.ffi.MutPtr<u8>, equal: i32) = "gtk_stack_set_homogeneous"
+    fn page(stack: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>, name: std.ffi.CStr) = "gtk_stack_add_named"
+    fn frame(window: std.ffi.MutPtr<u8>, stack: std.ffi.MutPtr<u8>) = "desk_frame"
+    fn sidebar(rail: std.ffi.MutPtr<u8>) = "desk_sidebar"
+    fn header(top: std.ffi.MutPtr<u8>) = "desk_header"
+    fn list(panels: std.ffi.MutPtr<u8>, top: std.ffi.MutPtr<u8>) = "desk_list"
+    fn finish(content: std.ffi.MutPtr<u8>, top: std.ffi.MutPtr<u8>) = "desk_finish"
+    fn list_active() -> i32 = "desk_list_active"
     fn option(filter: i32, name: [u8]) = "desk_option"
     fn scope_count(mode: i32, count: u64) = "desk_scope_count"
     fn next() -> i32 = "desk_next"
@@ -179,6 +194,34 @@ fn show(items: Vec<Item>, rows: Vec<u64>, selected: i32) needs { Gtk } {
     Gtk.show_details(1)
 }
 
+// GTK retains the children. The live shell and read-only viewer share the
+// same indexed work list. Other pages mount on demand in the same stack.
+fn mount(live: i32) needs { Gtk } {
+    let window = Gtk.window_new(0)
+    Gtk.title(window, c"Workbench")
+    Gtk.size(window, 1260, 800)
+    let layout = Gtk.box_new(0, 0)
+    let content = Gtk.box_new(1, 0)
+    let top = Gtk.box_new(0, 10)
+    let pages = Gtk.stack()
+    let list = Gtk.box_new(0, 0)
+    Gtk.homogeneous(pages, 0)
+    Gtk.frame(window, pages)
+    Gtk.add(window, layout)
+    if live == 1 {
+        let sidebar = Gtk.box_new(1, 2)
+        Gtk.pack(layout, sidebar, 0, 1, 0)
+        Gtk.sidebar(sidebar)
+    }
+    Gtk.pack(layout, content, 1, 1, 0)
+    Gtk.pack(content, top, 0, 1, 0)
+    Gtk.header(top)
+    Gtk.pack(content, pages, 1, 1, 0)
+    Gtk.page(pages, list, c"work")
+    Gtk.list(list, top)
+    Gtk.finish(content, top)
+}
+
 fn run(move board: Snapshot, live: i32) -> u8 needs { Gtk, std.sys.Stdio } {
     let started = Gtk.start(live)
     if started == 2 { return 0 }
@@ -186,6 +229,7 @@ fn run(move board: Snapshot, live: i32) -> u8 needs { Gtk, std.sys.Stdio } {
         std.sys.Stdio.eprintln("Workbench could not open a graphical display.")
         return 2
     }
+    mount(live)
     let idx = index_items(board.items)
     for project in idx.projects { Gtk.option(2, project) }
     for status in idx.statuses { Gtk.option(1, status_text(status)) }
@@ -215,6 +259,12 @@ fn run(move board: Snapshot, live: i32) -> u8 needs { Gtk, std.sys.Stdio } {
             update_counts(board.items)
             Gtk.restored()
             event = 1
+        }
+        // Avoid allocating an invisible tree of every work item while using
+        // the inbox or a dashboard. Entering search requests a fresh filter.
+        if Gtk.list_active() == 0 {
+            event = Gtk.next()
+            continue
         }
         if event == 1 {
             let n = Gtk.query(mut input)

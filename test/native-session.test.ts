@@ -102,10 +102,10 @@ test("a paired session keeps device scope, handles images, coalesces refresh and
 				}
 				return Response.json([{ id: 2, title: "Εργασία", owner: "agent" }], { headers: { etag: '"one"' } });
 			}
-			if (url.pathname === "/api/devices") return Response.json({ you: { person: "member" }, pairing: { code: "private" } });
+			if (url.pathname === "/api/devices") return Response.json({ you: { person: "member", owner: false }, pairing: { code: "private" } });
 			if (url.pathname === "/api/goals") return Response.json([]);
 			if (url.pathname === "/api/projects") return Response.json([{ slug: "visible" }]);
-			if (url.pathname === "/api/images/5") return new Response("abc", { headers: { "content-type": "image/png" } });
+			if (url.pathname === "/api/images/5" || url.pathname === "/api/projects/visible/logo") return new Response("abc", { headers: { "content-type": "image/png" } });
 			if (url.pathname === "/api/redirect") return Response.redirect(url.origin + "/api/unexpected");
 			unexpected = true;
 			return Response.json({});
@@ -121,7 +121,12 @@ test("a paired session keeps device scope, handles images, coalesces refresh and
 		expect(reads).toBe(2);
 		expect(conditional).toBe(1);
 		expect(out).toEqual([{ type: "board", items: [{ id: 2, title: "Εργασία", owner: "agent", deferred: false, mine: false }],
-			projects: [{ slug: "visible" }], goals: [], people: [], cloud: true, person: "member" }]);
+			projects: [{ slug: "visible" }], goals: [], people: [], cloud: true, person: "member", member: true }]);
+		await session.dispatch({ op: "logo", slug: "visible", tag: "nav:logo:1" });
+		expect(out.at(-1)).toMatchObject({ ok: true, data: "YWJj" });
+		await session.dispatch({ op: "logo", slug: "private", tag: "nav:logo:2" });
+		expect(out.at(-1)).toMatchObject({ ok: false });
+		expect(unexpected).toBe(false);
 		delta = true;
 		await session.refresh();
 		expect(out.at(-1)).toMatchObject({ type: "board", items: [{ id: 3 }, { id: 2 }] });

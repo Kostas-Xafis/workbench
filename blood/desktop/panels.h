@@ -19,26 +19,6 @@ static void panel_load(int index);
 #include "tracker.h"
 #include "metrics.h"
 
-static void record(GtkListStore *model, const char *section, const char *title, const char *detail, json_object *obj) {
-    gtk_list_store_insert_with_values(model,NULL,-1,0,section,1,title,2,detail,3,obj,-1);
-}
-static void jobs_rows(GtkListStore *model, json_object *groups, const char *key) {
-    for (size_t i = 0; i < ed_count(groups); i++) {
-        json_object *group = ed_at(groups,i);
-        const char *source = strfield(group,key);
-        const char *types[] = {"running","recent"};
-        for (int j = 0; j < 2; j++) {
-            json_object *jobs = FIELD(group,types[j]);
-            for (size_t n = 0; n < ed_count(jobs); n++) {
-                json_object *job = ed_at(jobs,n);
-                const char *title = strfield(job,"title");
-                g_autofree char *state = g_strdup_printf("%s  %s",strfield(job,"status"),strfield(job,"step"));
-                record(model,source,*title ? title : strfield(job,"workflow"),state,job);
-            }
-        }
-    }
-}
-
 static char *tracker_values(json_object *obj) {
     json_object *meters = FIELD(FIELD(obj,"reading"),"meters");
     GString *text = g_string_new(strfield(obj,"error"));
@@ -52,48 +32,11 @@ static char *tracker_values(json_object *obj) {
     if (!text->len) g_string_append(text,"No reading");
     return g_string_free(text,FALSE);
 }
-static const char *populate(GtkListStore *model, int index, json_object *data) {
-    if (index == JOBS) {
-        jobs_rows(model,FIELD(data,"devices"),"device");
-        jobs_rows(model,FIELD(FIELD(data,"github"),"projects"),"project");
-    } else if (index == AGENTS) {
-        const char *types[] = {"running","ready","lost","stuck","waits_on_you","finished"};
-        const char *names[] = {"Running","Ready to merge","Branch missing","Stuck","Waiting on you","Finished"};
-        for (int i = 0; i < G_N_ELEMENTS(types); i++) {
-            json_object *group = FIELD(data,types[i]);
-            for (size_t n = 0; n < ed_count(group); n++) {
-                json_object *item = FIELD(ed_at(group,n),"item");
-                record(model,names[i],strfield(item,"title"),strfield(item,"project"),ed_at(group,n));
-            }
-        }
-    } else if (index == PERMISSIONS) {
-        for (size_t n = 0; n < ed_count(data); ++n) {
-            json_object *p = ed_at(data,n);
-            record(model,strfield(p,"tool"),strfield(p,"what"),strfield(p,"title"),p);
-        }
-    }
-    else {
-        const char *until = "";
-        json_object *list = index == CATCHUP ? FIELD(data,"done") : data;
-        for (size_t n = 0; n < ed_count(list); n++) {
-            json_object *row = ed_at(list,n);
-            const char *title = strfield(row,index == LINKS ? "label" : "title");
-            const char *detail = strfield(row,"status");
-            g_autofree char *text = NULL;
-            if (index == REPORTS) detail = strfield(row,"updated_at");
-            if (index == LINKS) detail = strfield(row,"url");
-            if (index == TRACKERS) detail = text = tracker_values(row);
-            if (index == CATCHUP) {
-                detail = strfield(row,"done_at");
-                if (strcmp(detail,until) > 0) until = detail;
-            }
-            record(model,strfield(row,"project"),title,detail,row);
-        }
-        return until;
-    }
-    return "";
-}
 static void panel_load(int index) {
+    if (index != ARCHIVE && index != USAGE && index != ANALYTICS) {
+        nav_select(views[index].path);
+        return;
+    }
     const char *path = views[index].path;
     g_autofree char *tag = g_strdup_printf("list:%d",index);
     g_autofree char *query = NULL;
@@ -156,19 +99,23 @@ static void panel_action(int index, json_object *row) {
 static void activate_row(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer d) {
     gtk_dialog_response(GTK_DIALOG(d),GTK_RESPONSE_OK);
 }
-static void panel_show(int index, json_object *data) {
+// The archive search is a transient result picker above the current page.
+static void archive_results(json_object *data) {
     GtkWidget *box;
     GtkListStore *model = gtk_list_store_new(4,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_POINTER);
-    const char *until = populate(model,index,data);
-    int count = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(model),NULL);
-    gboolean actionable = count && index != USAGE && index != ANALYTICS;
-    GtkWidget *d = ed_dialog(views[index].name,actionable ? "Open" : NULL,&box);
+    int count = ed_count(data);
+    for (int i=0;i<count;++i) {
+        json_object *row = ed_at(data,i);
+        gtk_list_store_insert_with_values(model,NULL,-1,0,strfield(row,"project"),
+            1,strfield(row,"title"),2,strfield(row,"status"),3,row,-1);
+    }
+    GtkWidget *d = ed_dialog(views[ARCHIVE].name,count ? "Open" : NULL,&box);
     gtk_window_set_default_size(GTK_WINDOW(d),870,540);
-    g_autofree char *summary = g_strdup_printf("%s   ·   %d",views[index].name,count);
+    g_autofree char *summary = g_strdup_printf("Search results   ·   %d",count);
     ed_line(box,summary,"brand");
     GtkWidget *list = gtk_tree_view_new_with_model(GTK_TREE_MODEL(model));
     g_object_unref(model);
-    const char *headers[] = {"Group","Name","Details"};
+    const char *headers[] = {"Project","Title","Status"};
     for (int i = 0; i < 3; i++) {
         GtkCellRenderer *cell = gtk_cell_renderer_text_new();
         g_object_set(cell,"ellipsize",PANGO_ELLIPSIZE_END,"xpad",10,"ypad",11,NULL);
@@ -181,16 +128,11 @@ static void panel_show(int index, json_object *data) {
     }
     gtk_tree_view_set_search_column(GTK_TREE_VIEW(list),1);
     gtk_tree_view_set_tooltip_column(GTK_TREE_VIEW(list),2);
-    if (actionable) g_signal_connect(list,"row-activated",G_CALLBACK(activate_row),d);
+    if (count) g_signal_connect(list,"row-activated",G_CALLBACK(activate_row),d);
     GtkWidget *scroll = scroller(box,list);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
     if (!count) ed_line(box,"Nothing to show here yet.","empty");
 
-    if (*until) gtk_dialog_add_button(GTK_DIALOG(d),"Mark as seen",2);
-    if (index == TRACKERS || index == LINKS) gtk_dialog_add_button(GTK_DIALOG(d),"Add…",3);
-    if (index == LINKS && count) gtk_dialog_add_button(GTK_DIALOG(d),"Edit…",4);
-    if (index == LINKS && count) gtk_dialog_add_button(GTK_DIALOG(d),"Remove…",6);
-    if (index != ARCHIVE) gtk_dialog_add_button(GTK_DIALOG(d),"Reload",5);
     int response = ed_show(d);
     json_object *row = NULL;
     GtkTreeIter iter;
@@ -198,18 +140,7 @@ static void panel_show(int index, json_object *data) {
         gtk_tree_model_get(GTK_TREE_MODEL(model),&iter,3,&row,-1);
     gtk_widget_destroy(d);
 
-    if (response == 2) {
-        json_object *body = json_object_new_object();
-        ed_set(body,"until",until);
-        request_api("saved","PUT","/api/catchup",body);
-    }
-    if (response == 3 || (response == 4 && row)) panel_form(index,response == 3 ? NULL : row);
-    if (response == 5) panel_load(index);
-    if (response == 6 && row && ed_confirm(window,"Delete the selected link?","Delete")) {
-        g_autofree char *path = g_strdup_printf("/api/%s/%d",views[index].path,intfield(row,"id"));
-        request_api("saved","DELETE",path,NULL);
-    }
-    if (response == GTK_RESPONSE_OK && actionable) panel_action(index,row);
+    if (response == GTK_RESPONSE_OK && row) reveal_item(intfield(row,"id"));
 }
 
 static void panel_reply(const char *tag, gboolean ok, json_object *data, const char *error) {
@@ -226,35 +157,23 @@ static void panel_reply(const char *tag, gboolean ok, json_object *data, const c
         int index = atoi(tag+5);
         feedback("");
         if (index == USAGE || index == ANALYTICS) metrics_show(index,data);
-        else if (index >= 0 && index < G_N_ELEMENTS(views)) panel_show(index,data);
+        else if (index == ARCHIVE) archive_results(data);
     }
 }
 static void workspace_action(GtkWidget *item, gpointer key) {
-    const char *action = key;
-    if (!strcmp(action,"vault")) vault_open();
-    else if (!strcmp(action,"settings") || !strcmp(action,"welcome")) settings_open(action);
-    else if (!strcmp(action,"projects") || !strcmp(action,"goals") || !strcmp(action,"rulings")) projects_open(action);
-    else for (int i = 0; i < G_N_ELEMENTS(views); i++) if (!strcmp(action,views[i].path)) panel_load(i);
+    nav_select(key);
 }
-static void workspace_entry(GtkWidget *menu, const char *label, const char *action) {
-    GtkWidget *item = label ? gtk_menu_item_new_with_label(label) : gtk_separator_menu_item_new();
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu),item);
-    if (action) g_signal_connect(item,"activate",G_CALLBACK(workspace_action),(gpointer)action);
-}
-static void panel_menu(GtkWidget *top) {
-    GtkWidget *b = pack(top,gtk_menu_button_new(),FALSE);
-    gtk_button_set_label(GTK_BUTTON(b),"Workspace ▾");
-    GtkWidget *menu = gtk_menu_new();
-    workspace_entry(menu,"Projects","projects");
-    workspace_entry(menu,"Goals","goals");
-    workspace_entry(menu,"Rulings","rulings");
-    workspace_entry(menu,NULL,NULL);
-    for (int i = 0; i < G_N_ELEMENTS(views); i++) workspace_entry(menu,views[i].name,views[i].path);
-    workspace_entry(menu,NULL,NULL);
-    workspace_entry(menu,"Vault","vault");
-    workspace_entry(menu,"Settings","settings");
-    workspace_entry(menu,"Setup guide","welcome");
-    gtk_widget_show_all(menu);
-    gtk_menu_button_set_popup(GTK_MENU_BUTTON(b),menu);
+static void workspace_tools(GtkWidget *menu) {
+    const char *entries[][2] = {
+        {"Manage projects…","projects"},{"Goals…","goals"},{"Rulings…","rulings"},
+        {"Reports","reports"},{"Trackers","trackers"},{"Links","links"},{"Permissions","permissions"},
+        {"Search all items and notes…","archive"},{"Setup guide…","welcome"}
+    };
+    for (guint i=0;i<G_N_ELEMENTS(entries);i++) {
+        GtkWidget *entry = gtk_menu_item_new_with_label(entries[i][0]);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu),entry);
+        g_signal_connect(entry,"activate",G_CALLBACK(workspace_action),(gpointer)entries[i][1]);
+    }
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu),gtk_separator_menu_item_new());
 }
 #undef FIELD

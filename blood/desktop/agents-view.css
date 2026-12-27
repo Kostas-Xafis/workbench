@@ -1,0 +1,43 @@
+#av { padding: 20px 24px 32px; }
+#av #av-summary, #av #av-meta, #av #av-code, #av #av-foot { color: #6f6b64; font-size: 12px; }
+#av #av-summary, #av #av-heading, #av #av-title { font-size: 13px; }
+#av #av-heading { font-weight: 600; }
+#av #av-title { font-weight: 500; }
+#av #av-code { font-family: monospace; font-size: 11px; }
+#av #av-running, #av #av-warn, #av #av-error, #av #av-done { font-size: 12px; font-weight: 500; }
+#av #av-running { color: #067a73; }
+#av #av-warn { color: #8a5300; }
+#av #av-error { color: #b42318; }
+#av #av-done { color: #0b6b3a; background: #e3f5e8; border-radius: 5px; padding: 2px 6px; }
+#av #av-header { padding: 3px 0; }
+#av #av-log, #av #av-card, #av #av-live, #av #av-empty {
+    background: white; border: 1px solid #e3e0da; border-radius: 12px; padding: 12px;
+}
+#av #av-live { border-color: #9dcac2; }
+#av #av-empty { background: transparent; padding: 24px 10px; border-style: dashed; }
+#av #av-lane #av-empty { min-height: 53px; }
+#av #av-hint { color: #77736b; font-size: 12px; }
+#av #av-actions { margin-top: 6px; }
+#av button { font-size: 12px; min-height: 24px; min-width: 0; padding: 2px 8px; }
+#av button:disabled { opacity: 0.6; }
+#av button#av-link, #av button#av-also, #av button#av-logline {
+    min-height: 0; min-width: 0; background: transparent; border: none; padding: 0;
+}
+#av button#av-also { border-radius: 0; border-left: 2px solid #e3e0da; padding: 2px 6px; }
+#av button#av-link:hover, #av button#av-also:hover #av-meta { color: #3d5afe; }
+#av #av-log { padding: 0; }
+#av #av-log #av-header, #av #av-foot { padding: 12px 16px; }
+#av #av-log #av-empty { border: none; }
+#av button#av-logline { border-radius: 0; padding: 9px 16px; border-top: 1px solid #e3e0da; }
+#av button#av-logline:hover { background: #f6f5f2; }
+.dark #av #av-summary, .dark #av #av-meta, .dark #av #av-code, .dark #av #av-foot { color: #bdb9b2; }
+.dark #av #av-log, .dark #av #av-card, .dark #av #av-live { background: #1f1f1d; border-color: #33322f; }
+.dark #av #av-live { border-color: #31635d; }
+.dark #av #av-running { color: #4fd1c5; }
+.dark #av #av-warn { color: #ffcf7a; }
+.dark #av #av-hint { color: #a29e96; }
+.dark #av #av-error { color: #ff8a8a; }
+.dark #av #av-done { color: #5fcf86; background: #13301d; }
+.dark #av button#av-link:hover, .dark #av button#av-also:hover #av-meta { color: #8c9eff; }
+.dark #av #av-empty, .dark #av button#av-also, .dark #av button#av-logline { border-color: #33322f; }
+.dark #av button#av-logline:hover { background: #2a2a27; }

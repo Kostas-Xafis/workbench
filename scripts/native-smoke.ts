@@ -57,7 +57,27 @@ async function selected(id: number) {
 try {
 	board(first, second);
 	await focus("Workbench");
-	await selected(1);
+	// The live app starts on Inbox. A hidden work list must not request an
+	// unrelated item or its runs. Exercise one decision and a page round trip.
+	const queue = await until("inbox", () => messages.find(m => m.path === "/api/queue"));
+	assert.equal(messages.some(m => m.path === "/api/items/1"), false);
+	const ask = { ...first, kind: "decision", owner: "tester", options: ["Morning", "Evening"], pick: "one" };
+	send({ type: "reply", tag: queue.tag, ok: true, data: { items: [ask] } });
+	const details = await until("inbox selection", () => messages.find(m => m.path === "/api/items/1"));
+	send({ type: "reply", tag: details.tag, ok: true, data: ask });
+	await Bun.sleep(200);
+	x("key", "2");
+	const answer = await until("inbox answer", () => messages.find(m => m.path === "/api/items/1/answer"));
+	assert.deepEqual(answer.body, { answer: "Evening" });
+	send({ type: "reply", tag: answer.tag, ok: true, data: {} });
+	messages.length = 0;
+	x("key", "ctrl+g");
+	const agents = await until("agent lanes", () => messages.find(m => String(m.tag).startsWith("agents:list:")));
+	send({ type: "reply", tag: agents.tag, ok: true, data: { running: [], ready: [], finished: [], stuck: [] } });
+	messages.length = 0;
+	x("key", "alt+Left");
+	await until("back to inbox", () => messages.find(m => m.path === "/api/queue"));
+	messages.length = 0;
 	x("key", "ctrl+k", "type", "Second");
 	await selected(2);
 	board(second, first);
@@ -97,7 +117,7 @@ try {
 	await until("quit", () => child.exitCode !== null);
 	await read;
 	assert.equal(child.exitCode, 0);
-	console.log("GTK search, refresh, draft recovery, creation, selection and computer choice passed.");
+	console.log("GTK inbox, agent navigation, search, refresh, draft recovery, creation, selection and computer choice passed.");
 } finally {
 	if (child.exitCode === null) child.kill();
 	await child.exited;

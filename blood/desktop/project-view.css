@@ -1,0 +1,45 @@
+#pj-page { padding: 18px 28px 34px; }
+#pj-page label { font-size: 13px; }
+#pj-page #pj-logo { background: #e8ecff; color: #3349ce; border-radius: 9px; font-size: 19px; font-weight: bold; min-width: 38px; min-height: 38px; }
+#pj-page #pj-name { font-size: 21px; font-weight: bold; }
+#pj-page #pj-bold, #pj-page #pj-title { font-weight: 600; }
+#pj-page #pj-title { font-size: 14px; }
+#pj-page #pj-muted, #pj-page #pj-empty { color: #77736d; font-size: 12px; }
+#pj-page #pj-empty, #pj-page #pj-rule { padding: 14px; }
+#pj-page #pj-live, #pj-page #pj-task { color: #087c62; }
+#pj-page #pj-bug { color: #dc2626; }
+#pj-page #pj-idea { color: #b77907; }
+#pj-page button { min-height: 24px; padding: 3px 9px; font-size: 13px; }
+#pj-page #pj-tabs { border-bottom: 1px solid #e3e0da; }
+#pj-page button:not(#primary) { background: transparent; padding: 3px 7px; color: #706c65; border: 0; border-radius: 6px; }
+#pj-page button:not(#primary):hover, #pj-page button#pj-kind-on { background: #eeece7; color: #1d1c1a; }
+#pj-page button#pj-link { color: #3d5afe; }
+#pj-page #pj-tabs button { padding: 5px 0; border-radius: 0; }
+#pj-page #pj-tabs #pj-tab-on { color: #1d1c1a; font-weight: bold; box-shadow: inset 0 -2px #1d1c1a; }
+#pj-page #pj-on { color: #3349ce; background: #e8ecff; }
+#pj-page #pj-heading { margin-top: 6px; }
+#pj-page #pj-list, #pj-page #pj-compose { background: white; border: 1px solid #e3e0da; border-radius: 10px; }
+#pj-page #pj-compose { padding: 11px 12px; }
+#pj-page #pj-compose textview, #pj-page #pj-compose text { background: white; color: #1d1c1a; }
+#pj-page #pj-placeholder { color: #88837c; font-size: 14px; }
+#pj-page #pj-row { padding: 4px 10px; }
+#pj-page #pj-row + #pj-row { border-top: 1px solid #efede8; }
+#pj-page #pj-row #pj-open { color: #1d1c1a; padding: 6px; }
+#pj-page #pj-row #pj-grip { padding: 1px; min-width: 14px; color: #aaa59d; }
+#pj-page button#pj-small { border: 1px solid #e3e0da; font-size: 12px; }
+#pj-page progressbar trough, #pj-page progressbar progress { min-height: 4px; border: 0; }
+#pj-page progressbar trough { background: #e3e0da; }
+#pj-page progressbar progress { background: #6379ed; }
+.dark #pj-page #pj-muted, .dark #pj-page #pj-empty, .dark #pj-page #pj-placeholder { color: #afa99e; }
+.dark #pj-page button:not(#primary) { color: #bdb9b2; }
+.dark #pj-page button:not(#primary):hover, .dark #pj-page button#pj-kind-on { background: #33322f; color: #ecebe8; }
+.dark #pj-page #pj-tabs #pj-tab-on { color: #ecebe8; box-shadow: inset 0 -2px #ecebe8; }
+.dark #pj-page #pj-compose, .dark #pj-page #pj-list, .dark #pj-page #pj-compose textview, .dark #pj-page #pj-compose text { background: #1f1f1d; color: #ecebe8; border-color: #33322f; }
+.dark #pj-page #pj-row + #pj-row, .dark #pj-page #pj-tabs, .dark #pj-page button#pj-small { border-color: #33322f; }
+.dark #pj-page #pj-logo, .dark #pj-page #pj-on { background: #23284a; color: #acb8ff; }
+.dark #pj-page #pj-row #pj-open { color: #ecebe8; }
+.dark #pj-page #pj-link { color: #8c9eff; }
+.dark #pj-page #pj-task, .dark #pj-page #pj-live { color: #4fd1c5; }
+#pj-page #pj-columns #pj-heading { min-height: 30px; }
+#pj-page #pj-col #pj-title { font-weight: 500; }
+#pj-page #pj-open:focus { box-shadow: inset 0 0 0 1px #8c9eff; }

@@ -172,7 +172,8 @@ static void ed_goals(GtkComboBox *project, GtkComboBoxText *goal) {
     }
     gtk_combo_box_set_active(GTK_COMBO_BOX(goal),0);
 }
-static void ed_form(json_object *item) {
+static gboolean ed_form(json_object *item) {
+    gboolean saved = FALSE;
     int id = intfield(item, "id");
     GtkWidget *box, *d = ed_dialog(id ? "Edit item" : "New item", id ? "Save changes" : "Create item", &box);
     GtkWidget *title = ed_entry(box, "Title", strfield(item, "title"));
@@ -181,7 +182,7 @@ static void ed_form(json_object *item) {
     GtkWidget *p = ed_page(tabs, "Details");
     GtkWidget *project = ed_choice(p, "Project", "", NULL);
     json_object *projects = json_object_object_get(board_data, "projects");
-    const char *slug = strfield(id ? item : ed_item, "project");
+    const char *slug = strfield(*strfield(item,"project") ? item : ed_item, "project");
     for (size_t n = 0; n < ed_count(projects); ++n) {
         json_object *pr = ed_at(projects,n);
         if (!*strfield(pr,"archived_at") || (id && ed_is(pr,"slug",slug)))
@@ -200,7 +201,7 @@ static void ed_form(json_object *item) {
         "","Board default","agent","Agent","kostas","Person",NULL} + (id ? 2 : 0));
     GtkWidget *priority = ed_choice(p,"Priority",strfield(item,"priority"), (const char *[]){
         "1","P1 · Launch blocker","2","P2 · Before launch","3","P3 · Later",NULL});
-    gtk_combo_box_set_active(GTK_COMBO_BOX(priority), id ? intfield(item,"priority")-1 : 1);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(priority), intfield(item,"priority") ? intfield(item,"priority")-1 : 1);
     ed_line(p, "Brief", "reference");
     GtkWidget *body = ed_text(p, strfield(item,"body"), 126);
     p = ed_page(tabs, "Assignment");
@@ -254,25 +255,27 @@ static void ed_form(json_object *item) {
             const char *key = fields[i].key;
             g_autofree char *v = ed_value(fields[i].widget);
             if (!strcmp(key,"pick") && strcmp(type,"decision")) continue;
-            if (!ed_is(item,key,v)) ed_set(patch,key,v);
+            if (id ? !ed_is(item,key,v) : *v != 0) ed_set(patch,key,v);
         }
         int level = gtk_combo_box_get_active(GTK_COMBO_BOX(priority)) + 1;
         int goal_id = atoi(gtk_combo_box_get_active_id(GTK_COMBO_BOX(goal)));
-        if (goal_id != intfield(item,"goal_id"))
+        if (goal_id != (id ? intfield(item,"goal_id") : 0))
             json_object_object_add(patch,"goal_id",goal_id ? json_object_new_int(goal_id) : NULL);
-        if (level != intfield(item,"priority")) json_object_object_add(patch,"priority",json_object_new_int(level));
+        if (!id || level != intfield(item,"priority")) json_object_object_add(patch,"priority",json_object_new_int(level));
         if (!strcmp(type,"decision")) {
             g_autofree char *opts = ed_value(choices), *recs = ed_value(recommended);
             if (strcmp(opts,options)) json_object_object_add(patch,"options",ed_options(opts));
             if (strcmp(recs,rec)) json_object_object_add(patch,"recommended",ed_options(recs));
         }
         g_autofree char *path = id ? g_strdup_printf("/api/items/%d",id) : g_strdup("/api/items");
-        if (ed_submit(d,err,id ? "PATCH" : "POST",path,patch)) break;
+        if (ed_submit(d,err,id ? "PATCH" : "POST",path,patch)) { saved = TRUE; break; }
     }
     gtk_widget_destroy(d);
+    return saved;
 }
 static void editor_new(void) {
     json_object *empty = json_object_new_object();
+    if (nav_slug && *nav_slug) ed_set(empty,"project",nav_slug);
     ed_form(empty);
     json_object_put(empty);
 }
@@ -442,7 +445,7 @@ static void ed_agent(json_object *item, const char *action, json_object *run) {
 static void ed_check(json_object *data) {
     json_object *steps = json_object_object_get(data,"steps"), *results = json_object_object_get(data,"results");
     int count = ed_count(steps), id = intfield(json_object_object_get(data,"item"),"id");
-    if (!count || count != (int)ed_count(results) || id != ed_id) { feedback("No check steps available."); return; }
+    if (!count || count != (int)ed_count(results) || !id) { feedback("No check steps available."); return; }
     int at = -1, failed = 0;
     for (int n = 0; n < count; ++n) {
         json_object *r = ed_at(results,n);
@@ -763,7 +766,7 @@ static void editor_reply(const char *tag, gboolean ok, json_object *data, const 
             }
         }
     } else if (g_str_has_prefix(tag,"edit:check:")) {
-        if (atoi(tag+11)==ed_id) ed_check(data);
+        if (atoi(tag+11)==intfield(json_object_object_get(data,"item"),"id")) ed_check(data);
     } else if (!strcmp(tag,"edit:create")) {
         feedback("Item created.");
         reveal_item(intfield(data,"id"));
@@ -807,7 +810,7 @@ static void editor_select(json_object *item) {
     detail_delay = id ? g_timeout_add(110,read_selected,NULL) : 0;
 }
 static void editor_init(GtkWidget *top, GtkWidget *reader) {
-    GtkWidget *new_button = button(top,"New item",G_CALLBACK(editor_new));
+    GtkWidget *new_button = button(top,"New",G_CALLBACK(editor_new));
     gtk_style_context_add_class(gtk_widget_get_style_context(new_button),"suggested-action");
     ed_box = group(reader,"editor",GTK_ORIENTATION_VERTICAL,10,FALSE);
     gtk_widget_set_margin_top(ed_box,18);

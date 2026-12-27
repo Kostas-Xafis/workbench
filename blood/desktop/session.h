@@ -26,10 +26,12 @@ static GtkWidget *button(GtkWidget *box, const char *title, GCallback clicked) {
     return b;
 }
 static void feedback(const char *message) {
+    gtk_widget_set_visible(notice,*message != 0);
     gtk_label_set_text(GTK_LABEL(notice), message);
     gtk_widget_set_tooltip_text(notice, message);
 }
 static void reveal_item(guint64 id) {
+    if (live_mode) nav_work(NULL,0);
     requested_id = id;
     for (int i = 0; i < 4; i++) gtk_combo_box_set_active(GTK_COMBO_BOX(filters[i]), 0);
     gtk_entry_set_text(GTK_ENTRY(search), "");
@@ -92,7 +94,10 @@ static gboolean receive_line(GIOChannel *source, GIOCondition condition, gpointe
         gboolean ok = intfield(msg, "ok");
         json_object *data = json_object_object_get(msg, "data");
         const char *error = strfield(msg, "error");
-        if (g_str_has_prefix(tag, "edit:")) editor_reply(tag, ok, data, error);
+        if (g_str_has_prefix(tag,"agents:") || g_str_has_prefix(tag,"inbox:") ||
+            g_str_has_prefix(tag,"lists:") || g_str_has_prefix(tag,"project:") || g_str_has_prefix(tag,"nav:"))
+            nav_reply(tag,ok,data,error);
+        else if (g_str_has_prefix(tag, "edit:")) editor_reply(tag, ok, data, error);
         else if (g_str_has_prefix(tag,"list:") || g_str_has_prefix(tag,"activity:"))
             g_idle_add(show_panel_reply,json_object_get(msg));
         else panel_reply(tag, ok, data, error);
@@ -162,4 +167,5 @@ void desk_reset(void) {
 void desk_restored(void) {
     for (int i = 1; i <= 2; i++) g_clear_pointer(&saved_filter[i], g_free);
     updating = FALSE;
+    nav_board();
 }

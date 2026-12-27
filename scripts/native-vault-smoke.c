@@ -97,6 +97,14 @@ static gboolean exercise(gpointer unused) {
 }
 int main(void) {
     g_assert_cmpint(desk_start(1),==,1);
+    // Production mounts the root window in Blood. This harness drives only the vault.
+    desk_frame(gtk_window_new(GTK_WINDOW_TOPLEVEL),NULL);
+    notice = gtk_label_new("");
+    filters[2] = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(filters[2]),"All projects");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(filters[2]),0);
+    gtk_container_add(GTK_CONTAINER(window),notice);
+    start_session();
     board_data = json_tokener_parse("{\"projects\":[{\"slug\":\"demo\",\"name\":\"Demo\"}]}");
     g_timeout_add(75,exercise,NULL);
     vault_open();

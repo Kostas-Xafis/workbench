@@ -201,57 +201,80 @@ static void metric_add(gboolean feed) {
     }
     gtk_widget_destroy(d);
 }
+static void metrics_free(gpointer state) {
+    Metrics *m = state;
+    g_object_unref(m->model);
+    json_object_put(m->data);
+    g_free(m);
+}
+static void metric_refresh_source(gpointer index) {
+    int view = GPOINTER_TO_INT(index);
+    g_autofree char *tag = g_strdup_printf("list:%d",view);
+    feedback("Refreshing…");
+    if (view == USAGE) request_api(tag,"GET","/api/usage?fresh=1",NULL);
+    else request_api(tag,"POST","/api/analytics/refresh",json_object_new_object());
+}
+static void metric_record(void) { metric_add(FALSE); }
+static void metric_connect(void) { metric_add(TRUE); }
 static void metrics_show(int view,json_object *data) {
+    // Replies can arrive after the user has left this dashboard.
+    const char *name = views[view].path;
+    if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(pages)),name)) return;
     if (*strfield(data,"error")) { feedback(strfield(data,"error")); return; }
-    Metrics m = {.usage=view==USAGE, .data=data};
-    m.end_day = m.usage ? g_get_real_time()/G_TIME_SPAN_DAY : metric_day(strfield(data,"today"));
-    GtkWidget *box, *d = ed_dialog(views[view].name,NULL,&box);
-    gtk_window_set_default_size(GTK_WINDOW(d),920,660);
+    GtkWidget *page = gtk_stack_get_visible_child(GTK_STACK(pages));
+    g_autoptr(GList) old = gtk_container_get_children(GTK_CONTAINER(page));
+    for (GList *p=old;p;p=p->next) gtk_widget_destroy(p->data);
+    GtkWidget *box = group(page,"dashboard",GTK_ORIENTATION_VERTICAL,14,TRUE);
+    Metrics *m = g_new0(Metrics,1);
+    g_object_set_data_full(G_OBJECT(box),"metrics",m,metrics_free);
+    m->usage = view == USAGE;
+    m->data = json_object_get(data);
+    m->end_day = m->usage ? g_get_real_time()/G_TIME_SPAN_DAY : metric_day(strfield(data,"today"));
     GtkWidget *bar = group(box,"metrics",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
-    m.project = metric_select(bar,"Project",(const char*[]){"All projects",NULL});
-    json_object *projects = FIELD(m.usage ? data : board_data,"projects");
+    m->project = metric_select(bar,"Project",(const char*[]){"All projects",NULL});
+    json_object *projects = FIELD(m->usage ? data : board_data,"projects");
     for (size_t i = 0; i < ed_count(projects); i++) {
         json_object *p = ed_at(projects,i);
         g_autofree char *index = g_strdup_printf("%zu",i);
-        metric_option(m.project,m.usage ? index : strfield(p,"slug"),strfield(p,"name"));
+        metric_option(m->project,m->usage ? index : strfield(p,"slug"),strfield(p,"name"));
     }
-    m.period = metric_select(bar,"Period",(const char*[]){"7 days","30 days","90 days","180 days",m.usage ? "All time" : NULL,NULL});
-    gtk_combo_box_set_active(GTK_COMBO_BOX(m.period),1);
-    m.metric = metric_select(bar,"Metric",m.usage ?
+    m->period = metric_select(bar,"Period",(const char*[]){"7 days","30 days","90 days","180 days",m->usage ? "All time" : NULL,NULL});
+    gtk_combo_box_set_active(GTK_COMBO_BOX(m->period),1);
+    m->metric = metric_select(bar,"Metric",m->usage ?
         (const char*[]){"Cost","Tokens","Requests","Input","Output","Cache reads",NULL} :
         (const char*[]){"Visits","Signups","Users","Paying users","Trials","Revenue",NULL});
-    m.source = metric_select(bar,m.usage ? "App" : "Currency",(const char*[]){m.usage ? "All apps" : NULL,NULL});
-    if (m.usage) {
+    m->source = metric_select(bar,m->usage ? "App" : "Currency",(const char*[]){m->usage ? "All apps" : NULL,NULL});
+    if (m->usage) {
         json_object *apps = FIELD(data,"apps");
         for (size_t i = 0; i < ed_count(apps); ++i) {
             g_autofree char *id = g_strdup_printf("%zu",i);
-            metric_option(m.source,id,json_object_get_string(ed_at(apps,i)));
+            metric_option(m->source,id,json_object_get_string(ed_at(apps,i)));
         }
-        m.split = metric_select(bar,"Breakdown",(const char*[]){"By project","By model","By app","By session",NULL});
+        m->split = metric_select(bar,"Breakdown",(const char*[]){"By project","By model","By app","By session",NULL});
     } else {
         g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash,g_str_equal);
         json_object *rows = FIELD(data,"rows");
         for (size_t i = 0; i < ed_count(rows); i++) {
             const char *currency = strfield(ed_at(rows,i),"currency");
-            if (*currency && g_hash_table_add(seen,(gpointer)currency)) metric_option(m.source,currency,currency);
+            if (*currency && g_hash_table_add(seen,(gpointer)currency)) metric_option(m->source,currency,currency);
         }
-        if (!g_hash_table_size(seen)) metric_option(m.source,"","Currency");
-        gtk_combo_box_set_active(GTK_COMBO_BOX(m.source),0);
-        m.split = metric_select(bar,"Breakdown",(const char*[]){"By project",NULL});
-        gtk_widget_set_no_show_all(m.split,TRUE);
+        if (!g_hash_table_size(seen)) metric_option(m->source,"","Currency");
+        gtk_combo_box_set_active(GTK_COMBO_BOX(m->source),0);
+        m->split = metric_select(bar,"Breakdown",(const char*[]){"By project",NULL});
+        gtk_widget_set_no_show_all(m->split,TRUE);
     }
-    m.summary = ed_line(box,"","brand");
-    m.chart = pack(box,gtk_drawing_area_new(),FALSE);
-    gtk_widget_set_size_request(m.chart,-1,150);
-    gtk_widget_set_has_tooltip(m.chart,TRUE);
-    g_signal_connect(m.chart,"draw",G_CALLBACK(metric_draw),&m);
-    g_signal_connect(m.chart,"query-tooltip",G_CALLBACK(metric_tip),&m);
-    m.caption = ed_line(box,"","project");
-    if (m.usage && ed_count(FIELD(data,"unpriced"))) ed_line(box,"Estimates exclude models without a known price.","status");
+    m->summary = ed_line(box,"","brand");
+    m->chart = pack(box,gtk_drawing_area_new(),FALSE);
+    gtk_widget_set_size_request(m->chart,-1,150);
+    gtk_widget_set_has_tooltip(m->chart,TRUE);
+    g_signal_connect(m->chart,"draw",G_CALLBACK(metric_draw),m);
+    g_signal_connect(m->chart,"query-tooltip",G_CALLBACK(metric_tip),m);
+    m->caption = ed_line(box,"","project");
+    if (m->usage && ed_count(FIELD(data,"unpriced"))) ed_line(box,"Estimates exclude models without a known price.","status");
     json_object *errors = FIELD(data,"errors");
     for (size_t i = 0; i < ed_count(errors); ++i) ed_line(box,strfield(ed_at(errors,i),"message"),"status");
-    m.model = gtk_list_store_new(4,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_DOUBLE);
-    GtkWidget *list = gtk_tree_view_new_with_model(GTK_TREE_MODEL(m.model));
+    m->model = gtk_list_store_new(4,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_STRING,G_TYPE_DOUBLE);
+    GtkWidget *list = gtk_tree_view_new_with_model(GTK_TREE_MODEL(m->model));
     const char *headers[] = {"Group","Value","Latest reading"};
     for (int i = 0; i < 3; i++) {
         GtkCellRenderer *cell = gtk_cell_renderer_text_new();
@@ -262,24 +285,19 @@ static void metrics_show(int view,json_object *data) {
         gtk_tree_view_column_set_sort_column_id(col,i == 1 ? 3 : i);
         gtk_tree_view_append_column(GTK_TREE_VIEW(list),col);
     }
-    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(m.model),3,GTK_SORT_DESCENDING);
+    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(m->model),3,GTK_SORT_DESCENDING);
     scroller(box,list);
-    GtkWidget *controls[] = {m.project,m.period,m.metric,m.source,m.split};
+    GtkWidget *controls[] = {m->project,m->period,m->metric,m->source,m->split};
     for (int i = 0; i < G_N_ELEMENTS(controls); ++i)
-        g_signal_connect(controls[i],"changed",G_CALLBACK(metric_refresh),&m);
-    metric_refresh(NULL,&m);
-    gtk_dialog_add_button(GTK_DIALOG(d),"Refresh",1);
-    if (!m.usage) {
-        gtk_dialog_add_button(GTK_DIALOG(d),"Record readings…",2);
-        gtk_dialog_add_button(GTK_DIALOG(d),"Connect traffic…",3);
+        g_signal_connect(controls[i],"changed",G_CALLBACK(metric_refresh),m);
+    metric_refresh(NULL,m);
+    GtkWidget *actions = group(box,"metrics-footer",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
+    pack(actions,gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0),TRUE);
+    GtkWidget *refresh = button(actions,m->usage ? "Rescan usage" : "Refresh readings",NULL);
+    g_signal_connect_swapped(refresh,"clicked",G_CALLBACK(metric_refresh_source),GINT_TO_POINTER(view));
+    if (!m->usage) {
+        button(actions,"Connect traffic…",G_CALLBACK(metric_connect));
+        gtk_widget_set_name(button(actions,"Record readings…",G_CALLBACK(metric_record)),"primary");
     }
-    int response = ed_show(d);
-    gtk_widget_destroy(d);
-    g_object_unref(m.model);
-    if (response == 1) {
-        g_autofree char *tag = g_strdup_printf("list:%d",view);
-        if (m.usage) request_api(tag,"GET","/api/usage?fresh=1",NULL);
-        else request_api(tag,"POST","/api/analytics/refresh",json_object_new_object());
-    }
-    if (response == 2 || response == 3) metric_add(response == 3);
+    gtk_widget_show_all(box);
 }

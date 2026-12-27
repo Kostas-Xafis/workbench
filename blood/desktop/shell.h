@@ -83,7 +83,7 @@ static gboolean shell_forward(void) {
     if (bus) g_dbus_connection_flush_sync(bus,NULL,NULL);
     return TRUE;
 }
-static void shell_quit(void) { gtk_widget_destroy(window); }
+static void shell_quit(void) { if (nav_can_close()) gtk_widget_destroy(window); }
 static void shell_minimize(void) { gtk_window_iconify(GTK_WINDOW(window)); }
 
 static void shell_action(GtkWidget *menu, const char *label, GCallback fn, int arg) {
@@ -123,7 +123,7 @@ static void shell_tray_toggled(GtkCheckMenuItem *item, gpointer unused) {
     } else g_clear_object(&shell.tray);
 }
 static gboolean shell_close(GtkWidget *widget, GdkEvent *e, gpointer unused) {
-    if (!shell.tray || !gtk_status_icon_is_embedded(shell.tray)) return FALSE;
+    if (!shell.tray || !gtk_status_icon_is_embedded(shell.tray)) return !nav_can_close();
     gtk_widget_hide(widget);
     return TRUE;
 }
@@ -194,6 +194,7 @@ static void shell_menu(GtkWidget *box) {
     gtk_button_set_image(GTK_BUTTON(button), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_BUTTON));
     gtk_widget_set_tooltip_text(button, "Desktop preferences");
     GtkWidget *menu = gtk_menu_new();
+    workspace_tools(menu);
     shell.tray_check = shell_toggle(menu, "Close to tray when available", G_CALLBACK(shell_tray_toggled));
     shell.notify_check = shell_toggle(menu, "Notify about new inbox items", G_CALLBACK(shell_notify_toggled));
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());

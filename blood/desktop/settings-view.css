@@ -1,0 +1,29 @@
+#sv { padding: 20px 24px; }
+#sv button, #sv entry { font-size: 13px; min-height: 28px; padding: 2px 9px; }
+#sv #sv-tab { font-size: 13px; background: transparent; border: 1px solid transparent; color: #6f6b64; padding: 2px 10px; }
+#sv #sv-tab:hover { background: #eae8e3; color: #1d1c1a; }
+#sv #sv-tab.current { background: white; border-color: #e3e0da; color: #1d1c1a; font-weight: 600; }
+#sv #sv-tab.current image { color: #3d5afe; }
+#sv #sv-tab:focus { border-color: #acb8ff; }
+#sv #sv-title { font-size: 16px; font-weight: 600; }
+#sv #sv-scope, #sv #sv-reset, #sv #sv-bottom label { font-size: 12px; color: #6f6b64; }
+#sv #sv-reset { padding: 2px 6px; background: transparent; border-color: transparent; }
+#sv #sv-reset:hover, #sv #sv-reset:focus { color: #3d5afe; border-color: #e3e0da; }
+#sv #sv-body { padding: 0 12px 12px 0; font-size: 13px; }
+#sv #sv-body #status { font-size: 14px; font-weight: 600; color: #1d1c1a; }
+#sv #sv-options { background: white; border: 1px solid #e3e0da; border-radius: 10px; }
+#sv #sv-option { padding: 11px 14px; }
+#sv #sv-option + #sv-option { border-top: 1px solid #e3e0da; }
+#sv #sv-option #caption { font-size: 13px; }
+#sv #sv-bottom { padding-top: 10px; border-top: 1px solid #e3e0da; }
+#sv #sv-bottom button.suggested-action label { color: white; }
+.dark #sv #sv-tab, .dark #sv #sv-scope, .dark #sv #sv-reset, .dark #sv #sv-bottom label { color: #bdb9b2; }
+.dark #sv #sv-tab:hover { background: #2a2a27; color: #ecebe8; }
+.dark #sv #sv-tab.current, .dark #sv #sv-options { background: #1f1f1d; border-color: #33322f; color: #ecebe8; }
+.dark #sv #sv-tab.current image, .dark #sv #sv-reset:hover { color: #8c9eff; }
+.dark #sv #sv-body #status { color: #ecebe8; }
+.dark #sv #sv-bottom, .dark #sv #sv-option + #sv-option { border-color: #33322f; }
+#sv #sv-order button { background: transparent; padding: 1px; min-height: 16px; min-width: 20px; border-color: transparent; }
+#sv #sv-order button:hover, #sv #sv-order button:focus { color: #3d5afe; border-color: #acb8ff; }
+#sv #sv-name label:not(#reference) { font-weight: 600; }
+#sv #sv-tools { margin-top: 6px; }
