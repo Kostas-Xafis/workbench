@@ -16,4 +16,4 @@ cd "$(dirname "$0")/.."
 )
 bun run build:usage
 bun run build:native
-WB_USAGE_HELPER="$PWD/dist/usage-scan" bun test test/usage-helper.test.ts test/native-board.test.ts
+WB_USAGE_HELPER="$PWD/dist/usage-scan" bun test test/usage-helper.test.ts test/native-board.test.ts test/native-session.test.ts test/native-open.test.ts

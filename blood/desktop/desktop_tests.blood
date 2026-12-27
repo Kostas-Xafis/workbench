@@ -26,3 +26,26 @@ test "empty snapshot and markup-like titles and bodies" {
     assert description("  ") == "No description."
     assert description("## A & B\n- <span>sample</span>") == "<b>A &amp; B</b>\n•  &lt;span&gt;sample&lt;/span&gt;"
 }
+
+test "live board scopes keep archive and inbox distinct" {
+    let board = std.json.decode<Snapshot>(r#"{"items":[
+        {"id":1,"ref":"eaf2","project":"app","kind":"decision","status":"waiting","title":"Review","body":"","owner":"person","priority":1,"mine":true},
+        {"id":2,"ref":"ea82","project":"app","kind":"check","status":"doing","title":"Check","body":"","owner":"person","priority":1},
+        {"id":3,"ref":"a900","project":"app","kind":"task","status":"doing","title":"Build","body":"","owner":"agent","priority":2},
+        {"id":4,"ref":"a901","project":"app","kind":"task","status":"done","title":"Closed","body":"","owner":"person","priority":2,"mine":true},
+        {"id":5,"ref":"a902","project":"app","kind":"task","status":"dropped","title":"Dropped","body":"","owner":"agent","priority":2}
+    ]}"#)?
+    let idx = index_items(board.items)
+    assert visible(board.items, idx, Filters {}).len() == 5
+    assert visible(board.items, idx, Filters { mode: 1 }).len() == 3
+    let inbox = visible(board.items, idx, Filters { mode: 2 })
+    assert inbox.len() == 1
+    assert inbox[0] == 0
+    assert visible(board.items, idx, Filters { mode: 6 }).len() == 1
+    assert visible(board.items, idx, Filters { mode: 7 }).is_empty()
+    assert visible(board.items, idx, Filters { mode: 8 }).is_empty()
+    let agents = visible(board.items, idx, Filters { mode: 3 })
+    assert agents.len() == 1
+    assert agents[0] == 2
+    assert visible(board.items, idx, Filters { mode: 4 }).len() == 2
+}

@@ -1,6 +1,6 @@
 # Workbench
 
-One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Kostas. Three places: the **Inbox** (what waits on you), **Agents** (what they're doing, and what's ready to merge) and **Projects** (where you plan the work).
+One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos. Three places: the **Inbox** (what waits on you), **Agents** (what they're doing, and what's ready to merge) and **Projects** (where you plan the work).
 It's a Bun server with SQLite and no runtime dependencies. The desktop app is optional.
 
 ```bash
@@ -31,17 +31,19 @@ A new board opens the setup guide by itself: your name, your first projects, the
 
 ## Optional Blood tools on Linux
 
-The [native reader](blood/desktop/README.md) opens a read-only snapshot of open items in a separate GTK window. The [Usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both are experimental. The web board, Tauri app and cloud deployment work without them.
+The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It opens the Tauri host on demand for report contents, Vault, settings and detailed dashboards. The [Usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both are experimental. The web board, Tauri app and cloud deployment work without them.
 
-With Blood 0.0.24, Clang 21, pkg-config and the GTK 3 development files available, run `bun run test:blood` to build and check both tools. The binaries go in `dist/`.
+With Blood 0.0.24, Clang 21, pkg-config and the GTK 3 and json-c development files available, run `bun run test:blood` to build and check both tools. The binaries go in `dist/`.
 
 ```bash
-bun run desktop:native                        # open current work, using the existing board connection
+bun run build:native:full                    # build GTK and the companion desktop host
+bun run desktop:native                       # open the live board
+bun run desktop:snapshot                     # open a read-only snapshot
 ./dist/workbench-native blood/desktop/demo.json  # try the viewer with sample items
 WB_USAGE_HELPER="$PWD/dist/usage-scan" bun run serve  # when starting a server from this checkout
 ```
 
-The reader shows the board at launch. Reopen it to refresh. Set `WB_USAGE_HELPER` only for a trusted executable. Leave it unset for the built-in scanner. If the executable fails, the server retries the batch with Bun.
+Set `WB_USAGE_HELPER` only for a trusted executable. Leave it unset for the built-in scanner. If the executable fails, the server retries the batch with Bun.
 
 ## Documentation
 

@@ -10,9 +10,14 @@ static const char css[] = {
 #embed "native.css"
 };
 
-static GtkWidget *window, *search, *tree, *details, *empty, *filters[3];
+static GtkWidget *window, *search, *tree, *details, *empty, *filters[4];
 static GtkListStore *rows;
-static gboolean updating, dark;
+static gboolean updating, dark, live_mode;
+static void editor_new(void);
+static void editor_refresh(void);
+static void refresh_board(void);
+static void search_archive(void);
+static gboolean shell_key(GdkEventKey *k);
 enum { CLOSE, FILTER, SELECT, IDLE };
 static int event = IDLE;
 
@@ -20,8 +25,23 @@ static void changed(GtkWidget *unused, gpointer data) {
     if (!updating) event = MIN(event, GPOINTER_TO_INT(data));
 }
 static gboolean key(GtkWidget *widget, GdkEventKey *k, gpointer data) {
+    if (live_mode && shell_key(k)) return TRUE;
     gboolean ctrl = (k->state & GDK_CONTROL_MASK) != 0;
     guint code = gdk_keyval_to_lower(k->keyval);
+    if (live_mode && ctrl && (k->state & GDK_SHIFT_MASK) && code == GDK_KEY_f) {
+        search_archive();
+        return TRUE;
+    }
+    if (live_mode && ctrl && (code == GDK_KEY_i || (code >= GDK_KEY_1 && code <= GDK_KEY_3))) {
+        int mode = code == GDK_KEY_i ? 2 : 6 + (code - GDK_KEY_1);
+        for (int i = 0; i < 3; i++) gtk_combo_box_set_active(GTK_COMBO_BOX(filters[i]), 0);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(filters[3]), mode);
+        gtk_entry_set_text(GTK_ENTRY(search), "");
+        gtk_widget_grab_focus(tree);
+        return TRUE;
+    }
+    if (live_mode && ctrl && code == GDK_KEY_n) { editor_new(); return TRUE; }
+    if (live_mode && ((ctrl && code == GDK_KEY_r) || code == GDK_KEY_F5)) { refresh_board(); return TRUE; }
     if (ctrl && (code == GDK_KEY_k || code == GDK_KEY_f)) {
         gtk_widget_grab_focus(search);
         gtk_editable_select_region(GTK_EDITABLE(search), 0, -1);
@@ -89,17 +109,44 @@ static void column(int index, int width) {
     gtk_tree_view_append_column(GTK_TREE_VIEW(tree), col);
 }
 
-int desk_start(void) {
+#include "session.h"
+#include "editor.h"
+#include "panels.h"
+#include "shell.h"
+static void search_archive(void) { panel_load(ARCHIVE); }
+
+void desk_active(uint64_t id) {
+    selection_changed = id != current_id;
+    current_id = id;
+    if (id == requested_id) requested_id = 0;
+    if (!live_mode || (!selection_changed && !refreshed)) return;
+    if (refreshed) shell_board(board_data);
+    refreshed = FALSE;
+    json_object *items = json_object_object_get(board_data, "items");
+    json_object *selected = NULL;
+    if (items && id) {
+        for (size_t i = 0; i < json_object_array_length(items); i++) {
+            json_object *item = json_object_array_get_idx(items, i);
+            if ((uint64_t)intfield(item, "id") == id) { selected = item; break; }
+        }
+    }
+    editor_select(selected);
+}
+
+int desk_start(int live) {
+    live_mode = live;
     // No GL widgets. Avoid loading Mesa's software renderer just to open a list.
     g_setenv("GDK_GL", "disable", FALSE);
+    g_set_prgname("workbench-native");
     if (!gtk_init_check(NULL, NULL)) return 0;
+    if (live && shell_forward()) return 2;
     window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     GdkRGBA fg;
     gtk_style_context_get_color(gtk_widget_get_style_context(window), GTK_STATE_FLAG_NORMAL, &fg);
     dark = fg.red + fg.green + fg.blue > 1.5;
     if (dark) gtk_style_context_add_class(gtk_widget_get_style_context(window), "dark");
     gtk_window_set_title(GTK_WINDOW(window), "Workbench");
-    gtk_window_set_default_size(GTK_WINDOW(window), 1120, 700);
+    gtk_window_set_default_size(GTK_WINDOW(window), 1180, 760);
     gtk_widget_set_size_request(window, 860, 460);
     g_signal_connect(window, "destroy", G_CALLBACK(changed), GINT_TO_POINTER(CLOSE));
     g_signal_connect(window, "key-press-event", G_CALLBACK(key), NULL);
@@ -120,10 +167,12 @@ int desk_start(void) {
     }
     g_object_unref(stream);
     label(top, "brand", "Workbench", FALSE);
-    label(top, "snapshot", "Read-only snapshot", TRUE);
-    filter(top, 0, (const char *[]){"Everyone", "People", "Agents", NULL});
-    filter(top, 1, (const char *[]){"All statuses", NULL});
-
+    connection = label(top, "snapshot", live ? "Connecting…" : "Read-only snapshot", TRUE);
+    if (live) {
+        panel_menu(top);
+        filter(top, 3, (const char *[]){"All work", "Open work", "My inbox", "Agent work", "Closed work", "Deferred", "Decisions", "To do myself", "Reviews & notices", NULL});
+        gtk_combo_box_set_active(GTK_COMBO_BOX(filters[3]), 1);
+    }
     GtkWidget *panels = group(root, "panels", GTK_ORIENTATION_HORIZONTAL, 0, TRUE);
     GtkWidget *left = group(panels, "left", GTK_ORIENTATION_VERTICAL, 0, FALSE);
     gtk_widget_set_size_request(left, 412, -1);
@@ -132,6 +181,11 @@ int desk_start(void) {
     gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search work items");
     gtk_entry_set_max_length(GTK_ENTRY(search), 256);
     g_signal_connect(search, "changed", G_CALLBACK(changed), GINT_TO_POINTER(FILTER));
+    GtkWidget *owners = live ? group(tools, "owners", GTK_ORIENTATION_HORIZONTAL, 12, FALSE) : top;
+    filter(owners, 0, (const char *[]){"Everyone", "People", "Agents", NULL});
+    filter(owners, 1, (const char *[]){"All statuses", NULL});
+
+    if (live) gtk_box_set_homogeneous(GTK_BOX(owners), TRUE);
     GtkWidget *info = group(tools, "info", GTK_ORIENTATION_HORIZONTAL, 16, FALSE);
     filter(info, 2, (const char *[]){"All projects", NULL});
     label(info, "count", "", FALSE);
@@ -169,22 +223,32 @@ int desk_start(void) {
         gtk_label_set_line_wrap_mode(field, PANGO_WRAP_WORD_CHAR);
         gtk_label_set_max_width_chars(field, 1);
     }
+    if (live) {
+        button(top, "Refresh", G_CALLBACK(refresh_board));
+        editor_init(top, reader);
+        start_session();
+    }
     empty = label(panels, "empty", "No items to show", TRUE);
     gtk_label_set_xalign(GTK_LABEL(empty), 0.5);
     GtkWidget *bottom = group(root, "bottom", GTK_ORIENTATION_HORIZONTAL, 20, FALSE);
     label(bottom, "nav", "↑ ↓   Navigate", FALSE);
     label(bottom, "find", "Ctrl K   Search", FALSE);
-    label(bottom, "clear", "Esc   Clear search", TRUE);
+    if (live) label(bottom, "inbox", "Ctrl I   Inbox", FALSE);
+    if (live) label(bottom, "new", "Ctrl N   New item", FALSE);
+    notice = label(bottom, "clear", live ? "" : "Esc   Clear search", TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(notice), PANGO_ELLIPSIZE_END);
+    if (live) { shell_menu(top); shell_init(window); }
     label(bottom, "quit", "Ctrl Q   Close", FALSE);
     gtk_widget_show_all(window);
+    if (live) send_request("ready", NULL, json_object_new_object());
     gtk_widget_grab_focus(tree);
     return 1;
 }
 
 // Wait instead of polling. Any pending filter change takes precedence over selection.
 int desk_next(void) {
-    while (event == IDLE) gtk_main_iteration_do(TRUE);
-    int next = event;
+    while (event == IDLE && !pending_board) gtk_main_iteration_do(TRUE);
+    int next = pending_board && event != CLOSE ? 3 : event;
     event = IDLE;
     return next;
 }
@@ -197,6 +261,7 @@ int desk_selected(void) {
     return position;
 }
 int desk_choices(int filter) {
+    if (!filters[filter]) return 0;
     return gtk_combo_box_get_active(GTK_COMBO_BOX(filters[filter]));
 }
 uint64_t desk_query(char *dest, size_t capacity) {
@@ -208,12 +273,18 @@ uint64_t desk_query(char *dest, size_t capacity) {
 void desk_option(int filter, const char *text, size_t len) {
     g_autofree char *name = g_strndup(text, len);
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(filters[filter]), name);
+    if (!g_strcmp0(saved_filter[filter], name)) {
+        GtkComboBox *c = GTK_COMBO_BOX(filters[filter]);
+        gtk_combo_box_set_active(c, gtk_tree_model_iter_n_children(gtk_combo_box_get_model(c), NULL) - 1);
+    }
 }
 void desk_label(const char *name, const char *text, size_t len) {
     g_autofree char *value = g_strndup(text, len);
     GtkLabel *field = GTK_LABEL(g_object_get_data(G_OBJECT(window), name));
     if (!strcmp(name, "body")) {
-        gtk_label_set_markup(field, value);
+        if (live_mode && ed_item && (ed_is(ed_item,"status","done") || ed_is(ed_item,"status","dropped")))
+            gtk_label_set_text(field, strfield(ed_item,"body"));
+        else gtk_label_set_markup(field, value);
     } else {
         gtk_label_set_text(field, value);
     }
@@ -221,15 +292,18 @@ void desk_label(const char *name, const char *text, size_t len) {
 void desk_show_details(int visible) {
     gtk_widget_set_visible(details, visible);
     gtk_widget_set_visible(empty, !visible);
-    gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(details)), 0);
+    if (selection_changed) gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(details)), 0);
 }
 void desk_begin_rows(void) {
     updating = TRUE;
+    row_count = cursor = 0;
     g_object_ref(rows);
     gtk_tree_view_set_model(GTK_TREE_VIEW(tree), NULL);
     gtk_list_store_clear(rows);
 }
-void desk_row(const char *title, size_t nt, const char *meta, size_t nm, const char *state, size_t ns) {
+void desk_row(uint64_t id, const char *title, size_t nt, const char *meta, size_t nm, const char *state, size_t ns) {
+    if (id == (requested_id ? requested_id : current_id)) cursor = row_count;
+    row_count++;
     g_autofree char *t = g_markup_escape_text(title, nt);
     g_autofree char *m = g_markup_escape_text(meta, nm);
     g_autofree char *s = g_markup_escape_text(state, ns);
@@ -246,7 +320,7 @@ void desk_end_rows(const char *text, size_t len) {
     g_object_unref(rows);
     desk_label("count", text, len);
     if (gtk_tree_model_iter_n_children(GTK_TREE_MODEL(rows), NULL)) {
-        GtkTreePath *first = gtk_tree_path_new_first();
+        GtkTreePath *first = gtk_tree_path_new_from_indices(cursor, -1);
         gtk_tree_view_set_cursor(GTK_TREE_VIEW(tree), first, NULL, FALSE);
         gtk_tree_path_free(first);
     }

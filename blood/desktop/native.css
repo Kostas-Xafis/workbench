@@ -26,3 +26,10 @@ window.dark { background: #151514; color: #ecebe8; }
 .dark button:focus, .dark entry:focus { border-color: #8c9eff; }
 .dark #kind, .dark treeview.view:selected { background: #23284a; color: #acb8ff; }
 .dark #status { color: #8c9eff; }
+button.suggested-action, button#primary { background: #3d5afe; border-color: #3d5afe; color: white; font-weight: bold; }
+button.suggested-action:hover, button#primary:hover { background: #2f49de; }
+#editor textview { padding: 10px 12px; }
+#editor scrolledwindow { border: 1px solid #e3e0da; border-radius: 6px; }
+.dark #editor scrolledwindow { border-color: #33322f; }
+#editor textview, #editor textview text { background: white; color: #242323; }
+.dark #editor textview, .dark #editor textview text { background: #1f1f1d; color: #ecebe8; }
