@@ -19,6 +19,7 @@
 mod notify;
 #[cfg(debug_assertions)]
 mod probe;
+mod route;
 mod server;
 mod tray;
 mod update;
