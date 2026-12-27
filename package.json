@@ -14,6 +14,10 @@
 		"app:build:release": "tauri build --config src-tauri/tauri.release.conf.json",
 		"nightly": "bun scripts/nightly.ts",
 		"release": "bun scripts/release.ts",
+		"test:blood": "sh scripts/check-blood.sh",
+		"build:usage": "mkdir -p dist && cd blood/usage && blood build --release -o ../../dist/usage-scan",
+		"build:native": "sh blood/desktop/build.sh",
+		"desktop:native": "bun scripts/native-board.ts | ./dist/workbench-native -",
 		"build:server": "bun build --compile --minify --bytecode --sourcemap src/server.ts --outfile src-tauri/binaries/workbench-server-$(rustc --print host-tuple)"
 	},
 	"devDependencies": {

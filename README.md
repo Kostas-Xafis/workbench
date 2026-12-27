@@ -29,6 +29,20 @@ claude mcp add -s user wb -- wb mcp
 
 A new board opens the setup guide by itself: your name, your first projects, the agents' rules for each project, notifications and start on login.
 
+## Optional Blood tools on Linux
+
+The [native reader](blood/desktop/README.md) opens a read-only snapshot of open items in a separate GTK window. The [Usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both are experimental. The web board, Tauri app and cloud deployment work without them.
+
+With Blood 0.0.24, Clang 21, pkg-config and the GTK 3 development files available, run `bun run test:blood` to build and check both tools. The binaries go in `dist/`.
+
+```bash
+bun run desktop:native                        # open current work, using the existing board connection
+./dist/workbench-native blood/desktop/demo.json  # try the viewer with sample items
+WB_USAGE_HELPER="$PWD/dist/usage-scan" bun run serve  # when starting a server from this checkout
+```
+
+The reader shows the board at launch. Reopen it to refresh. Set `WB_USAGE_HELPER` only for a trusted executable. Leave it unset for the built-in scanner. If the executable fails, the server retries the batch with Bun.
+
 ## Documentation
 
 | Page | What's in it |
