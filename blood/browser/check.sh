@@ -20,13 +20,16 @@ isolated() {
     env -i HOME="$home" PATH="$PATH" LANG=C.UTF-8 XDG_RUNTIME_DIR="$home" \
         GDK_BACKEND=x11 GDK_SCALE=1 NO_AT_BRIDGE=1 GIO_USE_VFS=local WB_BROWSER_TEST_DISPLAY=1 \
         WB_BROWSER_DIST="$WB_BROWSER_DIST" WB_BROWSER_SCREENSHOT="${WB_BROWSER_SCREENSHOT:-}" \
-        GSETTINGS_BACKEND=memory \
+        WB_BROWSER_EXPECT_SURFACE="${WB_BROWSER_EXPECT_SURFACE:-}" \
+        WB_BROWSER_FRAMEBUFFER="${WB_BROWSER_FRAMEBUFFER:-0}" GSETTINGS_BACKEND=memory \
         xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- "$@"
 }
 
 compile blood/browser/host/desktop_test.c desktop-test
 compile blood/browser/host/test_transfers.c transfers-test
 compile blood/browser/host/test_updates.c updates-test
+compile blood/browser/host/test_surface.c surface-test
+"$tmp/surface-test"
 env -i HOME="$tmp" PATH="$PATH" LANG=C.UTF-8 XDG_DATA_HOME="$tmp/data" "$tmp/updates-test"
 isolated "$tmp/desktop-test"
 isolated "$tmp/transfers-test"

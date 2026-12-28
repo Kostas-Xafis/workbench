@@ -55,6 +55,11 @@ with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
         xdo("windowfocus", wid)
         # 1280x800 logical pixels. Focus the free-form answer and submit it through the page.
         time.sleep(1)
+        expected = os.getenv("WB_BROWSER_EXPECT_SURFACE")
+        if expected in ("0", "1"):
+            mapped = "memfd:workbench-rgba" in Path(f"/proc/{window.pid}/maps").read_text()
+            assert mapped == (expected == "1"), "Unexpected GTK frame transport"
+            print("Verified GTK frame transport", "RGBA" if mapped else "PNG")
         if screenshot := os.getenv("WB_BROWSER_SCREENSHOT"):
             import gi
             gi.require_version("Gdk", "3.0")

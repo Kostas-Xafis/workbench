@@ -6,7 +6,7 @@ Package {
                   "gtk_overlay_new", "gtk_event_box_new", "gtk_image_new", "gtk_container_add",
                   "gtk_overlay_add_overlay", "gtk_overlay_set_overlay_pass_through"]
         linux: Link {
-            c_sources: ["host.c", "session.c", "desktop.c", "input.c", "transfers.c", "updates.c"]
+            c_sources: ["host.c", "session.c", "surface.c", "desktop.c", "input.c", "transfers.c", "updates.c"]
             c_flags: ["-std=gnu17"]
             libs: ["json-c", "crypto", "gtk-3", "gdk-3", "cairo", "gobject-2.0", "glib-2.0",
                    "gio-2.0", "gdk_pixbuf-2.0", "soup-3.0", "dl", "m"]

@@ -1,6 +1,7 @@
 // The renderer only sees /usr, fonts, a private temporary directory and
-// the gateway socket. Credentials and the user's environment stay outside.
+// the gateway socket and an optional frame socket. Credentials and the user's environment stay outside.
 #include "session.h"
+#include "surface.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -43,7 +44,18 @@ static char *first_line(Child *child, GError **error) {
 
 static gboolean start_engine(GError **error) {
     g_autofree char *browser = g_build_filename(host_dir,"blood-browser",NULL);
+    g_autofree char *surface = surface_open(root);
     g_auto(GStrv) env = isolated(root);
+    char *command =
+        "/usr/bin/socat -d0 TCP4-LISTEN:24812,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/board.sock </dev/null >/dev/null &\n"
+        "for attempt in 1 2 3 4 5 6 7 8 9 10; do\n"
+        "  grep -q '0100007F:60EC ' /proc/net/tcp && break\n"
+        "  kill -0 \"$!\"; sleep .01\n"
+        "done\n"
+        "grep -q '0100007F:60EC ' /proc/net/tcp\n"
+        // Keep glibc's dynamic mmap cutoff from climbing after large frames.
+        "export MALLOC_MMAP_THRESHOLD_=8388608 MALLOC_TRIM_THRESHOLD_=8388608\n"
+        "exec /browser serve --cdp --remote-debugging-pipe --no-first-page 3<&0 4>&1 </dev/null >/dev/null";
     char *args[] = {
         "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
         "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
@@ -53,18 +65,17 @@ static gboolean start_engine(GError **error) {
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
         "--ro-bind", browser, "/browser", "--ro-bind", (char *)host_socket, "/board.sock",
         "--chdir", "/tmp", "--setenv", "HOME", "/tmp",
-        "/bin/sh", "-ec",
-        "/usr/bin/socat -d0 TCP4-LISTEN:24812,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/board.sock </dev/null >/dev/null &\n"
-        "for attempt in 1 2 3 4 5 6 7 8 9 10; do\n"
-        "  grep -q '0100007F:60EC ' /proc/net/tcp && break\n"
-        "  kill -0 \"$!\"; sleep .01\n"
-        "done\n"
-        "grep -q '0100007F:60EC ' /proc/net/tcp\n"
-        // Keep glibc's dynamic mmap cutoff from climbing after large frames.
-        "export MALLOC_MMAP_THRESHOLD_=8388608 MALLOC_TRIM_THRESHOLD_=8388608\n"
-        "exec /browser serve --cdp --remote-debugging-pipe --no-first-page 3<&0 4>&1 </dev/null >/dev/null",
-        NULL
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL
     };
+    size_t i = G_N_ELEMENTS(args) - 7;
+    if (surface) {
+        args[i++] = "--ro-bind";
+        args[i++] = surface;
+        args[i++] = "/wb-surface.sock";
+    }
+    args[i++] = "/bin/sh";
+    args[i++] = "-ec";
+    args[i++] = command;
     return spawn(&engine, root, args, env, error);
 }
 
@@ -144,6 +155,7 @@ static void discard(const char *path) {
 
 void session_stop(void) {
     stop(&engine);
+    surface_close();
     stop(&gateway);
     stop(&demo);
     if (root) discard(root);

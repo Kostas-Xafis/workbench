@@ -1,6 +1,7 @@
 // GLib, GTK and json-c bindings for the Blood event loop. GTK callbacks
 // enqueue events rather than calling back into a suspended Blood stack.
 #include "session.h"
+#include "surface.h"
 #include "desktop.h"
 #include "transfers.h"
 #include "updates.h"
@@ -31,7 +32,7 @@ double host_level = 1.;
 static GtkWidget *image;
 static char *preferences, *snapshot, *session_id, *failure, *upgrade;
 static int mode, width, height;
-static gboolean hidden, quitting, restarting, minimized;
+static gboolean hidden, quitting, restarting, minimized, capturing;
 static gint64 context, sequence, create_id, attach_id;
 static guint startup, timer, writer;
 static GByteArray *output;
@@ -102,6 +103,12 @@ static gboolean flush(int fd, GIOCondition condition, gpointer unused) {
 }
 void host_send(const char *method, Json *data) {
     if (quitting) { json_object_put(data); return; }
+    if (!strcmp(method,"Page.startScreencast")) {
+        capturing = TRUE;
+        if (!data) data = json_object_new_object();
+        surface_offer(data);
+    }
+    if (!strcmp(method,"Page.stopScreencast")) capturing = FALSE;
     Json *msg = json_object_new_object();
     put(msg,"id",integer(++sequence));
     put(msg,"method",string(method));
@@ -423,8 +430,18 @@ void wb_timer(int ms) {
     if (ms > 0) timer = g_timeout_add(ms,pause_capture,NULL);
 }
 void wb_frame(int show) {
-    if (startup) g_clear_handle_id(&startup,g_source_remove);
-    if (show) {
+    gboolean retry = FALSE;
+    if (jget(params,"wbSurfaceV1")) {
+        gboolean stale;
+        g_autoptr(GdkPixbuf) pixels = surface_read(params,&stale);
+        if (!pixels && !stale) {
+            // Restart with the mandatory PNG format if the optional surface
+            // cannot be mapped. Never wake a deliberately suspended stream.
+            surface_close();
+            retry = capturing;
+        }
+        if (pixels && show) gtk_image_set_from_pixbuf(GTK_IMAGE(image),pixels);
+    } else if (show) {
         gsize n = 0;
         g_autofree guchar *png = g_base64_decode(jstr(params,"data"),&n);
         g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new_with_type("png",NULL);
@@ -436,6 +453,10 @@ void wb_frame(int show) {
     Json *ack = json_object_new_object();
     put(ack,"sessionId",ref(jget(params,"sessionId")));
     host_send("Page.screencastFrameAck",ack);
+    if (retry) {
+        host_send("Page.stopScreencast",NULL);
+        host_send("Page.startScreencast",json_tokener_parse("{\"format\":\"png\"}"));
+    } else if (startup) g_clear_handle_id(&startup,g_source_remove);
 }
 
 void host_lan(gboolean enabled) {

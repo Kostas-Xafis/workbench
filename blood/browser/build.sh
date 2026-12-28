@@ -34,5 +34,18 @@ if [ ! -f "$out/blood-browser" ] || ! verify "$out/blood-browser" 2>/dev/null; t
     verify "$stage/package/bin/blood-browser"
     mv "$stage/package/LICENSE" "$stage/package/NOTICES.txt" "$stage/package/bin/blood-browser" "$out/"
 fi
+if [ -n "${WB_FRAME_ENGINE:-}" ]; then
+    : "${WB_FRAME_ENGINE_SHA256:?Supply the SHA-256 of the custom frame engine}"
+    (
+        candidate=$(mktemp "$out/.frame-engine.XXXXXX")
+        trap 'rm -f "$candidate"' EXIT
+        install -m 755 "$WB_FRAME_ENGINE" "$candidate"
+        if [ "$(sha256sum < "$candidate" | cut -d' ' -f1)" != "$WB_FRAME_ENGINE_SHA256" ]; then
+            echo 'Custom frame engine SHA-256 mismatch.' >&2
+            exit 1
+        fi
+        mv "$candidate" "$out/blood-browser"
+    )
+fi
 bun build --compile --minify scripts/browser-gateway.ts --outfile "$out/gateway"
 bun scripts/browser-release.ts
