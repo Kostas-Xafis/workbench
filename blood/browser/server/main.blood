@@ -64,11 +64,11 @@ fn service(mut s: Schedule, elapsed: i64) needs { Host, Access, Items, Data, Tra
     }
 }
 
-fn request() needs { Host, Access, Data, Items, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } {
+fn request() needs { Host, Access, Data, Items, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo, External } {
     if Host.current() == 0 { Host.error(409); return }
     // Parse before admission because the member rules examine write fields.
     if Host.decode() == 0 || !allowed() { return }
-    if !sharing_request() && !mcp_request() && !access_request()
+    if !external_request() && !sharing_request() && !mcp_request() && !access_request()
         && !git_request() && !activity_request() && !trackers_request() && !data_request()
         && !items_request() && !vault_request() && !sources_request() {
         catalog_request()
@@ -76,7 +76,7 @@ fn request() needs { Host, Access, Data, Items, Catalog, Vault, Trackers, Activi
     if Host.changed() == 1 { access_changed() }
 }
 
-fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } {
+fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo, External } {
     defer Host.close()
     if Host.open(selected) == 0 { return 1 }
     defer data_close()
@@ -84,6 +84,8 @@ fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, V
     if Host.current() == 0 { return 75 }
     defer activity_close()
     defer Sharing.close()
+    Sharing.open()
+    defer External.close()
     let started = Host.now()
     let jobs = Schedule {}
     service(mut jobs, 0)
@@ -100,7 +102,6 @@ fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, V
                 // Refuse new writes at once, then let the join response drain.
                 if Host.current() == 0 { return 75 }
                 access_tick()
-                Sharing.tick()
                 service(mut jobs, Host.now() - started)
             }
             5 => data_backup()
@@ -112,6 +113,9 @@ fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, V
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
+    if args.len() == 1 && args[0] == "--share" {
+        provide { Sharing } { return Sharing.serve().to_u8() }
+    }
     if args.len() == 4 && args[0] == "--image" {
         let w = std.num.parse_i32(args[1]) ?? 0
         let h = std.num.parse_i32(args[2]) ?? 0
@@ -123,5 +127,5 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         std.sys.Stdio.eprintln("Use --demo or --server [--lan].")
         return 2
     }
-    provide { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } { run(selected) }
+    provide { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo, External } { run(selected) }
 }

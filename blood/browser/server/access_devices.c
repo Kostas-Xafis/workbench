@@ -235,7 +235,7 @@ void access_pair(void) {
 
 // Keep QR rendering optional. The human-readable URL and short code work
 // on systems without libqrencode as well.
-static Json *qr(const char *url) {
+Json *access_qr(const char *url) {
     typedef struct { int version,width; unsigned char *data; } Matrix;
     if (!url || !*url) return STR("");
     void *lib=dlopen("libqrencode.so.4",RTLD_NOW|RTLD_LOCAL);
@@ -292,7 +292,7 @@ static Json *current(void) {
         if (slug) ADD(names,STR(org?field(org,"name"):slug));
     }
     SET(out,"code",STR(shown)); SET(out,"expires",NUM(code.expires)); SET(out,"minutes",NUM(10));
-    SET(out,"urls",links); SET(out,"qr",qr(json_object_get_string(AT(links,0))));
+    SET(out,"urls",links); SET(out,"qr",access_qr(json_object_get_string(AT(links,0))));
     SET(out,"for",STR(code.name?code.name:owner?mine:row?field(row,"name"):""));
     SET(out,"person",STR(code.person?code.person:"")); SET(out,"owner",BOOL(owner));
     SET(out,"org_slugs",orgs); SET(out,"orgs",names);
@@ -306,7 +306,7 @@ static Json *device_info(void) {
         Json *inv=AT(invites,i);
         g_autoptr(Json) links=urls(field(inv,"code"));
         const char *url=json_object_get_string(AT(links,0));
-        SET(inv,"days",NUM(7)); SET(inv,"url",STR(url?url:"")); SET(inv,"qr",qr(url));
+        SET(inv,"days",NUM(7)); SET(inv,"url",STR(url?url:"")); SET(inv,"qr",access_qr(url));
         SET(inv,"open",BOOL(json_object_get_int64(GET(inv,"expires"))>MS));
     }
     g_autoptr(Json) lost=rows_sql("SELECT DISTINCT person AS id,'Unnamed person' AS name,'member' AS role,'' AS created_at FROM devices WHERE person NOT IN (SELECT id FROM people)");

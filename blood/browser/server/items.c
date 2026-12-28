@@ -203,10 +203,25 @@ void items_note(void) {
     req.result=detail(s(i,"id"),FALSE);
 }
 
+static char *replace_all(const char *text,const char *pattern,const char *replacement) {
+    g_autoptr(GRegex) regex=g_regex_new(pattern,0,0,NULL);
+    return g_regex_replace(regex,text,-1,0,replacement,0,NULL);
+}
+static char *day_label(const char *timestamp) {
+    static const char *days[]={"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+    static const char *months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sept","Oct","Nov","Dec"};
+    g_autoptr(GTimeZone) zone=g_time_zone_new_utc();
+    g_autoptr(GDateTime) utc=g_date_time_new_from_iso8601(timestamp,zone);
+    if(!utc) return g_strdup(timestamp);
+    g_autoptr(GDateTime) local=g_date_time_to_local(utc);
+    return g_strdup_printf("%s %d %s",days[g_date_time_get_day_of_week(local)-1],g_date_time_get_day_of_month(local),
+        months[g_date_time_get_month(local)-1]);
+}
+
 static char *time_value(const char *input,gboolean defer) {
     g_autofree char *v=g_ascii_strdown(input,-1);
     g_strstrip(v);
-    if(!*v || EQ(v,"none") || EQ(v,"never") || EQ(v,"off") || EQ(v,"no")) return NULL;
+    if(!*v || (defer && EQ(v,"now")) || EQ(v,"none") || EQ(v,"never") || EQ(v,"off") || EQ(v,"no")) return NULL;
     g_autoptr(GDateTime) now=g_date_time_new_now_local();
     g_autoptr(GDateTime) t=NULL;
     int days=0;
@@ -218,14 +233,16 @@ static char *time_value(const char *input,gboolean defer) {
         while(*end==' ') ++end;
         if(*end=='h') t=g_date_time_add_hours(now,n);
         else if(defer) days=n*(*end=='w'?7:1);
-        else t=g_date_time_add_days(now,n*(*end=='w'?7:1));
+        else t=g_date_time_add_hours(now,n*(*end=='w'?168:24));
     } else if(strlen(v)==10 && v[4]=='-' && v[7]=='-') {
         int y,m,d;
         if(sscanf(v,"%d-%d-%d",&y,&m,&d)==3) t=g_date_time_new_local(y,m,d,defer?0:23,defer?0:59,defer?0:59);
-    } else {
-        g_autoptr(GTimeZone) zone=strlen(v)==19 && v[10]==' '?g_time_zone_new_utc():g_time_zone_new_local();
-        g_autofree char *iso=g_ascii_strup(v,-1);
-        t=g_date_time_new_from_iso8601(iso,zone);
+    } else if(g_regex_match_simple("^[0-9]{4}-[0-9]{2}-[0-9]{2}[ t][0-9]{2}:[0-9]{2}(:[0-9]{2})?z?$",v,0,0)) {
+        int y,m,d,h,mi,sec=0;
+        gboolean z=g_str_has_suffix(v,"z");
+        gboolean utc=!defer && (z || (strlen(v)==19 && v[10]==' '));
+        if((!defer || !z) && sscanf(v,"%d-%d-%d%*c%d:%d:%d",&y,&m,&d,&h,&mi,&sec)>=5)
+            t=utc?g_date_time_new_utc(y,m,d,h,mi,sec):g_date_time_new_local(y,m,d,h,mi,defer?0:sec);
     }
     if(days) {
         g_autoptr(GDateTime) date=g_date_time_add_days(now,days);
@@ -269,9 +286,21 @@ static Json *split_picks(const char *text,Json *options) {
         return out;
     }
     g_auto(GStrv) parts=g_strsplit_set(text,numbers?" \t\r\n,":";",-1);
-    for(char **v=parts;*v;v++) {
-        char *piece=g_strstrip(*v);
-        if(*piece) ADD(out,STR(piece));
+    // An option may itself contain semicolons. At each delimiter consume the
+    // longest matching option before treating the rest as separate choices.
+    for(char **v=parts;*v;v++) g_strstrip(*v);
+    for(char **v=parts;*v;) {
+        const char *pick=*v;
+        size_t used=1;
+        if(!numbers) for(size_t n=0;n<LEN(options);n++) {
+            const char *candidate=json_object_get_string(AT(options,n));
+            g_auto(GStrv) tokens=g_strsplit(candidate,";",-1);
+            size_t k=0;
+            while(tokens[k] && v[k] && EQ(g_strstrip(tokens[k]),v[k])) k++;
+            if(!tokens[k] && k>=used) { used=k; pick=candidate; }
+        }
+        if(*pick) ADD(out,STR(pick));
+        v+=used;
     }
     return out;
 }
@@ -285,6 +314,11 @@ static char *joined(Json *list,const char *sep) {
         g_string_append(text,json_object_get_string(AT(list,n)));
     }
     return g_string_free(text,FALSE);
+}
+static char *default_text(const char *text,gboolean many) {
+    if(!many || *text!='[') return g_strdup(text);
+    g_autoptr(Json) list=parsed_array(text);
+    return LEN(list)?joined(list,"; "):g_strdup("none of them");
 }
 static const char *after(Json *i,Json *p,const char *key) { return s(has(p,key)?p:i,key); }
 static gboolean normalize(Json *p,Json *i) {
@@ -329,41 +363,52 @@ static gboolean normalize(Json *p,Json *i) {
     }
     gboolean many=EQ(after(i,p,"pick"),"many");
     g_autoptr(Json) options=parsed_array(after(i,p,"options"));
-    const char *fields[]={"recommended","default_answer","picks"};
-    for(int n=0;n<3;n++) {
+    if(has(p,"picks")) {
+        g_autoptr(Json) values=choices(GET(p,"picks"),TRUE);
+        PUT(p,"picks",STR(LEN(values) || *s(p,"picks")=='['?encoded(values):""));
+    }
+    const char *fields[]={"recommended","default_answer"};
+    for(int n=0;n<2;n++) {
         const char *key=fields[n];
         gboolean supplied=has(p,key);
-        if(!supplied && (!i || !*s(i,key) || n==2)) continue;
-        if(!supplied && ((n==1 && !EQ(kind,s(i,"kind"))) || (!n && (!EQ(kind,"decision") || !LEN(options))))) {
-            PUT(p,key,STR("")); continue;
-        }
-        g_autoptr(Json) list=choices(GET(supplied?p:i,key),TRUE);
-        gboolean explicit_none=n==1 && many && (json_object_is_type(GET(p,key),json_type_array) || EQ(s(p,key),"[]"));
-        if(supplied && many && n!=2 && LEN(list)==1) {
-            const char *value=json_object_get_string(AT(list,0));
-            gboolean none=n==1 && none_of_them(value);
-            Json *picks=none?ARRAY():split_picks(value,options);
-            if(none) explicit_none=TRUE;
-            json_object_put(list);
-            list=picks;
-        }
-        gboolean clear=FALSE;
-        if(!many && LEN(list)>1 && n!=2) return fail("pick one option");
-        if(n==0 || (n==1 && EQ(kind,"decision") && LEN(options))) {
-            for(size_t j=0;j<LEN(list);j++) {
-                const char *opt=option(options,json_object_get_string(AT(list,j)));
-                if(!opt) {
-                    if(supplied) return fail("not an option");
-                    clear=TRUE; break;
+        if(!supplied) {
+            if(!i || !*s(i,key)) continue;
+            gboolean invalid=n?!EQ(kind,s(i,"kind")):!EQ(kind,"decision") || !LEN(options);
+            if(!invalid && EQ(kind,"decision") && LEN(options)) {
+                g_autoptr(Json) picks=choices(GET(i,key),TRUE);
+                for(size_t j=0;j<LEN(picks);j++) {
+                    const char *value=json_object_get_string(AT(picks,j));
+                    if(!EQ(value,option(options,value))) { invalid=TRUE; break; }
                 }
-                json_object_array_put_idx(list,j,STR(opt));
+            }
+            if(invalid) PUT(p,key,STR(""));
+            continue;
+        }
+        Json *raw=GET(p,key);
+        gboolean array=json_object_is_type(raw,json_type_array);
+        g_autoptr(Json) list=choices(raw,TRUE);
+        if(n && (!EQ(kind,"decision") || !LEN(options))) {
+            g_autofree char *value=array?joined(list,"; "):trim(s(p,key));
+            PUT(p,key,STR(value));
+            continue;
+        }
+        if(n && !many && LEN(list)>1) return fail("pick one option");
+        gboolean none=n && many && !array && LEN(list)==1 && none_of_them(json_object_get_string(AT(list,0)));
+        gboolean empty=n && many && (none || array || *s(p,key)=='[');
+        g_autoptr(Json) mapped=ARRAY();
+        for(size_t j=0;!none && j<LEN(list);j++) {
+            g_autoptr(Json) parts=(!n || many)?split_picks(json_object_get_string(AT(list,j)),options):REF(list);
+            for(size_t k=0;k<LEN(parts);k++) {
+                const char *opt=option(options,json_object_get_string(AT(parts,k)));
+                if(!opt) return fail("not an option");
+                gboolean used=FALSE;
+                for(size_t t=0;t<LEN(mapped);t++) if(EQ(opt,json_object_get_string(AT(mapped,t)))) used=TRUE;
+                if(!used) ADD(mapped,STR(opt));
             }
         }
-        if(clear) PUT(p,key,STR(""));
-        else if(supplied) {
-            const char *text=!LEN(list)&&!explicit_none?"":n==1&&!many?json_object_get_string(AT(list,0)):encoded(list);
-            PUT(p,key,STR(text));
-        }
+        if(!many && LEN(mapped)>1) return fail("pick one option");
+        const char *text=!LEN(mapped)&&!empty?"":n&&!many?json_object_get_string(AT(mapped,0)):encoded(mapped);
+        PUT(p,key,STR(text));
     }
     if(has(p,"decide_by") && !EQ(s(i,"decide_by"),s(p,"decide_by"))) {
         g_autofree char *date=time_value(s(p,"decide_by"),FALSE);
@@ -421,7 +466,11 @@ static Json *create(Json *p) {
     if(EQ(s(p,"owner"),"agent")) append_order(id);
     return created;
 }
-void items_create(void) { req.result=create(board.body); }
+static void mcp_fields(const char *id);
+void items_create(void) {
+    req.result=create(board.body);
+    if(req.result && board.capturing) mcp_fields(s(req.result,"id"));
+}
 
 static void unblock(const char *id) {
     // A cross-project dependency never copies the other project's answer.
@@ -466,6 +515,13 @@ static void update(Json *i,Json *patch) {
             g_autoptr(Json) options=parsed_array(value);
             g_autofree char *line=joined(options," | ");
             g_string_append_printf(history,"%s: %s",k,shown(line));
+        } else if(EQ(k,"pick")) g_string_append(history,EQ(value,"many")?"pick: several":"pick: one");
+        else if(EQ(k,"decide_by")) {
+            g_autofree char *date=*value?day_label(value):g_strdup("none");
+            g_string_append_printf(history,"deadline: %s",date);
+        } else if(EQ(k,"default_answer")) {
+            g_autofree char *text=default_text(value,EQ(after(i,patch,"pick"),"many"));
+            g_string_append_printf(history,"default: %s",shown(text));
         } else if(EQ(k,"goal_id")) {
             g_autoptr(Json) old=one_sql("SELECT title FROM goals WHERE id=?",before);
             g_autoptr(Json) next=one_sql("SELECT title FROM goals WHERE id=?",value);
@@ -487,7 +543,9 @@ static void update(Json *i,Json *patch) {
 void items_edit(void) {
     g_autoptr(Json) i=item(req.p[3]);
     if(!i) return;
+    if(board.capturing && *s(board.body,"note")) note(s(i,"id"),req.author,s(board.body,"note"));
     update(i,board.body);
+    if(!req.failed && board.capturing) mcp_fields(s(i,"id"));
     req.result=detail(s(i,"id"),FALSE);
 }
 
@@ -495,9 +553,16 @@ static void draft(const char *id) {
     g_autoptr(Json) i=one_sql("SELECT * FROM items WHERE id=? AND kind='decision' AND trim(answer)<>'' AND member_touched=''",id);
     if(!i) return;
     const char *title=s(i,"title"),*answer=s(i,"answer");
-    g_autofree char *line=g_strdup_printf("%s%s%s",title,*title && strchr("?;:",title[strlen(title)-1])?" ":": ",answer);
-    for(char *p=line;*p;p++) if(*p=='\n' || *p=='\r') *p=' ';
-    if(g_utf8_strlen(line,-1)>400) { *g_utf8_offset_to_pointer(line,399)=0; char *longer=g_strconcat(line,"…",NULL); g_free(line); line=longer; }
+    g_autofree char *flat=replace_all(title,"\\s+"," ");
+    g_autofree char *topic=replace_all(g_strstrip(flat),"(?i)^(decide|choose|pick)\\s*(:|\\s-\\s)\\s*","");
+    g_autofree char *question=replace_all(topic,"(?i)^(decide|choose|pick)\\s+(whether|if|on)\\s+","Whether ");
+    g_autofree char *q=replace_all(question,"(?i)^(decide|choose|pick)\\s+","");
+    g_autofree char *upper=*q?g_utf8_strup(q,g_utf8_next_char(q)-q):g_strdup("");
+    g_autofree char *clean=replace_all(answer,"(?i)\\s*\\((recommended|προτείνεται)\\)","");
+    g_autofree char *single=replace_all(clean,"\\s+"," ");
+    g_autofree char *a=replace_all(g_strstrip(single),"^\\(?\\d+\\)\\s*","");
+    g_autofree char *line=g_strdup_printf("%s%s%s%s",upper,*q?g_utf8_next_char(q):q,*q && strchr("?;:",q[strlen(q)-1])?" ":": ",a);
+    if(g_utf8_strlen(line,-1)>400) { *g_utf8_offset_to_pointer(line,399)=0; char *longer=g_strconcat(g_strchomp(line),"…",NULL); g_free(line); line=longer; }
     g_autoptr(Json) existing=one_sql("SELECT id,from_answer FROM rulings WHERE item_id=? AND origin='answer' ORDER BY id LIMIT 1",id);
     if(!existing) {
         APPLY("INSERT INTO rulings(project,text,item_id,item_ref,question,origin,from_answer,drafted,author) "
@@ -550,11 +615,8 @@ int items_next(void) {
     req.author="board";
     return 1;
 }
-void items_ask(const char *name,size_t n) {
-    g_autofree char *action=g_strndup(name,n);
+static void resolve_ask(Json *i,const char *action,Json *input) {
     gboolean due=EQ(action,"due");
-    g_autofree char *due_id=due?g_strdup_printf("%"G_GINT64_FORMAT,(gint64)cursor):NULL;
-    g_autoptr(Json) i=due?one_sql("SELECT * FROM items WHERE id=?",due_id):item(req.p[3]);
     if(!i) return;
     const char *id=s(i,"id"),*kind=s(i,"kind");
     gboolean decision=EQ(kind,"decision");
@@ -563,6 +625,9 @@ void items_ask(const char *name,size_t n) {
         APPLY("UPDATE items SET member_touched='' WHERE id=?",id);
         note(id,req.author,"OK for agents: what a member wrote here may reach an agent");
     } else if(EQ(action,"reopen")) {
+        if(decision && EQ(s(i,"owner"),"kostas") && !EQ(s(i,"status"),"done") && !EQ(s(i,"status"),"dropped")) {
+            req.result=detail(id,FALSE); return;
+        }
         if(!decision || !*s(i,"answer")) { fail("no decision answer to take back"); return; }
         g_autofree char *msg=g_strconcat("Answer taken back: ",s(i,"answer"),NULL);
         note(id,req.author,msg);
@@ -571,8 +636,11 @@ void items_ask(const char *name,size_t n) {
         APPLY("UPDATE rulings SET retired_at=coalesce(retired_at,datetime('now')),from_answer='',updated_at=datetime('now') WHERE item_id=? AND origin='answer'",id);
     } else {
         if(due) {
-            const char *v=s(i,"default_answer");
-            g_autofree char *msg=g_strconcat("No answer by ",s(i,"decide_by"),*v?": went ahead with ":": closed as seen",v,NULL);
+            g_autofree char *v=default_text(s(i,"default_answer"),EQ(s(i,"pick"),"many"));
+            g_autofree char *date=day_label(s(i,"decide_by"));
+            gboolean review=EQ(kind,"review") && EQ(v,"No objections");
+            g_autofree char *msg=g_strconcat("No answer by ",date,review?": closed with no objections":
+                *v?": went ahead with ":": closed as seen",review?"":v,NULL);
             note(id,req.author,msg);
         }
         if(EQ(action,"ack") || (due && !decision)) {
@@ -582,15 +650,21 @@ void items_ask(const char *name,size_t n) {
         } else {
             gboolean object=EQ(action,"object");
             if(object) {
-                g_autofree char *text=trim(field(board.body,"text"));
+                g_autofree char *text=trim(field(input,"text"));
                 if(!*text) { fail("say what you object to"); return; }
                 g_autofree char *msg=g_strconcat("Objection: ",text,NULL);
                 note(id,req.author,msg);
             } else {
-                Json *raw=due?GET(i,"default_answer"):GET(board.body,"answer");
+                Json *raw=due?GET(i,"default_answer"):GET(input,"answer");
                 g_autoptr(Json) defaults=due && EQ(s(i,"pick"),"many") && *s(i,"default_answer")=='['?
                     parsed_array(s(i,"default_answer")):NULL;
-                if(!answer_patch(i,p,defaults?defaults:raw)) return;
+                if(!answer_patch(i,p,defaults?defaults:raw)) {
+                    // Legacy rows may contain choices which have since disappeared.
+                    if(!due || !defaults) return;
+                    g_clear_pointer(&req.failed,g_free);
+                    g_autofree char *old=default_text(s(i,"default_answer"),TRUE);
+                    PUT(p,"answer",STR(old));
+                }
             }
             PUT(p,"owner",STR("agent")); PUT(p,"status",STR(!object && EQ(s(i,"status"),"doing")?"doing":"todo"));
         }
@@ -599,6 +673,28 @@ void items_ask(const char *name,size_t n) {
     }
     if(decision && !req.failed) draft(id);
     if(!due) req.result=detail(id,EQ(action,"agents-ok"));
+}
+void items_ask(const char *name,size_t n) {
+    g_autofree char *action=g_strndup(name,n);
+    gboolean due=EQ(action,"due");
+    g_autofree char *due_id=due?g_strdup_printf("%"G_GINT64_FORMAT,(gint64)cursor):NULL;
+    g_autoptr(Json) i=due?one_sql("SELECT * FROM items WHERE id=?",due_id):item(req.p[3]);
+    resolve_ask(i,action,board.body);
+}
+// Answer-and-launch belongs to the activity handler's transaction. Share
+// validation, history and draft creation without committing or sending a reply.
+int items_agent_answer(const char *id,int object) {
+    if(req.p || !id || sqlite3_get_autocommit(board.db)) return 0;
+    g_autoptr(Json) i=one_sql("SELECT * FROM items WHERE id=?",id);
+    req.author=!EMPTY(board.author)?board.author:"kostas";
+    g_autoptr(Json) objection=NEW();
+    if(object) PUT(objection,"text",REF(GET(board.body,"object")));
+    resolve_ask(i,object?"object":"answer",object?objection:board.body);
+    int ok=!req.failed && req.result;
+    json_object_put(req.result);
+    g_free(req.failed);
+    memset(&req,0,sizeof req);
+    return ok;
 }
 void items_assign(const char *name,size_t n) {
     g_autofree char *action=g_strndup(name,n);
@@ -624,7 +720,8 @@ void items_assign(const char *name,size_t n) {
             if(req.failed) return;
             if(!EQ(s(i,"deferred_until"),until?until:"")) {
                 APPLY("UPDATE items SET deferred_until=? WHERE id=?",until,id);
-                g_autofree char *msg=until?g_strconcat("Deferred until ",until,NULL):g_strdup("Back in the queue");
+                g_autofree char *date=until?day_label(until):NULL;
+                g_autofree char *msg=until?g_strconcat("Deferred until ",date,NULL):g_strdup("Back in the queue");
                 note(id,req.author,msg);
             }
         } else {
@@ -642,6 +739,7 @@ void items_assign(const char *name,size_t n) {
 
 #include "items_views.h"
 #include "items_media.h"
+#include "items_links.h"
 #include "items_check.h"
 
 // The run/landing bindings use the same item projection as the item routes.

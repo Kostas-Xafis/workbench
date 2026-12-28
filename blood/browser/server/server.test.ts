@@ -36,8 +36,8 @@ async function fixture(isolated=false) {
     const db = join(home,"Δοκιμή 'test'.db");
     const temporary = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response()});
     const origin=temporary.url.origin;
-    const env = {HOME:home, XDG_RUNTIME_DIR:home, WB_DB:db, WB_PORT:String(temporary.port),
-        PATH:isolated?home:"/usr/bin:/bin", WB_BACKUPS:join(home,"copies"), LANG:"C.UTF-8", WB_RUNS_SCOPE:"0"};
+    const env = {HOME:home, WB_SHARE_PROBE:"0", XDG_RUNTIME_DIR:home, WB_DB:db, WB_PORT:String(temporary.port),
+        PATH:isolated?home:home+":/usr/bin:/bin", WB_BACKUPS:join(home,"copies"), LANG:"C.UTF-8", WB_RUNS_SCOPE:"0"};
     await temporary.stop(true);
     function start(path=db) {
         return Bun.spawn([join(dist,"local-server"),"--server"],{env:{...env,WB_DB:path},cwd:home,stdin:"pipe",stdout:"ignore",stderr:"pipe"});
@@ -66,9 +66,9 @@ async function fixture(isolated=false) {
     return {start,launch,home,db,origin,json,request,clear(){rmSync(home,{recursive:true,force:true});}};
 }
 
-async function until(test:()=>boolean) {
+async function until(test:()=>boolean|Promise<boolean>) {
     for(let i=0;i<120;i++) {
-        if (test()) return;
+        if (await test()) return;
         await Bun.sleep(25);
     }
     throw Error("Timed out waiting for the local server");
@@ -195,9 +195,10 @@ native("settings, project ordering, local reports and a read-only loopback share
     const f=await fixture(true);
     let child:ReturnType<typeof f.start>|undefined;
     const address=join(f.home,"share-address");
-    writeFileSync(join(f.home,"cloudflared"),'#!/bin/sh\nprintf "%s" "$4" > "$HOME/share-address"\necho "https://local-test.trycloudflare.com" >&2\nexec /bin/sleep 120\n',{mode:0o700});
+    writeFileSync(join(f.home,"cloudflared"),'#!/bin/sh\nif [ "$1" = --version ]; then echo "cloudflared version 1.2.3"; exit 0; fi\nprintf "%s" "$4" > "$HOME/share-address"\necho "https://local-test.trycloudflare.com" >&2\nexec /bin/sleep 120\n',{mode:0o700});
     try {
         child=await f.launch();
+        expect(await f.json("/api/share/check")).toMatchObject({ok:true,version:"1.2.3"});
         const org=await f.json("/api/orgs",{name:"Example Team"});
         expect(org.slug).toBe("example-team");
         for (const slug of ["one","two"]) await f.json("/api/projects",{slug,name:slug,path:f.home});
@@ -240,11 +241,98 @@ native("settings, project ordering, local reports and a read-only loopback share
         expect((await read("/data","fetch")).status).toBe(400);
         expect((await (await read("/data","items")).json() as any).result.map((i:any)=>i.title)).toEqual(["one"]);
         expect((await (await read("/data","links")).json() as any).result).toEqual([]);
+        child.stdin.end(); await child.exited;
+        expect((await read("/r")).status).toBe(503);
+        child=await f.launch();
+        expect(await (await read("/r")).text()).toContain("First");
+        await until(async()=>!!(await f.json("/api/shares"))[0]?.url);
+        expect((await f.json("/api/shares"))[0]).toMatchObject({url:"https://local-test.trycloudflare.com",version:1});
         expect((await f.json("/api/reports/1/share/extend",{})).version).toBe(1);
         expect(await f.json("/api/shares/stop-all",{})).toEqual([]);
+        expect(await read("/r").then(r=>r.status,()=>503)).toBe(503);
     } finally {
         child?.stdin.end();
         await child?.exited;
         f.clear();
     }
 },15000);
+
+native("GitHub runs and reviews share bounded repository reads without blocking the board",async()=>{
+    const f=await fixture();
+    const git=(...args:string[])=>{
+        const result=Bun.spawnSync(["git",...args],{cwd:f.home,env:{HOME:f.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
+        expect(result.exitCode).toBe(0);
+    };
+    git("init","-b","main");
+    const commit=(subject:string)=>git("-c","user.name=Demo","-c","user.email=d@example.invalid","commit","--allow-empty","-m",subject);
+    commit("Base");
+    git("checkout","-b","topic"); commit("Feature");
+    git("remote","add","origin","https://github.com/example/demo.git");
+    const child=await f.launch();
+    try {
+        await f.json("/api/projects",{slug:"test",name:"Test",path:f.home});
+        const db=new Database(f.db);
+        db.run("INSERT INTO items(project,title,ref,owner,branch,status,done_at) VALUES('test','Selected','abcd','agent','topic','done',datetime('now'))");
+        db.close();
+        const ref="wb-"+"abcd";
+        const base={workflowName:"Build",headBranch:"topic",headSha:"123456789",displayTitle:"Change "+ref,
+            createdAt:"2026-01-01T10:00:00Z",updatedAt:"2026-01-01T10:03:00Z"};
+        const jobs=[{...base,databaseId:12,status:"in_progress"},{...base,databaseId:11,status:"completed",conclusion:"success"},
+            {...base,databaseId:10,status:"completed",conclusion:"skipped"}];
+        const pull={number:31,title:"Test "+ref,state:"OPEN",headRefName:"topic",reviewDecision:"APPROVED",
+            statusCheckRollup:[{conclusion:"SUCCESS"}],url:"https://github.com/example/demo/pull/31"};
+        writeFileSync(join(f.home,"gh"),`#!/bin/sh
+echo "$1 $2" >> "$HOME/calls"
+case "$1 $2" in
+"run list") sleep 0.4; echo '${JSON.stringify(jobs)}';;
+"run view") echo '{"jobs":[{"name":"Compile","steps":[{"status":"completed"},{"status":"in_progress","name":"Link"}]}]}';;
+"pr list") echo '${JSON.stringify([pull])}';;
+*) exit 1;;
+esac
+`,{mode:0o700});
+        const api="/api/jobs?since=2025-01-01";
+        let finished=false;
+        const first=f.json(api).then(x=>{finished=true;return x;});
+        await until(()=>readdirSync(f.home).includes("calls"));
+        const second=f.json(api);
+        expect((await f.json("/api/ping")).pid).toBe(child.pid);
+        expect(finished).toBeFalse();
+        const a=await first;
+        expect((await second).github).toEqual(a.github);
+        expect(a.github.counts.running).toBe(1);
+        expect(a.github.projects[0].running[0]).toMatchObject({status:"running",eta_at:"2026-01-01 10:03:00",eta_from:"history",
+            sha:"1234567",item:{title:"Selected"},progress:0.5,step:"Compile · Link"});
+        expect(a.github.projects[0].recent.map((r:any)=>r.id)).toEqual([11]);
+        const agents=await f.json("/api/agents");
+        expect(agents.ready[0].pr).toMatchObject({number:31,review:"APPROVED",checks:"passing"});
+        expect(readFileSync(join(f.home,"calls"),"utf8").trim().split("\n")).toEqual(["run list","run view","pr list"]);
+    } finally { child.stdin.end(); await child.exited; f.clear(); }
+},15000);
+
+native("bookmark icons honor the cache, reset and keep the local network private",async()=>{
+    const f=await fixture();
+    let hits=0;
+    const upstream=Bun.serve({hostname:"127.0.0.1",port:0,fetch(){hits++;return new Response("private");}});
+    const child=await f.launch();
+    try {
+        const {id}=await f.json("/api/links",{label:"Private",url:upstream.url.origin});
+        const db=new Database(f.db);
+        try {
+            const url="/api/links/"+id+"/icon";
+            expect((await f.request(url)).status).toBe(404);
+            expect(hits).toBe(0);
+            expect(db.query("SELECT icon_checked_at FROM links WHERE id=?").get(id)).toMatchObject({icon_checked_at:expect.any(String)});
+            db.query("UPDATE links SET icon=?,icon_type='image/svg+xml' WHERE id=?")
+                .run(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),id);
+            const cached=await f.request(url);
+            expect(cached.status).toBe(200);
+            expect(cached.headers.get("content-security-policy")).toContain("sandbox");
+            expect(cached.headers.get("content-type")).toContain("image/svg+xml");
+            expect((await f.json("/api/links/icons/refresh",{}))[0].has_icon).toBe(0);
+            expect(db.query("SELECT icon_checked_at FROM links WHERE id=?").get(id)).toMatchObject({icon_checked_at:null});
+            await f.json("/api/links/"+id,{icon_url:upstream.url.origin+"/icon"},"PATCH");
+            expect((await f.request(url)).status).toBe(404);
+            expect(hits).toBe(0);
+        } finally { db.close(); }
+    } finally { child.stdin.end(); await child.exited; await upstream.stop(true); f.clear(); }
+});

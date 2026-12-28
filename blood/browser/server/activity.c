@@ -12,8 +12,15 @@
 #define FAIL(msg) return respond_error(500,(msg))
 #define DEL json_object_object_del
 
+extern int items_agent_answer(const char *id,int object);
+char *activity_resume(const char *command, Json *starts);
+const char *activity_command(Json *spec,int variant,Json *prefs);
+static void activity_control(int action);
+static void deliver_queued(const char *id);
+extern const char *access_device_id(void);
 extern Json *items_full(const char *id);
 int activity_approved(const char *command);
+int activity_consent(const char *project,const char *folder,int set);
 void activity_ask(const char *command);
 static gboolean local_tag(Json *run);
 extern Json *repo_state(const char *slug);
@@ -26,10 +33,20 @@ static uint64_t copy(char *p,size_t cap,const char *s) {
 }
 uint64_t activity_path(char *p,size_t cap) { return copy(p,cap,board.path); }
 uint64_t activity_method(char *p,size_t cap) { return copy(p,cap,board.method); }
-int activity_trusted(void) { return board_only() && EQ(board.person,"kostas"); }
+static gboolean phone_controls(void) {
+    if (!EQ(board.person,"kostas") || !*access_device_id()) return FALSE;
+    g_autoptr(Json) prefs=catalog_preferences();
+    return json_object_get_boolean(GET(prefs,"agents.phone"));
+}
+int activity_trusted(void) {
+    if (!EQ(board.person,"kostas")) return 0;
+    if (board_only()) return 1;
+    if (!phone_controls() || EQ(board.path,"/api/runs/test") || g_str_has_suffix(board.path,"/desktop")) return 0;
+    return !EQ(VAL("mode"),"bypassPermissions") && !EQ(field(GET(board.body,"choices"),"mode"),"bypassPermissions");
+}
 void activity_refuse(int status) {
     respond_error(status,status==403?"Use the local board page for this operation.":
-        status==405?"Method not allowed.":"This operation needs the full Workbench server.");
+        status==405?"Method not allowed.":"No such agent operation.");
 }
 
 static char *clip(const char *raw,int n) {

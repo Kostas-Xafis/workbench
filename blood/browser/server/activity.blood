@@ -11,10 +11,12 @@ extern service Activity {
     fn choices() = "activity_choices"
     fn autopilot(write: i32) = "activity_autopilot"
     fn agents() = "activity_agents"
-    fn launch() = "activity_launch"
+    fn options() -> i32 = "activity_options"
+    fn launch(mode: i32) = "activity_launch"
     fn init() = "activity_init"
     fn follow() = "activity_follow"
     fn expire() = "activity_expire"
+    fn unblocked() = "activity_unblocked"
     fn schedule() = "activity_schedule"
     fn close() = "activity_shutdown"
 }
@@ -56,7 +58,7 @@ fn activity_request() -> bool needs { Activity } {
         if read { Activity.runs(0) }
         else if !post { Activity.refuse(405) }
         else if Activity.trusted() == 0 { Activity.refuse(403) }
-        else { Activity.launch() }
+        else { Activity.launch(launch_mode(Activity.options())) }
     } else if path.starts_with("/api/runs/") {
         if read && path.starts_with("/api/runs/prompt/") { Activity.runs(1) }
         else if read && path.ends_with("/events") { Activity.runs(2) }
@@ -67,7 +69,10 @@ fn activity_request() -> bool needs { Activity } {
         else if path.ends_with("/stop") { Activity.runs(4) }
         else if path.ends_with("/tell") { Activity.runs(5) }
         else if path == "/api/runs/test" { Activity.runs(6) }
-        else { Activity.refuse(501) }
+        else if path.ends_with("/continue") { Activity.runs(7) }
+        else if path.ends_with("/move") { Activity.runs(8) }
+        else if path.ends_with("/desktop") { Activity.runs(9) }
+        else { Activity.refuse(404) }
     } else { return false }
     true
 }
@@ -76,9 +81,25 @@ fn activity_tick() needs { Activity } {
     Activity.init()
     Activity.follow()
     Activity.expire()
+    Activity.unblocked()
     Activity.schedule()
 }
 
 fn activity_close() needs { Activity } {
     Activity.close()
+}
+
+// A launch can hand a task over, answer an ask, or explain it without
+// moving it. Combining these actions would change the wrong item state.
+fn launch_mode(options: i32) -> i32 {
+    if options == 0 || options == 1 || options == 2 || options == 4 || options == 8 {
+        return options
+    }
+    -1
+}
+
+test "answer, object, take and explain are mutually exclusive" {
+    assert launch_mode(3) == -1
+    assert launch_mode(12) == -1
+    assert launch_mode(8) == 8
 }

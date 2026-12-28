@@ -12,7 +12,7 @@ sh blood/browser/server/test-storage.sh
 sh blood/browser/server/test-http.sh
 sh blood/browser/server/test-media.sh "$WB_BROWSER_DIST"
 sh blood/browser/server/test-board.sh "$WB_BROWSER_DIST"
-bun test ./blood/browser/server/server.test.ts ./blood/browser/server/vault.test.ts ./blood/browser/server/items.test.ts ./blood/browser/server/activity.test.ts ./blood/browser/server/sources.test.ts
+bun test ./blood/browser/server/server.test.ts ./blood/browser/server/vault.test.ts ./blood/browser/server/items.test.ts ./blood/browser/server/activity.test.ts ./blood/browser/server/sources.test.ts ./blood/browser/server/mcp.test.ts
 /usr/bin/python3 -B blood/browser/test_bridge.py
 
 tmp=$(mktemp -d)

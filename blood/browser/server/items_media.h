@@ -47,8 +47,8 @@ static const char *image_format(const guchar *p,gsize len,unsigned *width,unsign
     }
     return NULL;
 }
-static sqlite3_int64 put_image(const char *id,const char *caption) {
-    const char *text=field(board.body,"data");
+static sqlite3_int64 insert_image(const char *id,const char *caption,Json *input) {
+    const char *text=field(input,"data");
     if(g_str_has_prefix(text,"data:") && strchr(text,',')) text=strchr(text,',')+1;
     gsize len=0;
     g_autofree guchar *raw=g_base64_decode(text,&len);
@@ -84,6 +84,9 @@ static sqlite3_int64 put_image(const char *id,const char *caption) {
     g_autofree char *line=g_strconcat("image added: ",*caption?caption:"no caption",NULL);
     note(id,req.author,line);
     return image;
+}
+static sqlite3_int64 put_image(const char *id,const char *caption) {
+    return insert_image(id,caption,board.body);
 }
 static void get_image(const char *id) {
     sqlite3_stmt *st=NULL;

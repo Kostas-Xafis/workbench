@@ -77,18 +77,25 @@ void items_rulings(void) {
     Json *p=board.body;
     g_autoptr(Json) before=add?NULL:one_sql("SELECT * FROM rulings WHERE id=?",req.p[3]);
     if(!add && !before) { fail("no such ruling"); return; }
-    g_autofree char *text=trim(after(before,p,"text"));
+    g_autofree char *text=replace_all(after(before,p,"text"),"\\s+"," ");
+    g_strstrip(text);
     if(!*text || g_utf8_strlen(text,-1)>400 || strpbrk(text,"\r\n")) { fail("a ruling is one line, up to 400 characters"); return; }
     const char *project=after(before,p,"project");
     g_autoptr(Json) check=one_sql("SELECT 1 FROM projects WHERE slug=?",project);
     if(!check) { fail("no such project"); return; }
+    g_autoptr(Json) i=*s(p,"item")?item(s(p,"item")):NULL;
+    if(req.failed) return;
     if(add) {
-        g_autoptr(Json) i=*s(p,"item")?item(s(p,"item")):NULL;
         if(!req.failed) req.result=one_sql("INSERT INTO rulings(project,text,item_id,item_ref,question,author) VALUES(?,?,?,?,?,?) RETURNING *",
             project,text,i?s(i,"id"):NULL,s(i,"ref"),s(i,"title"),req.author);
-    } else req.result=one_sql("UPDATE rulings SET project=?1,text=?2,author=coalesce(?3,author),drafted=CASE WHEN ?3 IS NULL THEN drafted ELSE 0 END,"
+    } else {
+        if(has(p,"item")) {
+            APPLY("UPDATE rulings SET item_id=?,item_ref=?,question=? WHERE id=?",i?s(i,"id"):NULL,s(i,"ref"),s(i,"title"),req.p[3]);
+        }
+        req.result=one_sql("UPDATE rulings SET project=?1,text=?2,author=coalesce(?3,author),drafted=CASE WHEN ?3 IS NULL THEN drafted ELSE 0 END,"
         "retired_at=CASE ?4 WHEN '1' THEN coalesce(retired_at,datetime('now')) WHEN '0' THEN NULL ELSE retired_at END,updated_at=datetime('now') WHERE id=?5 RETURNING *",
         project,text,has(p,"text")?req.author:NULL,has(p,"retired")?(json_object_get_boolean(GET(p,"retired"))?"1":"0"):NULL,req.p[3]);
+    }
 }
 void items_search(void) {
     const char *project=param("project");
@@ -147,7 +154,9 @@ static void queue_entry(Json *i,Json *goals) {
     gboolean notice=EQ(s(i,"kind"),"notice");
     PUT(i,"notice",BOOL(notice)); PUT(i,"goal",REF(GET(goals,s(i,"ref"))));
     PUT(i,"group",NULL); PUT(i,"where",NULL); PUT(i,"minutes",NULL);
-    const char *body=s(i,"body");
+    const char *raw=s(i,"body");
+    g_autofree char *clean=strchr(raw,'\r')?replace_all(raw,"\r\n?","\n"):NULL;
+    const char *body=clean?clean:raw;
     if(!notice && !EQ(s(i,"kind"),"review") && !EQ(s(i,"kind"),"decision")) {
         PUT(i,"where",STR(place(s(i,"title"),body)));
         PUT(i,"minutes",duration(body));
@@ -158,11 +167,13 @@ static void queue_entry(Json *i,Json *goals) {
         gboolean fence=FALSE;
         for(int k=0;lines[k];k++) {
             const char *v=lines[k];
-            if(g_str_has_prefix(v,"\x60\x60\x60")) fence=!fence;
+            if(g_str_has_prefix(v+strspn(v," \t"),"\x60\x60\x60")) fence=!fence;
             if(fence || !*v || g_ascii_isspace(*v)) continue;
             const char *p=v+strspn(v,"0123456789");
             if(*p && strchr(p==v?"-*":".)",*p) && g_ascii_isspace(p[1])) {
-                p+=2; if(g_str_has_prefix(p,"[ ] ") || g_str_has_prefix(p,"[x] ") || g_str_has_prefix(p,"[X] ")) p+=4;
+                p+=1;
+                while(g_ascii_isspace(*p)) p++;
+                if(*p=='[' && p[1] && strchr(" xX",p[1]) && p[2]==']' && g_ascii_isspace(p[3])) p+=4;
                 g_autofree char *title=trim(p); ADD(steps,STR(title));
             } else if(LEN(steps)) break;
         }
@@ -171,34 +182,55 @@ static void queue_entry(Json *i,Json *goals) {
     brief(i,body);
     DROP(i,"body");
 }
-static Json *grouped(Json *ordered) {
-    Json *out=ARRAY();
-    int next_id=0;
-    for(size_t n=0;n<LEN(ordered);n++) {
-        Json *first=AT(ordered,n);
-        if(GET(first,"group")) continue;
-        Json *batch[8]={first}; int count=1; gboolean same_area=FALSE;
-        for(size_t k=n+1;k<LEN(ordered) && count<8;k++) {
-            Json *i=AT(ordered,k);
-            if(GET(i,"group") || !EQ(s(first,"project"),s(i,"project")) || !EQ(s(first,"notice"),s(i,"notice")) ||
-              EQ(s(first,"priority"),"1")!=EQ(s(i,"priority"),"1")) continue;
-            if(*s(first,"area") && EQ(s(first,"area"),s(i,"area"))) { same_area=TRUE; batch[count++]=i; }
-            else if(!g_ascii_strcasecmp(s(first,"title"),s(i,"title"))) batch[count++]=i;
-        }
-        if(count>1) next_id++;
-        for(int k=0;k<count;k++) {
-            if(count>1) {
-                Json *g=NEW();
-                PUT(g,"id",NUM(next_id)); PUT(g,"at",NUM(k+1)); PUT(g,"size",NUM(count));
-                PUT(g,"why",STR(same_area?s(first,"area"):"similar titles"));
-                PUT(batch[k],"group",g);
-            }
-            ADD(out,REF(batch[k]));
-        }
-    }
-    return out;
+#include "items_match.h"
+
+// Queue matches are restricted to this single read transaction. Use
+// per-project corpora only on demand (no title scoring for one ask).
+static struct {
+    Json *ordered;
+    GHashTable *matchers;
+    GPtrArray *batch;
+} queue;
+
+int items_queue_kind(int index) {
+    Json *i=AT(queue.ordered,index);
+    return GET(i,"group")?0:json_object_get_boolean(GET(i,"notice"))?2:1;
 }
-void items_queue(void) {
+int items_queue_score(int first,int candidate) {
+    Json *a=AT(queue.ordered,first),*b=AT(queue.ordered,candidate);
+    const char *project=s(a,"project");
+    if(GET(b,"group") || !EQ(project,s(b,"project")) ||
+       EQ(s(a,"priority"),"1")!=EQ(s(b,"priority"),"1")) return 0;
+    if(*s(a,"area") && EQ(s(a,"area"),s(b,"area"))) return 2000000;
+    Matcher *m=g_hash_table_lookup(queue.matchers,project);
+    if(!m) {
+        m=new_matcher(project);
+        g_hash_table_insert(queue.matchers,g_strdup(project),m);
+    }
+    return (int)(cosine(title_vector(m,s(a,"title")),title_vector(m,s(b,"title")))*1000000);
+}
+void items_queue_push(int index) {
+    g_ptr_array_add(queue.batch,AT(queue.ordered,index));
+}
+void items_queue_emit(int id,int area) {
+    const char *why=area?s(g_ptr_array_index(queue.batch,0),"area"):"similar titles";
+    for(guint j=0;j<queue.batch->len;j++) {
+        Json *item=g_ptr_array_index(queue.batch,j);
+        if(id) {
+            Json *g=NEW();
+            PUT(g,"id",NUM(id)); PUT(g,"at",NUM(j+1)); PUT(g,"size",NUM(queue.batch->len));
+            PUT(g,"why",STR(why)); PUT(item,"group",g);
+        }
+        ADD(GET(req.result,"items"),REF(item));
+    }
+    g_ptr_array_set_size(queue.batch,0);
+}
+void items_queue_close(void) {
+    g_clear_pointer(&queue.ordered,json_object_put);
+    g_clear_pointer(&queue.batch,g_ptr_array_unref);
+    g_clear_pointer(&queue.matchers,g_hash_table_unref);
+}
+int items_queue(void) {
     const char *project=param("project"),*who=EQ(param("all"),"1")?"":person();
     #define SCOPE "WHERE (items.project=?1 OR (?1='' AND items.project IN(SELECT slug FROM projects WHERE archived_at IS NULL))) " \
         "AND owner='kostas' AND status IN " OPEN " AND (?2='' OR for_person IN ('*',?2) OR (for_person='' AND ?2='kostas')) "
@@ -206,7 +238,7 @@ void items_queue(void) {
         "AND (deferred_until IS NULL OR deferred_until<=datetime('now')) "
         "ORDER BY kind='notice',priority<>1,unblocks DESC,coalesce((SELECT pos FROM ranked WHERE id=goal_id),99),"
         "CASE WHEN decide_by<=datetime('now','+3 days') THEN decide_by ELSE '~' END, priority,created_at,id",project,who);
-    if(!list) { db_fail(); return; }
+    if(!list) { db_fail(); return 0; }
     g_autoptr(Json) goals=goal_index(project);
     int notices=0;
     for(size_t n=0;n<LEN(list);n++) {
@@ -216,15 +248,19 @@ void items_queue(void) {
     }
     req.result=NEW();
     PUT(req.result,"project",STR(project)); PUT(req.result,"person",*who?STR(who):NULL);
-    PUT(req.result,"items",grouped(list)); PUT(req.result,"asks",NUM(LEN(list)-notices)); PUT(req.result,"notices",NUM(notices));
+    PUT(req.result,"items",ARRAY()); PUT(req.result,"asks",NUM(LEN(list)-notices)); PUT(req.result,"notices",NUM(notices));
     PUT(req.result,"deferred",rows_sql("SELECT id,ref,title,kind,project,deferred_until AS until FROM items " SCOPE
         "AND deferred_until>datetime('now') ORDER BY deferred_until,id",project,who));
     #undef SCOPE
-    g_autoptr(Json) people=rows_sql("SELECT id,CASE WHEN id='kostas' THEN " CURRENT_NAME " ELSE name END name FROM people ORDER BY role='owner' DESC,created_at,rowid");
+    g_autoptr(Json) people=rows_sql("SELECT id,CASE WHEN id='kostas' THEN " CURRENT_NAME " ELSE name END name FROM people WHERE name<>'Unnamed person' ORDER BY role='owner' DESC,created_at,rowid");
     PUT(req.result,"team",BOOL(LEN(people)>1)); PUT(req.result,"people",LEN(people)>1?REF(people):ARRAY());
     PUT(req.result,"next",rows_sql("SELECT i.id,i.ref,i.project,i.title,i.kind,i.owner,i.status,i.priority FROM projects p JOIN items i ON i.id=("
         "SELECT a.id FROM items a WHERE a.project=p.slug AND a.owner='agent' AND a.status='todo' AND a.kind<>'idea' "
         "AND NOT EXISTS(SELECT 1 FROM runs WHERE item_id=a.id AND ended_at IS NULL) "
         "AND NOT EXISTS(SELECT 1 FROM item_links l JOIN items b ON l.blocker_id=b.id WHERE l.item_id=a.id AND b.status IN " OPEN ") "
         "ORDER BY a.rank IS NULL,a.rank,a.priority,a.id LIMIT 1) WHERE p.archived_at IS NULL AND p.autopilot=0 AND (?1='' OR p.slug=?1) ORDER BY p.sort,p.name COLLATE NOCASE",project));
+    queue.ordered=REF(list);
+    queue.batch=g_ptr_array_new();
+    queue.matchers=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,(GDestroyNotify)matcher_free);
+    return LEN(list);
 }

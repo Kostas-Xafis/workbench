@@ -38,3 +38,5 @@ int board_only(void);
 Json *catalog_presets(void);
 Json *catalog_preferences(void);
 void access_report(GString *html);
+Json *external_workflows(const char *since);
+void external_pulls(Json *out);

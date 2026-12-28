@@ -174,7 +174,7 @@ static void incoming(SoupServer *server, SoupServerMessage *msg, const char *pat
     Exchange *x = g_new0(Exchange, 1);
     x->id = ++sequence;
     x->msg = g_object_ref(msg);
-    x->timer = g_timeout_add_seconds(360, timed_out, x);
+    x->timer = g_timeout_add_seconds(!strcmp(path,"/mcp")?625:360, timed_out, x);
     g_hash_table_insert(active, &x->id, x);
     g_signal_connect(msg, "disconnected", G_CALLBACK(disconnected), x);
     soup_server_message_pause(msg);

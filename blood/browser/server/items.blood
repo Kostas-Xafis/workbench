@@ -19,7 +19,12 @@ extern service Items {
     fn goals() = "items_goals"
     fn rulings() = "items_rulings"
     fn search() = "items_search"
-    fn queue() = "items_queue"
+    fn queue() -> i32 = "items_queue"
+    fn category(index: i32) -> i32 = "items_queue_kind"
+    fn score(first: i32, candidate: i32) -> i32 = "items_queue_score"
+    fn group_add(index: i32) = "items_queue_push"
+    fn group_emit(number: i32, area: i32) = "items_queue_emit"
+    fn queue_close() = "items_queue_close"
     fn today() = "items_today"
     fn next() -> i32 = "items_next"
 }
@@ -91,7 +96,7 @@ fn items_request() -> bool needs { Items } {
         "create" => Items.create()
         "edit" => Items.edit()
         "notes" => Items.note()
-        "queue" => Items.queue()
+        "queue" => build_queue()
         "goals" => Items.goals()
         "search" => Items.search()
         "rulings" => Items.rulings()
@@ -130,4 +135,52 @@ test "item routes never dispatch reads as writes" {
     assert item_action("/api/items/1/check/steps/2/photos", "DELETE") == ""
     assert item_action("/api/items/1", "HEAD") == "detail"
     assert item_action("/api/items/1/diff", "GET") == ""
+}
+
+// The first unplaced ask anchors each group. Compare all mates with the
+// anchor, never each other. Notices start a separate numbering sequence.
+fn grouped(score: i32, count: i32) -> bool {
+    count < 8 && score >= 450000
+}
+
+fn build_queue() needs { Items } {
+    let count = Items.queue()
+    defer Items.queue_close()
+    let first: i32 = 0
+    let number: i32 = 0
+    let section: i32 = 1
+    while first < count {
+        let kind = Items.category(first)
+        if kind != 0 {
+            if kind != section { number = 0; section = kind }
+            Items.group_add(first)
+            let size: i32 = 1
+            let area: i32 = 0
+            let other = first + 1
+            while other < count && size < 8 {
+                let candidate = Items.category(other)
+                if candidate != 0 && candidate != kind { break }
+                if candidate == kind {
+                    let score = Items.score(first, other)
+                    if grouped(score, size) {
+                        if score > 1000000 { area = 1 }
+                        Items.group_add(other)
+                        size = size + 1
+                    }
+                }
+                other = other + 1
+            }
+            if size > 1 {
+                number = number + 1
+                Items.group_emit(number, area)
+            } else { Items.group_emit(0, 0) }
+        }
+        first = first + 1
+    }
+}
+
+test "queue uses title similarity threshold and at most eight asks" {
+    assert grouped(450000, 7)
+    assert !grouped(449999, 1)
+    assert !grouped(2000000, 8)
 }

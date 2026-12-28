@@ -12,6 +12,8 @@
 #include <string.h>
 #include <unistd.h>
 
+extern int mcp_event(const char *,gint64);
+extern void mcp_close(void);
 Board board;
 const char *helper_db, *helper_name;
 static GQueue events = G_QUEUE_INIT;
@@ -131,7 +133,7 @@ int board_only(void) {
     const char *site=header("sec-fetch-site"),*origin=header("origin");
     g_autofree char *expected=g_strconcat("http://",header("host"),NULL);
     return local() && (!*site || !strcmp(site,"same-origin")) && (!*origin || !strcmp(origin,expected)) &&
-        g_str_has_prefix(header("content-type"),"application/json");
+        (!strcmp(board.path,"/mcp") || g_str_has_prefix(header("content-type"),"application/json"));
 }
 
 int local_current(void) {
@@ -215,6 +217,7 @@ int local_next(void) {
 #endif
     board.id=json_object_get_int64(json_object_object_get(board.event,"id"));
     const char *type=field(board.event,"t");
+    if (mcp_event(type,board.id)) return 2;
     if (strcmp(type,"request")) return !strcmp(type,"maintenance")?5:2;
     headers=json_object_new_array();
     board.method=field(board.event,"method");
@@ -250,6 +253,7 @@ int local_decode(void) {
         board.body=json_tokener_parse_ex(tok,(char *)data,size);
     sqlite3_finalize(valid);
     json_tokener_free(tok);
+    if (!strcmp(board.path,"/mcp")) return 1; // JSON-RPC validates batches, notifications and objects.
     if (!json_object_is_type(board.body,json_type_object) && !(g_str_has_suffix(board.path,"/state") && json_object_is_type(board.body,json_type_array))) {
         respond_error(400,"Expected a JSON object"); return 0;
     }
@@ -264,6 +268,7 @@ void local_error(int status) {
 void local_close(void) {
     stopping=TRUE;
     reset();
+    mcp_close();
     access_cleanup();
     http_close();
     g_queue_clear_full(&events,(GDestroyNotify)json_object_put);

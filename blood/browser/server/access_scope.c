@@ -261,6 +261,8 @@ static void walk(Json *v,gboolean top) {
             (void)value;
             size_t total=count(GET(v,key));
             for (size_t i=0;i<count(devices);i++) total+=count(GET(AT(devices,i),key));
+            Json *projects=GET(v,"projects");
+            for (size_t i=0;i<count(projects);i++) total+=count(GET(AT(projects,i),key));
             SET(counts,key,NUM(total));
         }
     }

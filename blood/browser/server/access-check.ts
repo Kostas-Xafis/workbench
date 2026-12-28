@@ -3,7 +3,9 @@
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { addSource, givenKeyring, useKeyring, currentKeyring, cloudKeyring, resealSources } from "../../../src/sources";
+import { writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,7 +16,7 @@ const home=mkdtempSync(join(work,"scope."));
 const dbPath=join(home,"demo.db");
 const app=spawn(join(work,"local-server"),["--demo"],{
     cwd:home, stdio:["pipe","pipe","inherit"],
-    env:{HOME:home,PATH:"/usr/bin:/bin",WB_DB:dbPath,WB_PORT:"0",XDG_RUNTIME_DIR:home},
+    env:{HOME:home,PATH:"/usr/bin:/bin",WB_SOURCES_KEY:join(home,"source.key"),WB_DB:dbPath,WB_PORT:"0",XDG_RUNTIME_DIR:home},
 });
 const done=once(app,"close");
 const lines=createInterface({input:app.stdout})[Symbol.asyncIterator]();
@@ -51,6 +53,12 @@ try {
     await request("/api/pair",400,"POST",{code},"",mobile);
     for(let n=0;n<4;n++) await request("/api/pair",400,"POST",{code:"wrong"},"",mobile);
     await request("/api/pair",429,"POST",{code:"wrong"},"",mobile);
+    const settingsView=(await request("/api/settings",200,"GET",{},cookie)).read();
+    assert("agents.phone" in settingsView && !("agents.command" in settingsView));
+    await request("/api/projects/team/report-order",200,"PUT",{groups:["Roadmap"]},cookie);
+    await request("/api/projects/notes/report-order",404,"PUT",{groups:["Private"]},cookie);
+    await request("/api/projects/team/autopilot",403,"PUT",{on:true},cookie);
+    await request("/api/project-order",403,"PUT",{slugs:["team"]},cookie);
     const items=(await request("/api/items",200,"GET",{},cookie)).read();
     assert.deepEqual(items.map((r:{title:string})=>r.title),["Visible"]);
     const projects=(await request("/api/projects",200,"GET",{},cookie)).read();
@@ -120,7 +128,7 @@ try {
     // The local MCP route follows the same gate as the board. Even a valid
     // tool cannot mutate an arbitrary extra field of an item.
     const rpc=async(method:string,params={})=>
-        (await request("/mcp?project=team",200,"POST",{jsonrpc:"2.0",id:1,method,params})).read();
+        (await request("/mcp?project=team",200,"POST",{jsonrpc:"2.0",id:1,method,params},"","",{"mcp-protocol-version":"2025-06-18"})).read();
     const call=async(name:string,args={})=>(await rpc("tools/call",{name,arguments:args})).result;
     await request("/mcp",403,"POST",{jsonrpc:"2.0",id:1,method:"ping"},"","",{host:"example.invalid"});
     await request("/mcp",202,"POST",{jsonrpc:"2.0",method:"notifications/initialized"});
@@ -130,7 +138,7 @@ try {
     assert(tools.some((t:{name:string})=>t.name==="get_item"));
     const added=(await call("add_item",{title:"MCP fixture",kind:"task"})).structuredContent.item;
     assert.equal(added.project,"team");
-    const ref="wb-"+added.ref;
+    const ref=added.ref;
     assert.equal((await call("start_item",{ref,branch:"test"})).structuredContent.item.status,"doing");
     assert.equal((await call("add_note",{ref,text:"Test",branch:"other"})).isError,true);
     assert.equal((await call("add_note",{ref,text:"Progress"})).structuredContent.item.branch,"test");
@@ -146,6 +154,17 @@ try {
     const large="z".repeat(999999)+"🍉Last";
     db.run("INSERT INTO report_versions(id,report_id,n,html) VALUES(900,802,2,?)",[large]);
     db.run("INSERT INTO report_parts(version_id,i,html) VALUES(900,1,' part')");
+    const sourceKey=randomBytes(32).toString("base64");
+    writeFileSync(join(home,"source.key"),sourceKey,{mode:0o600});
+    const old=currentKeyring();
+    try {
+        useKeyring(givenKeyring(sourceKey));
+        addSource(db,{project:"team",name:"usage",base_url:"https://example.invalid",write:false,
+            headers:{Authorization:"Bearer demo"}});
+    } finally { useKeyring(old); }
+    const transferred=new Database(":memory:");
+    transferred.run("CREATE TABLE sources(project TEXT,name TEXT,headers TEXT)");
+    let secured=false;
     const expected=tableInfo(db);
     expected.find(t=>t.name==="report_parts")!.rows++;
     const pieces:string[]=[];
@@ -160,6 +179,13 @@ try {
         if(path==="/api/devices/local") { revocations++; return Response.json({}); }
         if(path==="/api/sync/tables") return Response.json(compatible?schema:[]);
         if(path==="/api/sync/wipe") { wipes++; return Response.json({}); }
+        if(path==="/api/sync/sources/reseal") {
+            const {key}=await req.json() as {key:string};
+            assert.notEqual(key,sourceKey);
+            const result=resealSources(transferred,givenKeyring(key),cloudKeyring("temporary board"));
+            secured=result.failed.length===0 && result.resealed.length===1 && result.resealed[0]!.headers.startsWith("c1.");
+            return Response.json(result);
+        }
         if(path==="/api/sync/rows") {
             const {table,rows}=await req.json() as {table:string,rows:unknown[][]};
             const destination=schema.find(t=>t.name===table)!;
@@ -168,6 +194,11 @@ try {
                     if(row[destination.columns.indexOf(table==="report_versions"?"id":"version_id")]===900)
                         pieces.push(row[destination.columns.indexOf("html")] as string);
                 }
+            }
+            if(table==="sources") for(const row of rows) {
+                const col=(s:string)=>String(row[destination.columns.indexOf(s)]);
+                assert(!JSON.stringify(row).includes("Bearer demo"));
+                transferred.query("INSERT INTO sources VALUES (?,?,?)").run(col("project"),col("name"),col("headers"));
             }
             destination.rows+=rows.length;
             return Response.json({});
@@ -183,6 +214,9 @@ try {
         const joined=await request("/api/sync/join",201,"POST",{link});
         assert.equal(joined.read().uploaded,true);
         assert.equal(wipes,1);
+        assert(secured);
+        assert.equal(resealSources(db,givenKeyring(sourceKey),cloudKeyring("test"),false).resealed.length,1);
+        transferred.close();
         assert.deepEqual(schema,expected);
         assert.equal(pieces.length,3);
         assert(pieces.join("")===large+" part");

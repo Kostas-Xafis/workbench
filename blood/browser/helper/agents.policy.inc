@@ -74,13 +74,15 @@ static gboolean without_worktree(GPtrArray *w, gboolean resume) {
     return TRUE;
 }
 
-static gboolean derived(Json *spec, int variant) {
+// Construction and authorization are distinct. A local page may request
+// bypass mode, but it never inherits the base command's approval.
+static char *derive_command(Json *spec, int variant, gboolean local) {
     g_autoptr(GPtrArray) words = split_command(text(spec,"base"));
     if (variant == 1 && !g_regex_match_simple("(^|\\s)(-w|--worktree)(?=\\s|=|$)",text(spec,"base"),0,0))
-        return FALSE;
-    if (!words || (variant && !without_worktree(words,variant == 2))) return FALSE;
+        return NULL;
+    if (!words || (variant && !without_worktree(words,variant == 2))) return NULL;
     Json *choices = field(spec,"choices");
-    if (choices && !json_object_is_type(choices,json_type_object)) return FALSE;
+    if (choices && !json_object_is_type(choices,json_type_object)) return NULL;
     const char *keys[] = {"model","effort","mode"};
     const char *flags[] = {"--model","--effort","--permission-mode"};
     const char *options[] = {"^(|fable|opus|sonnet|haiku)\\z","^(|low|medium|high|xhigh|max)\\z",
@@ -90,7 +92,8 @@ static gboolean derived(Json *spec, int variant) {
         Json *o = field(choices,keys[i]);
         if (!o) continue;
         const char *s = string(o), *key = flags[i];
-        if (!s || !g_regex_match_simple(options[i],s,0,0)) return FALSE;
+        if (!s || (!g_regex_match_simple(options[i],s,0,0) &&
+            !(local && !strcmp(keys[i],"mode") && !strcmp(s,"bypassPermissions")))) return NULL;
         g_autofree char *prefix = g_strconcat(key,"=",NULL);
         gboolean found = FALSE;
         for (guint n = 0; n < words->len;) {
@@ -109,7 +112,7 @@ static gboolean derived(Json *spec, int variant) {
         }
     }
     guint pos = program(words);
-    if (pos >= words->len) return FALSE;
+    if (pos >= words->len) return NULL;
     for (guint n = 0; n < extra->len; n++) g_ptr_array_insert(words,++pos,g_strdup(word(extra,n)));
     Json *live = field(spec,"live");
     pos = 0;
@@ -117,7 +120,12 @@ static gboolean derived(Json *spec, int variant) {
     if (flag(live,"ask")) g_ptr_array_insert(words,pos++,g_strdup("--permission-prompt-tool mcp__wb__permission"));
     if (flag(live,"tell")) g_ptr_array_insert(words,pos,g_strdup("--input-format stream-json --replay-user-messages"));
     g_ptr_array_add(words,NULL);
-    g_autofree char *candidate = g_strjoinv(" ",(char **)words->pdata);
+    return g_strjoinv(" ",(char **)words->pdata);
+}
+
+static gboolean derived(Json *spec, int variant) {
+    g_autofree char *candidate = derive_command(spec,variant,FALSE);
+    if (!candidate) return FALSE;
     return !strcmp(candidate,text(spec,"command"));
 }
 

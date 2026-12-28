@@ -27,6 +27,36 @@ static void landing_facts(GTask *task,gpointer source,gpointer data,GCancellable
     Json *facts=repository_job("landing",data,NULL);
     g_task_return_pointer(task,facts,release);
 }
+// A squash commit may mention only one of several completed items. For
+// a deleted branch, retain the newest reference or historical landing note
+// as evidence, and never transfer it to a different project or later work.
+static void remember_landing(Json *known,const char *branch,Json *l) {
+    if(!*branch || !*str(l,"short") || !*str(l,"into") || !*str(l,"at")) return;
+    if(strcmp(str(l,"at"),str(GET(known,branch),"at"))>0) SET(known,branch,REF(l));
+}
+static Json *branch_evidence(const char *project,Json *items) {
+    Json *known=OBJ();
+    g_autoptr(Json) prior=rows_sql("SELECT i.branch,n.at,n.text FROM items i JOIN notes n ON n.item_id=i.id "
+        "WHERE i.project=? AND i.owner='agent' AND i.branch<>'' AND i.status='done' AND i.done_at>=datetime('now','-60 days') "
+        "AND n.author='workbench' AND n.text LIKE 'Landed: found in %' ORDER BY n.id",project);
+    g_autoptr(GRegex) pattern=g_regex_new("^Landed: found in (.+?) as ([0-9a-f]+) ?(.*)",0,0,NULL);
+    EACH(prior,n) {
+        Json *row=AT(prior,n);
+        g_autoptr(GMatchInfo) m=NULL;
+        if(!g_regex_match(pattern,str(row,"text"),0,&m)) continue;
+        g_autofree char *into=g_match_info_fetch(m,1),*hash=g_match_info_fetch(m,2),*subject=g_match_info_fetch(m,3);
+        g_autoptr(Json) fact=OBJ();
+        SET(fact,"into",STR(into)); SET(fact,"short",STR(hash)); SET(fact,"subject",STR(subject));
+        SET(fact,"by",STR("ref")); SET(fact,"at",REF(GET(row,"at")));
+        remember_landing(known,str(row,"branch"),fact);
+    }
+    EACH(items,n) {
+        Json *i=AT(items,n),*landed=GET(i,"landed");
+        if(SAME(str(i,"where"),"gone") && SAME(str(landed,"by"),"ref"))
+            remember_landing(known,str(i,"branch"),landed);
+    }
+    return known;
+}
 static void landings_ready(GObject *source,GAsyncResult *result,gpointer data) {
     landing_busy=FALSE;
     g_autoptr(Json) facts=g_task_propagate_pointer(G_TASK(result),NULL);
@@ -36,14 +66,18 @@ static void landings_ready(GObject *source,GAsyncResult *result,gpointer data) {
     EACH(facts,j) {
         Json *project=AT(facts,j),*items=GET(project,"items");
         if(!json_object_get_boolean(GET(project,"ok"))) continue;
+        g_autoptr(Json) known=branch_evidence(str(project,"project"),items);
         EACH(items,k) {
             Json *i=AT(items,k),*landed=GET(i,"landed");
+            gboolean inherited=!landed && SAME(str(i,"where"),"gone");
+            if(inherited) landed=GET(known,str(i,"branch"));
             // Match the board's automatic confirmation rule. An existing
             // branch alone is insufficient proof of a merged change.
             if(!SAME(str(landed,"by"),"ref") || !*str(landed,"short") || !*str(landed,"into")) continue;
             g_autoptr(Json) current=one_sql("SELECT id FROM items WHERE " RECENT_DONE " AND " NOT_LANDED
-                " AND project=? AND ref=? AND branch=? AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL)",
-                str(project,"project"),str(i,"ref"),str(i,"branch"));
+                " AND project=? AND ref=? AND branch=? AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL)"
+                " AND (?4 IS NULL OR done_at<=datetime(?4,'+1 hour'))",
+                str(project,"project"),str(i,"ref"),str(i,"branch"),inherited?str(landed,"at"):NULL);
             if(!current) continue;
             const char *id=field(current,"id");
             g_autofree char *msg=g_strdup_printf("Landed: found in %s as %s %s",str(landed,"into"),str(landed,"short"),str(landed,"subject"));
@@ -288,4 +322,11 @@ void daily_recent(int back) {
     pass->date=g_date_time_add_days(now,g_date_time_get_hour(now)<pass->start?-1:0);
     publishing=TRUE;
     next_project(pass);
+}
+
+// The Agents view polls. Keep its repository checks off the request path
+// and reuse evidence for two minutes even if several clients ask at once.
+void daily_refresh_landing(void) {
+    gint64 now=daily_now();
+    if(!last_landing || now-last_landing>=120) daily_landed(now);
 }

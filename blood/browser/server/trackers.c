@@ -328,3 +328,7 @@ void trackers_save(int add) {
     if(result && !EQ(kind,"manual") && !GET(result,"checked_at")) schedule(saved_id,author());
     respond(add?201:200,result);
 }
+
+// MCP refreshes use the same three-job limit and SQLite leases as the UI.
+Json *tracker_lookup(const char *id) { return tracker(id); }
+int tracker_recheck(const char *id) { return schedule(id,"agent"); }

@@ -1,14 +1,33 @@
 // Queue hints are computed from the brief only. Never assign a guessed
 // duration or turn a wait, deadline or refresh interval into an estimate.
-static gboolean mentions(const char *text,const char *pattern) {
-    return g_regex_match_simple(pattern,text,G_REGEX_CASELESS|G_REGEX_MULTILINE,0);
+// All callers use fixed expressions. Compile once per pattern rather
+// than once per row when rendering large inboxes.
+static GRegex *hint_pattern(const char *pattern) {
+    static GHashTable *known;
+    if(!known) known=g_hash_table_new_full(g_str_hash,g_str_equal,NULL,(GDestroyNotify)g_regex_unref);
+    GRegex *r=g_hash_table_lookup(known,pattern);
+    if(!r) {
+        r=g_regex_new(pattern,G_REGEX_CASELESS|G_REGEX_MULTILINE,0,NULL);
+        g_hash_table_insert(known,(void*)pattern,r);
+    }
+    return r;
 }
+static gboolean mentions(const char *text,const char *pattern) {
+    return g_regex_match(hint_pattern(pattern),text,0,NULL);
+}
+static char *labelled(const char *text,const char *pattern) {
+    g_autoptr(GMatchInfo) m=NULL;
+    if(!g_regex_match(hint_pattern(pattern),text,0,&m)) return g_strdup("");
+    g_autofree char *value=g_match_info_fetch(m,1);
+    g_auto(GStrv) words=g_strsplit(value,"*",-1);
+    return g_strstrip(g_strjoinv("",words));
+}
+#define LABEL(key) "^\\s*(?:[-*]\\s+)?\\**" key "\\s*:?\\**\\s*:?\\s*(.+)$"
 static const char *place(const char *title,const char *body) {
-    #define AT_PLACE "^\\s*(?:[-*]\\s+)?\\**where\\s*:?\\**\\s*:?\\s*"
-    if(mentions(body,AT_PLACE "(phone|tablet|mobile|device)")) return "phone";
-    if(mentions(body,AT_PLACE "(computer|desk|laptop|pc|browser)")) return "computer";
-    if(mentions(body,AT_PLACE "(someone|somebody|people|person|away|out)")) return "people";
-    #undef AT_PLACE
+    g_autofree char *said=labelled(body,LABEL("where"));
+    if(mentions(said,"^(phone|tablet|mobile|device)")) return "phone";
+    if(mentions(said,"^(computer|desk|laptop|pc|browser)")) return "computer";
+    if(mentions(said,"^(someone|somebody|people|person|away|out)")) return "people";
     if(mentions(title,"\\b(accountant|lawyer|notary|principal|proofread(?:er|ing)?|native (?:speaker|chanter)|reviewed by|recruit|invite your|get the printed|hand to someone|ask (?:the|your|a) \\p{L}+)|λογιστ|δικηγόρ|διευθυντ")) return "people";
     if(mentions(title,"\\b(on (?:the|your|a) (?:phone|tablet|iphone|pixel|xiaomi|android)|phone|tablet|iphone|ipad|photograph|two devices|both devices|testflight|play license|from play|preview app|dev app)\\b|κινητό")) return "phone";
     if(mentions(title,"\\b(linux|ubuntu|windows|macos|appimage|desktop|terminal|console|on (?:your|a|the|this) (?:computer|pc))\\b")) return "computer";
@@ -20,17 +39,18 @@ static const char *place(const char *title,const char *body) {
 }
 static Json *duration(const char *body) {
     #define AMOUNT "(half an|an?|one|two|three|four|five|six|ten|fifteen|twenty|thirty|\\d+(?:[.,]\\d+)?)(?:\\s*(?:–|-|to)\\s*(\\d+))?\\s*(minutes?|mins?|hours?|h)\\b"
+    g_autofree char *said=labelled(body,LABEL("takes"));
     static const char *patterns[]={
-        "^\\s*(?:[-*]\\s+)?\\**takes\\s*:?\\**\\s*:?\\s*()[^\\n]*?" AMOUNT,
+        "()" AMOUNT,
         "(within|after|every|wait|for|last|past)?\\s*\\b(?:takes?|about|around|~)\\s*(?:takes?|about|around|~)?\\s*" AMOUNT
     };
     #undef AMOUNT
     static const char *words[]={"a","an","one","two","three","four","five","six","ten","fifteen","twenty","thirty","half an"};
     static const double values[]={1,1,1,2,3,4,5,6,10,15,20,30,.5};
     for(size_t p=0;p<G_N_ELEMENTS(patterns);p++) {
-        g_autoptr(GRegex) pattern=g_regex_new(patterns[p],G_REGEX_CASELESS|G_REGEX_MULTILINE,0,NULL);
+        GRegex *pattern=hint_pattern(patterns[p]);
         g_autoptr(GMatchInfo) m=NULL;
-        g_regex_match(pattern,body,0,&m);
+        g_regex_match(pattern,p?body:said,0,&m);
         while(g_match_info_matches(m)) {
             g_autofree char *ignored=g_match_info_fetch(m,1);
             if(*ignored) { g_match_info_next(m,NULL); continue; }
@@ -45,6 +65,7 @@ static Json *duration(const char *body) {
     }
     return NULL;
 }
+#undef LABEL
 static char *clip_summary(const char *start) {
     g_autofree char *head=g_utf8_substring(start,0,301);
     g_autoptr(GRegex) pattern=g_regex_new("[.!?…][\"'”’)\\]]*(?=\\s|$)",0,0,NULL);

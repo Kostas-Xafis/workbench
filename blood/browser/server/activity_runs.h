@@ -82,6 +82,13 @@ void activity_permissions(int action) {
     respond(action==3?201:200,out);
 }
 
+static const char *choice_name(const char *v) {
+    static const char *labels[][2]={{"fable","Fable"},{"opus","Opus"},{"sonnet","Sonnet"},{"haiku","Haiku"},
+        {"xhigh","extra high"},{"auto","Auto"},{"acceptEdits","Accept edits"},{"plan","Plan only"},
+        {"dontAsk","Don't ask"},{"bypassPermissions","Bypass permissions"},{"default","Manual"},{"manual","Manual"}};
+    for (size_t j=0;j<G_N_ELEMENTS(labels);j++) if (EQ(v,labels[j][0])) return labels[j][1];
+    return v;
+}
 static Json *run_row(Json *r,gboolean strip) {
     if (!r) return NULL;
     if (strip) { DEL(r,"tail"); DEL(r,"command"); }
@@ -94,7 +101,7 @@ static Json *run_row(Json *r,gboolean strip) {
     const char *keys[]={"model","effort","mode",NULL};
     for (int k=0;choices && keys[k];k++) {
         const char *s=field(choices,keys[k]);
-        if (*s) g_string_append_printf(label,"%s%s",label->len?" · ":"",s);
+        if (*s) g_string_append_printf(label,"%s%s",label->len?" · ":"",choice_name(s));
     }
     SET(r,"uses",STR(label->str));
     return r;
@@ -113,19 +120,46 @@ static const char *configured(Json *prefs,int resume) {
     return field(prefs,resume?(dsh?"agents.dsh-continue-command":"agents.continue-command"):
                               (dsh?"agents.dsh-command":"agents.command"));
 }
+// A continued session may span several runs. Compare its total against
+// the transcript once, before rounding anything for display.
 static Json *usage_today(void) {
-    return one_sql("SELECT count(*) today,round(coalesce(sum(cost),0),2) spent FROM runs WHERE "
-        "started_at>=datetime(date('now','localtime','-'||coalesce((SELECT cast(value AS int) FROM settings WHERE key='day.start'),5)||' hours'),"
-        "coalesce((SELECT cast(value AS int) FROM settings WHERE key='day.start'),5)||' hours','utc')");
+    g_autoptr(Json) day=one_sql("SELECT unixepoch(date('now','localtime','-'||h||' hours'),"
+        "h||' hours','utc')*1000 AS since FROM (SELECT coalesce((SELECT cast(value AS int)"
+        " FROM settings WHERE key='day.start'),5) h)");
+    if (!GET(day,"since")) return NULL;
+    g_autoptr(Json) costs=rows_sql("SELECT session,count(*) n,sum(max(0,coalesce(cost,0))) spent"
+        " FROM runs WHERE started_at>=datetime(?/1000,'unixepoch') GROUP BY session",field(day,"since"));
+    if (!costs) return NULL;
+    Json *sessions=ARR();
+    SET(day,"sessions",sessions);
+    EACH(costs,k) if (*field(AT(costs,k),"session")) PUSH(sessions,REF(GET(AT(costs,k),"session")));
+    g_autoptr(Json) measured=board.demo?OBJ():usage_job("costs",day,NULL);
+    double spent=0;
+    int count=0;
+    EACH(costs,k) {
+        Json *row=AT(costs,k);
+        count+=NUM(GET(row,"n"));
+        spent+=MAX(json_object_get_double(GET(row,"spent")),json_object_get_double(GET(measured,field(row,"session"))));
+    }
+    Json *r=OBJ();
+    SET(r,"today",INT(count)); SET(r,"spent",DBL(spent));
+    if (!measured) SET(r,"usageUnavailable",BOOL(TRUE));
+    return r;
 }
-static const char *refusal(Json *prefs, Json *today,int running) {
+static const char *limit_reason(Json *prefs, Json *today,int running) {
     if (board.demo) return "The disposable demo cannot launch agents.";
     if (!json_object_get_boolean(GET(prefs,"agents.on"))) return "Agents are turned off in Settings.";
     if (running>=NUM(GET(prefs,"agents.at-once"))) return "All agent slots are occupied.";
     if (!today || NUM(GET(today,"today"))>=NUM(GET(prefs,"agents.per-day"))) return "The daily run limit is reached.";
-    if (json_object_get_double(GET(prefs,"agents.day-dollars"))>0) return "The full server is required for metered agent budgets.";
-    if (!activity_approved(configured(prefs,0))) return "Approve the configured agent command on this computer first.";
+    double cap=json_object_get_double(GET(prefs,"agents.day-dollars"));
+    if (cap>0 && GET(today,"usageUnavailable")) return "Cannot verify today's usage against the daily spending limit.";
+    if (cap>0 && json_object_get_double(GET(today,"spent"))>=cap) return "The daily spending limit is reached.";
     return "";
+}
+static const char *refusal(Json *prefs,Json *today,int running) {
+    const char *reason=limit_reason(prefs,today,running);
+    if (!*reason && !activity_approved(configured(prefs,0))) return "Approve the configured agent command on this computer first.";
+    return reason;
 }
 static void runs_view(void) {
     if (*param("item")) {
@@ -140,16 +174,20 @@ static void runs_view(void) {
     const char *config[]={"agents.on","agents.phone","agents.at-once","agents.per-day","agents.day-dollars","agents.unblocked","agents.kind"};
     for (size_t i=0;i<G_N_ELEMENTS(names);i++) SET(result,names[i],REF(GET(prefs,config[i])));
     Json *active=decorate(rows_sql(RUN_ROWS " WHERE r.ended_at IS NULL ORDER BY r.id"),TRUE);
-    const char *why=local_read()?refusal(prefs,result,length(active)):inactive;
-    SET(result,"allowed",BOOL(!*why)); SET(result,"limited",BOOL(*why)); SET(result,"why",STR(why));
-    SET(result,"running",INT(length(active))); SET(result,"active",active); SET(result,"desktop",BOOL(FALSE));
-    SET(result,"command",STR(configured(prefs,0))); SET(result,"continueCommand",STR(configured(prefs,1)));
+    const char *why=(local_read() || phone_controls())?refusal(prefs,result,length(active)):inactive;
+    gboolean allowed=!board.demo && (local_read() || phone_controls()) &&
+        json_object_get_boolean(GET(prefs,"agents.on")) && activity_approved(configured(prefs,0));
+    SET(result,"allowed",BOOL(allowed)); SET(result,"limited",BOOL(allowed && *why)); SET(result,"why",STR(why));
+    SET(result,"running",INT(length(active))); SET(result,"active",active); SET(result,"desktop",BOOL(local_read() && EQ(board.person,"kostas") && !board.demo));
+    SET(result,"spent",DBL(round(json_object_get_double(GET(result,"spent"))*100)/100));
+    SET(result,"command",STR(configured(prefs,0)));
     SET(result,"prompt",STR("Read the item, answer and notes on Workbench, follow this project's instructions and record the result."));
     Json *starts=OBJ(), *defaults=OBJ(), *folders=ARR();
     SET(defaults,"model",REF(GET(prefs,"agents.model")));
     SET(defaults,"effort",REF(GET(prefs,"agents.effort")));
     SET(defaults,"mode",REF(GET(prefs,"agents.mode")));
-    SET(starts,"board",defaults); SET(starts,"command",OBJ()); SET(starts,"splits",BOOL(FALSE));
+    SET(starts,"board",defaults); g_autofree char *derived=activity_resume(configured(prefs,0),starts);
+    SET(result,"continueCommand",STR(*configured(prefs,1)?configured(prefs,1):derived));
     SET(result,"starts",starts);
     SET(result,"permissions",pending());
     SET(result,"runs",decorate(rows_sql(RUN_ROWS " ORDER BY r.id DESC LIMIT 30"),TRUE));
@@ -192,38 +230,21 @@ void activity_runs(int action) {
     if (action==6) {
         g_autoptr(Json) prefs=catalog_preferences(),spec=OBJ();
         const char *cmd=*VAL("command")?VAL("command"):configured(prefs,0);
-        if (board.demo || !activity_approved(cmd)) return activity_refuse(403);
+        if (board.demo || !board_only()) return activity_refuse(403);
+        if (!activity_approved(cmd)) {
+            activity_ask(cmd);
+            return respond_error(403,"Review all pending commands with wb helper. If you trust all of them, run wb helper allow on this computer, then test again.");
+        }
         SET(spec,"command",STR(cmd));
         g_autoptr(GError) err=NULL;
         Json *out=agent_job("test",spec,&err);
         if (!out) BAD("Testing the configured command failed.");
         return respond(200,out);
     }
-    g_autofree char *id=segment("/api/runs/",action==2?"/events":action==4?"/stop":action==5?"/tell":"");
+    if (action>=4) return activity_control(action);
+    g_autofree char *id=segment("/api/runs/",action==2?"/events":"");
     g_autoptr(Json) run=id?one_sql(RUN_ROWS " WHERE r.id=?",id):NULL;
     if (!run) return respond_error(404,"No such run.");
     if (action==2) return event_view(g_steal_pointer(&run),id);
     if (action==3) return respond(200,run_row(g_steal_pointer(&run),FALSE));
-    if (board.demo || !local_tag(run)) return activity_refuse(403);
-    if (GET(run,"ended_at")) BAD("This run has already ended.");
-    g_autoptr(GError) error=NULL;
-    if (action==4) {
-        if (run_sql("UPDATE runs SET status='stopped' WHERE id=? AND ended_at IS NULL",id)!=1)
-            FAIL("Could not record stop.");
-        g_autoptr(Json) stopped=agent_job("stop",run,&error);
-        if (!stopped) {
-            run_sql("UPDATE runs SET status='running' WHERE id=? AND ended_at IS NULL",id);
-            BAD("Could not stop the run.");
-        }
-        return respond(200,run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE));
-    }
-    if (!*VAL("message")) BAD("Provide a message.");
-    SET(run,"text",STR(VAL("message")));
-    g_autoptr(Json) sent=agent_job("tell",run,&error);
-    if (!sent || !EQ(text(sent),"sent")) BAD("This run has no connected input.");
-    DEL(run,"text");
-    Json *out=OBJ();
-    SET(out,"item",items_full(field(run,"item_id")));
-    SET(out,"run",run_row(g_steal_pointer(&run),FALSE)); SET(out,"continued",BOOL(FALSE));
-    respond(200,out);
 }

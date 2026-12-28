@@ -6,7 +6,8 @@ extern service Sharing {
     fn stop(all: i32) = "sharing_stop"
     fn start() = "sharing_start"
     fn extend() = "sharing_extend"
-    fn tick() = "sharing_tick"
+    fn open() = "sharing_open"
+    fn serve() -> i32 = "sharing_serve"
     fn close() = "sharing_close"
 }
 

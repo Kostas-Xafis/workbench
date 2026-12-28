@@ -334,6 +334,12 @@ static Json *links(void) {
     return rows_sql("SELECT id,project,label,url,sort,grp,icon_url,icon IS NOT NULL AS has_icon FROM links ORDER BY project!='',project,grp,sort,id");
 }
 void catalog_links(int action) {
+    if (action==5) {
+        extern void external_clear_icons(void);
+        external_clear_icons();
+        if (run_sql("UPDATE links SET icon=NULL,icon_type='',icon_checked_at=NULL")<0) BAD("Cannot clear icons");
+        return respond(200,links());
+    }
     if (action==1) return respond(200,links());
     g_autofree char *id=g_path_get_basename(board.path);
     if (action==4) {
@@ -356,7 +362,8 @@ void catalog_links(int action) {
         return respond(201,created);
     }
     if (!prior || run_sql("UPDATE links SET project=?1,label=?2,url=?3,icon_url=?4,grp=?5,sort=?6,"
-        "icon=CASE WHEN url=?3 AND icon_url=?4 THEN icon END WHERE id=?7",project,pick(prior,"label"),
+        "icon=CASE WHEN url=?3 AND icon_url=?4 THEN icon END,"
+        "icon_checked_at=CASE WHEN url=?3 AND icon_url=?4 THEN icon_checked_at END WHERE id=?7",project,pick(prior,"label"),
         url,icon,pick(prior,"grp"),HAS("sort")?VAL("sort"):field(prior,"sort"),id)!=1) BAD("No such link");
     respond(200,links());
 }
@@ -439,23 +446,6 @@ static Json *sources(void) {
     }
     return list;
 }
-static void icon(const char *id) {
-    sqlite3_stmt *st=NULL;
-    if (sqlite3_prepare_v2(board.db,"SELECT icon_type,icon FROM links WHERE id=? AND icon IS NOT NULL",-1,&st,NULL)==SQLITE_OK) {
-        sqlite3_bind_text(st,1,id,-1,SQLITE_STATIC);
-        if (sqlite3_step(st)==SQLITE_ROW) {
-            const char *mime=(const char *)sqlite3_column_text(st,0);
-            if (mime && g_str_has_prefix(mime,"image/")) {
-                set_header("content-security-policy","default-src 'none'; sandbox");
-                respond_bytes(200,mime,sqlite3_column_blob(st,1),sqlite3_column_bytes(st,1));
-                sqlite3_finalize(st);
-                return;
-            }
-        }
-    }
-    sqlite3_finalize(st);
-    respond_error(404,"No stored icon");
-}
 
 static void helper_read(const char *kind,const char *slug) {
     g_autoptr(Json) payload=OBJ();
@@ -500,7 +490,6 @@ int catalog_features(void) {
     else if (EQ(path,"/api/usage")) helper_read("usage",NULL);
     else if (EQ(path,"/usage")) { set_header("location","/#usage"); respond(302,NULL); }
     else if (count==5 && g_str_has_prefix(path,"/api/projects/") && EQ(parts[4],"logo")) helper_read("logo",parts[3]);
-    else if (count==5 && g_str_has_prefix(path,"/api/links/") && EQ(parts[4],"icon")) icon(parts[3]);
     else return 0;
     return 1;
 }

@@ -84,7 +84,7 @@ static void jobs_view(void) {
     json_object_array_sort(devices,device_order);
     SET(counts,"running",INT(running));
     SET(out,"devices",devices); SET(out,"counts",counts);
-    SET(out,"github",json_tokener_parse("{\"projects\":[],\"counts\":{\"running\":0},\"limits\":[\"External workflow runs are unavailable in standalone mode.\"]}"));
+    SET(out,"github",external_workflows(start));
     respond(200,out);
 }
 

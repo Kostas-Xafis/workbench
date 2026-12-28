@@ -11,9 +11,11 @@ cp ../helper/helper.h ../helper/jobs.h ../helper/folders.c ../helper/repository.
 cp ../helper/agents.c ../helper/agents.h ../helper/agents.*.inc "$stage/"
 bun ../helper/tables.ts "$stage"
 bun daily.ts > "$stage/daily.inc"
+bun items.ts > "$stage/items.inc"
 bun assets.ts "$stage/assets.inc"
 bun schema.ts "$stage/schema.inc"
 bun access.ts > "$stage/access.inc"
+bun mcp.ts > "$stage/mcp.inc"
 export DESKTOP_CC="${BLOOD_CC:-clang}"
 export BLOOD_CC="$PWD/native-cc"
 (

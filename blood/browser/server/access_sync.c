@@ -4,6 +4,8 @@
 #define ACCESS_INTERNAL
 #include "access.h"
 #include <errno.h>
+#include <openssl/rand.h>
+extern char *source_for_upload(Json *source,const unsigned char *key);
 #include <fcntl.h>
 #include <glib/gstdio.h>
 #include <libsoup/soup.h>
@@ -16,6 +18,8 @@ static struct {
     char *url,*token,*device,*error;
     Json *remote,*said;
     gboolean installed;
+    unsigned char transfer_key[32];
+    Json *sealed;
 } link_state;
 #define JOIN link_state
 
@@ -167,6 +171,20 @@ static int send_rows(Json *batch,Json *rows) {
     SET(batch,"rows",KEEP(rows));
     return post("/api/sync/rows",batch);
 }
+// Prepare every header before initializing a destination. An unreadable
+// source must never leave the receiving board half populated.
+static int prepare_sources(void) {
+    JOIN.sealed=OBJ();
+    g_autoptr(Json) list=rows_sql("SELECT project,name,headers FROM sources WHERE headers LIKE 'v1.%'");
+    if (!list || RAND_bytes(JOIN.transfer_key,sizeof JOIN.transfer_key)!=1) return fail("Cannot prepare source headers.");
+    EACH(list,i) {
+        Json *row=AT(list,i);
+        g_autofree char *encrypted=source_for_upload(row,JOIN.transfer_key);
+        if (!encrypted) return fail("Cannot read local source credentials. Check the source key before uploading.");
+        SET(JOIN.sealed,field(row,"headers"),STR(encrypted));
+    }
+    return 1;
+}
 static int send_table(size_t i,int64_t *total) {
     const char *name=tables[i].name;
     g_auto(GStrv) cols=g_strsplit(tables[i].columns,",",-1);
@@ -207,6 +225,10 @@ static int send_table(size_t i,int64_t *total) {
             if (SAME(name,"project_folders") && SAME(cols[j],"device") && !g_strcmp0(json_object_get_string(v),"")) {
                 DEL(v); v=STR(JOIN.device);
             }
+            if (SAME(name,"sources") && SAME(cols[j],"headers") && v) {
+                Json *replacement=GET(JOIN.sealed,json_object_get_string(v));
+                if (replacement) { DEL(v); v=KEEP(replacement); }
+            }
             ADD(row,v);
         }
         size_t size=strlen(json_object_to_json_string_ext(row,JSON_C_TO_STRING_PLAIN|JSON_C_TO_STRING_NOSLASHESCAPE));
@@ -240,7 +262,7 @@ static int upload_locked(void) {
     g_autoptr(Json) current=request("GET","/api/sync/tables",NULL);
     if (populated(current)!=0)
         return fail("The destination changed during pairing. Try joining again.");
-    if (!post("/api/sync/wipe",wipe)) return 0;
+    if (!prepare_sources() || !post("/api/sync/wipe",wipe)) return 0;
     int64_t totals[G_N_ELEMENTS(tables)]={0};
     for (size_t i=0;i<G_N_ELEMENTS(tables);i++)
         if (!send_table(i,&totals[i])) return 0;
@@ -252,8 +274,18 @@ static int upload_locked(void) {
             return fail("Row counts did not match after upload. The local board is still selected.");
     }
     ADD(JOIN.said,STR("Sent this computer's board to the empty cloud board."));
-    g_autoptr(Json) sealed=one_sql("SELECT 1 FROM sources WHERE headers LIKE 'v1.%' LIMIT 1");
-    if (sealed) ADD(JOIN.said,STR("Data sources still use this computer's key. Run wb sync sources to enable them on the cloud board."));
+    int expected=json_object_object_length(JOIN.sealed);
+    if (expected) {
+        g_autoptr(Json) body=OBJ();
+        g_autofree char *encoded=g_base64_encode(JOIN.transfer_key,sizeof JOIN.transfer_key);
+        SET(body,"key",STR(encoded));
+        OPENSSL_cleanse(encoded,strlen(encoded));
+        g_autoptr(Json) result=request("POST","/api/sync/sources/reseal",body);
+        Json *done=GET(result,"resealed");
+        if (!json_object_is_type(done,json_type_array) || json_object_array_length(done)!=(size_t)expected)
+            return fail("The destination could not enable every source. This computer still uses its original board.");
+        ADD(JOIN.said,STR("Data sources were secured with the destination board's own key."));
+    }
     return 1;
 }
 int access_upload(void) {
@@ -309,6 +341,8 @@ void access_finish(void) {
     }
     g_clear_object(&JOIN.http);
     g_free(JOIN.url); g_free(JOIN.token); g_free(JOIN.device); g_free(JOIN.error);
+    OPENSSL_cleanse(JOIN.transfer_key,sizeof JOIN.transfer_key);
+    DEL(JOIN.sealed);
     DEL(JOIN.remote); DEL(JOIN.said);
     memset(&JOIN,0,sizeof JOIN);
 }

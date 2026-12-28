@@ -1,0 +1,25 @@
+namespace localboard
+
+extern service External {
+    fn prepare(code: i32, busy: i32, idle: i32) -> i32 = "external_prepare"
+    fn close() = "external_close"
+    fn icon() = "external_icon"
+}
+
+// Queue only reads from the active view. The C adapter gathers gh results
+// off-thread, then re-enters normal authentication before using the cache.
+fn external_request() -> bool needs { Access, External } {
+    let buf = Vec.filled<u8>(512, 0)
+    let n = Access.path(mut buf)
+    let path = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    let m = Access.method(mut buf)
+    let verb = std.text.from_utf8(buf.slice(0, m)) ?? ""
+    if verb != "GET" { return false }
+    if path == "/api/jobs" { return External.prepare(0, 30, 300) != 0 }
+    if path == "/api/agents" { return External.prepare(1, 120, 120) != 0 }
+    if path.starts_with("/api/links/") && path.ends_with("/icon") && path.split("/").len() == 5 {
+        External.icon()
+        return true
+    }
+    false
+}

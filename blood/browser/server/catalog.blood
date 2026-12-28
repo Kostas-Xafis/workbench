@@ -55,6 +55,7 @@ fn catalog_route(path: str, method: str) needs { Catalog, Host } {
             if parts[2] == "links" { Catalog.links(action); return }
         }
     }
+    if method == "POST" && path == "/api/links/icons/refresh" { Catalog.links(5); return }
     if get && path == "/api/reports" { Catalog.reports(1); return }
     if get && path.starts_with("/r/") && parts.len() == 3 { Catalog.reports(2); return }
     if path.starts_with("/api/reports/") {

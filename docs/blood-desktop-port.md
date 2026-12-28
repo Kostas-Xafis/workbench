@@ -116,7 +116,13 @@ The desktop build extracts schema definitions, access tables, templates and the 
 
 The native routes are a separate implementation of the board rules. The desktop tests exercise disposable databases, loopback peers and simulated providers. They cover device admission and revocation, member visibility, local edits, backup recovery, live updates and a simulated pairing transition. Both PNG and RGBA builds passed the desktop scenarios. A second check compared HTTP status and top-level fields on 24 demo reads. Matching fields alone cannot establish equal behavior for every value, write or error case.
 
-The [standalone limitations](../blood/browser/README.md#which-services-run) matter most for agent-heavy boards. The server refuses unsupported command overrides and capped launches. Autopilot needs local reactivation after a restart. Member access to local controls is more restrictive, queue grouping is simpler and MCP exposes a subset of tools. Uploading encrypted data source credentials requires a subsequent `wb sync sources`. Use a running original server with `--port 4321` for the shared TypeScript behavior.
+### Standalone feature parity
+
+The desktop now implements the shared agent controls, command approvals, queued input, handoffs, spending caps and project autopilot. The [queue](../blood/browser/server/items.blood) uses project-specific term weights and the same grouping thresholds as the shared implementation. Differential fixtures compare its output, nested checks and deadline decisions with shared code on disposable boards. [MCP](../blood/browser/server/mcp.blood) uses schemas generated from the shared server, including 26 ordinary tools, the run-only permission tool, 16 legacy aliases, resources, prompts and subscriptions. All 19 shared MCP tests run against the native transport.
+
+The standalone server reads GitHub Actions and pull requests off the listener thread. A cache combines concurrent reads, and each pending request goes back through access checks. The share process holds the loopback port and checks an expiring grant for one report version. A restart can reuse the same link. A private lock prevents serving the report while the board is offline. The shared cloud API accepts a one-time key to re-encrypt an initial upload's data source credentials.
+
+Provider checks used disposable repositories, synthetic credentials, mock agents and a fake tunnel. They do not establish end-to-end operation with production accounts. See [runtime requirements](../blood/browser/README.md#which-services-run) for optional tools and local permissions. Native summaries and uncommon text normalization can differ from the shared implementation. The measurements below describe the initial worker removal before this feature expansion.
 
 ### Server benchmark after removing the worker
 

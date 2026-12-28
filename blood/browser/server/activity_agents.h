@@ -1,5 +1,4 @@
 static gboolean started;
-static GHashTable *armed;
 static char *fingerprint;
 extern void access_notify(void);
 
@@ -16,11 +15,12 @@ void activity_init(void) {
     SET(welcome,"t",STR("welcome"));
     SET(welcome,"runs",rows_sql("SELECT id,pid,unit,tag,started_at FROM runs WHERE ended_at IS NULL AND instr(tag,?)=1",fingerprint));
     agents_message(welcome);
+    g_autoptr(Json) pending=rows_sql("SELECT id FROM runs WHERE ended_at IS NOT NULL AND queued<>'' AND instr(tag,?)=1",fingerprint);
+    EACH(pending,k) deliver_queued(field(AT(pending,k),"id"));
 }
 void activity_follow(void) { if (started) agents_follow(); }
 void activity_shutdown(void) {
     if (started) agents_stop();
-    g_clear_pointer(&armed,g_hash_table_unref);
     g_clear_pointer(&fingerprint,g_free);
 }
 
@@ -59,16 +59,28 @@ void helper_send(Json *input) {
     if (ok) ok=run_sql("DELETE FROM run_events WHERE run_id=?1 AND n>0 AND n<=("
         "SELECT max(n)-500 FROM run_events WHERE run_id=?1)",id)>=0;
     if (ok && ended && !GET(run,"ended_at")) {
-        const char *description=EQ(field(run,"kind"),"explain") && *field(live,"result")?
-            field(live,"result"):status;
+        const char *item_id=field(run,"item_id");
+        gboolean moved=NUM(GET(run,"moved"))!=0;
         ok=run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Run #'||?||' · '||?)",
-                   field(run,"item_id"),id,description)==1;
+                   item_id,id,moved?"moved to Claude Desktop":status)==1;
+        if (EQ(field(run,"kind"),"explain")) {
+            if (ok && EQ(status,"done") && *field(live,"result"))
+                ok=run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'agent',substr(?,1,12000))",
+                    item_id,field(live,"result"))==1;
+        } else if (ok && !moved) {
+            int reset=run_sql("UPDATE items SET status='todo',updated_at=datetime('now') WHERE id=? AND (status='doing' OR "
+                "(status='waiting' AND NOT EXISTS(SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id"
+                " WHERE l.item_id=items.id AND b.status NOT IN ('done','dropped') AND b.answer='')))",item_id);
+            ok=reset==0 || (reset==1 && run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench',"
+                "'Run #'||?||' left this unfinished. Returned to to-do.')",item_id,id)==1);
+        }
     }
     if (!ok || run_sql("COMMIT")<0) { run_sql("ROLLBACK"); return; }
     if (ended) {
         g_autoptr(Json) ack=OBJ();
         SET(ack,"t",STR("ack")); SET(ack,"id",REF(GET(message,"id")));
         agents_message(ack);
+        deliver_queued(id);
     }
     access_notify();
 }
@@ -94,97 +106,14 @@ void activity_choices(void) {
     respond(200,items_full(id));
 }
 
-static gboolean overrides(Json *i,Json *prefs) {
-    return *field(i,"agent_model") || *field(i,"agent_mode") || *field(i,"agent_effort") ||
-        *field(prefs,"agents.mode") || *field(prefs,"agents.model") || *field(prefs,"agents.effort");
-}
-static void launch_agent(Json *i,const char *land,gboolean automatic) {
-    g_autoptr(Json) prefs=catalog_preferences(), today=usage_today();
-    if (!i || !prefs) { if (automatic) return; BAD("No such item."); }
-    g_autoptr(Json) running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
-    const char *why=refusal(prefs,today,NUM(GET(running,"n")));
-    if (*why) {
-        if (automatic) return;
-        if (!board.demo && json_object_get_boolean(GET(prefs,"agents.on"))) activity_ask(configured(prefs,0));
-        return respond_error(403,why);
-    }
-    if (overrides(i,prefs)) {
-        if (automatic) return;
-        return activity_refuse(501);
-    }
-    const char *item_id=field(i,"id"),*project=field(i,"project");
-    g_autoptr(Json) p=one_sql("SELECT coalesce((SELECT path FROM project_folders WHERE device='' AND project=p.slug),"
-        "p.path) AS path FROM projects p WHERE slug=? AND archived_at IS NULL",project);
-    if (!p || !g_path_is_absolute(field(p,"path"))) {
-        if (automatic) return;
-        BAD("Set the project folder first.");
-    }
-    const char *cmd=configured(prefs,0);
-    g_autofree char *session=g_uuid_string_random();
-    g_autoptr(Json) r=one_sql("INSERT INTO runs(item_id,project,command,session,started_from,kind,started_by) "
-        "SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM runs WHERE item_id=?1 AND ended_at IS NULL)"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id WHERE l.item_id=?1"
-        " AND (b.status NOT IN ('done','dropped') OR b.member_touched<>''))"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.item_id WHERE l.blocker_id=?1"
-        " AND b.member_touched<>'') RETURNING id",
-        item_id,project,cmd,strstr(cmd,"WB_SESSION")?session:"",automatic?"autopilot":"this computer",
-        land?"land":"run",automatic?"board":"kostas");
-    if (!r && automatic) return;
-    if (!r) BAD("This item has a running agent or a dependency that needs attention.");
-    const char *id=field(r,"id");
-    g_autofree char *suffix=g_uuid_string_random(), *tag=g_strdup_printf("%s%s-%.6s",fingerprint,id,suffix);
-    g_autofree char *ref=g_strconcat("wb-",field(i,"ref"),NULL),*message=land?g_strdup(land):prompt(i);
-    g_autoptr(Json) spec=OBJ();
-    Json *vars=OBJ();
-    SET(vars,"WB_RUN",STR(id)); SET(vars,"WB_PROMPT",STR(message)); SET(vars,"WB_SESSION",STR(session));
-    SET(vars,"WB_ITEM",STR(ref)); SET(vars,"WB_TITLE",REF(GET(i,"title"))); SET(vars,"WB_PROJECT",STR(project));
-    SET(vars,"WB_KIND",STR(land?"land":"run"));
-    SET(spec,"vars",vars); SET(spec,"command",STR(cmd)); SET(spec,"tag",STR(tag));
-    SET(spec,"folder",REF(GET(p,"path"))); SET(spec,"id",REF(GET(r,"id")));
-    if (run_sql("UPDATE runs SET tag=? WHERE id=?",tag,id)!=1) {
-        run_sql("UPDATE runs SET status='failed',ended_at=datetime('now') WHERE id=?",id);
-        if (automatic) return;
-        FAIL("Could not prepare the run.");
-    }
-    g_autoptr(GError) error=NULL;
-    g_autoptr(Json) launched=agent_job("run",spec,&error);
-    if (!launched) {
-        run_sql("UPDATE runs SET status='failed',ended_at=datetime('now'),error=? WHERE id=?",
-                error?error->message:"Launch failed.",id);
-        if (automatic) return;
-        BAD(error?error->message:"Launch failed.");
-    }
-    run_sql("UPDATE runs SET pid=?,unit=?,cwd=? WHERE id=?",field(launched,"pid"),field(launched,"unit"),
-        field(launched,"cwd"),id);
-    if (land) run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Merge run #'||?||' started')",item_id,id);
-    if (automatic) { access_notify(); return; }
-    Json *out=OBJ();
-    SET(out,"run",run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE)); SET(out,"item",items_full(item_id));
-    respond(201,out);
-}
-
-void activity_land(Json *i,const char *land) {
-    if (!activity_trusted()) return activity_refuse(403);
-    if (!i) BAD("No such item.");
-    if (*field(i,"member_touched")) return respond_error(403,"Approve this member's changes first.");
-    if (!EQ(field(i,"owner"),"agent") || !EQ(field(i,"status"),land?"done":"todo") || *field(i,"taken_by"))
-        BAD("Start an agent on an open to-do assigned to agents.");
-    Json *choices=GET(board.body,"choices");
-    if (HAS("answer") || HAS("object") || json_object_get_boolean(GET(board.body,"explain")) ||
-        (choices && (!json_object_is_type(choices,json_type_object) || json_object_object_length(choices))))
-        return activity_refuse(501);
-    launch_agent(i,land,FALSE);
-}
-
-void activity_launch(void) {
-    g_autoptr(Json) i=item(VAL("item"));
-    activity_land(i,NULL);
-}
-
+#include "activity_launch.h"
+#include "activity_control.h"
 #include "activity_auto.h"
 #include "activity_branch.h"
 
 void activity_agents(void) {
+    extern void daily_refresh_landing(void);
+    daily_refresh_landing();
     g_autofree char *start=since();
     if (!start) BAD("Invalid time for since.");
     const char *scope=*param("project")?param("project"):"*";
@@ -202,7 +131,7 @@ void activity_agents(void) {
     if (!rows) FAIL("Cannot read agent work.");
     g_autoptr(Json) states=OBJ(),branches=OBJ(),prefs=catalog_preferences(),today=usage_today();
     g_autoptr(Json) running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
-    const char *why=local_read()?refusal(prefs,today,NUM(GET(running,"n"))):inactive;
+    const char *why=(local_read() || phone_controls())?refusal(prefs,today,NUM(GET(running,"n"))):inactive;
     Json *out=OBJ(),*counts=OBJ();
     const char *groups[]={"running","ready","lost","stuck","finished","waits_on_you",NULL};
     for (int k=0;groups[k];k++) SET(out,groups[k],ARR());
@@ -211,7 +140,7 @@ void activity_agents(void) {
         const char *status=field(i,"status"),*branch=field(i,"branch");
         g_autoptr(Json) r=GET(i,"last_run")?run_row(one_sql(RUN_ROWS " WHERE r.id=?",field(i,"last_run")),TRUE):NULL;
         gboolean active=r && !GET(r,"ended_at");
-        gboolean stalled=r && (EQ(field(r,"status"),"failed") || EQ(field(r,"status"),"stopped"));
+        gboolean stalled=r && !NUM(GET(r,"moved")) && (EQ(field(r,"status"),"failed") || EQ(field(r,"status"),"stopped"));
         if (EQ(status,"todo") && !active && !stalled) continue;
         SET(i,"alive",BOOL(active));
         Json *entry=OBJ();
@@ -232,7 +161,9 @@ void activity_agents(void) {
             SET(entry,"run",REF(r)); SET(entry,"reason",STR(stalled?field(r,"status"):"waiting"));
             SET(entry,"why",STR(stalled?"The last run ended early.":"Waiting on another item."));
             SET(entry,"since",REF(GET(i,"updated_at")));
-            SET(entry,"again",json_tokener_parse("{\"kind\":\"run\",\"allowed\":false,\"why\":\"Review this item first.\"}"));
+            Json *again=permitted(*why?why:NUM(GET(i,"waits"))?"Waiting on your answer.":check_target(i,RUN));
+            SET(again,"kind",STR("run"));
+            SET(entry,"again",again);
             if (NUM(GET(i,"waits"))) {
                 SET(entry,"reason",STR("waits-on-you")); SET(entry,"why",STR("Waiting on your answer."));
                 PUSH(GET(out,"waits_on_you"),entry);
@@ -241,7 +172,7 @@ void activity_agents(void) {
     }
     for (int k=0;k<5;k++) SET(counts,groups[k],INT(length(GET(out,groups[k]))));
     SET(out,"project",STR(scope)); SET(out,"since",STR(start)); SET(out,"counts",counts);
-    SET(out,"limits",json_tokener_parse("[\"Pull request status has not been verified.\"]"));
+    external_pulls(out);
     SET(out,"start",permitted(why));
     respond(200,out);
 }

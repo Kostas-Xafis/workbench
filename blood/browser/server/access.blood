@@ -47,6 +47,11 @@ fn on_computer(path: str, read: bool) -> bool {
         || path.starts_with("/api/shares") { return true }
     if path.starts_with("/api/settings/") && path != "/api/settings/defs" { return true }
     if read { return false }
+    if path.starts_with("/api/projects/") && path.split("/").len() == 5 {
+        // Only project-scoped ordering and guarded owner autopilot controls
+        // are available off this computer. The project list stays local.
+        if path.ends_with("/order") || path.ends_with("/report-order") || path.ends_with("/autopilot") { return false }
+    }
     if path.starts_with("/api/reports/") && (path.contains("/share") || path.ends_with("/fetch")) { return true }
     path == "/api/settings" || path == "/api/update/check"
         || path.starts_with("/api/projects") || path.starts_with("/api/orgs")
@@ -56,6 +61,7 @@ fn on_computer(path: str, read: bool) -> bool {
 
 fn permitted(path: str, method: str, identity: i32) -> i32 needs { Access } {
     if path == "" || method == "" { return 400 }
+    if path == "/mcp" && Access.local() == 0 { return 403 }
     if !pair_public(path) && identity == 0 { return 401 }
     let read = method == "GET" || method == "HEAD"
     if !read && method != "POST" && method != "DELETE" && method != "PUT" && method != "PATCH" { return 405 }

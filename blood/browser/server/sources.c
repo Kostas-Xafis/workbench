@@ -85,22 +85,36 @@ static Json *unseal(Json *source) {
     if (!json_object_is_type(obj,json_type_object)) { json_object_put(obj); return NULL; }
     return obj;
 }
-static char *seal_traffic(const char *project,Json *headers) {
-    unsigned char iv[12],key[32];
-    g_autofree char *aad=g_strdup_printf("wb-source:%s/" TRAFFIC,project);
+static char *seal_headers(const char *project,const char *name,Json *headers,const unsigned char *key) {
+    unsigned char iv[12];
+    g_autofree char *aad=g_strdup_printf("wb-source:%s/%s",project,name);
     const char *text=wire(headers);
     g_autofree unsigned char *ct=g_malloc(strlen(text)+32);
     g_autoptr(EVP_CIPHER_CTX) ctx=EVP_CIPHER_CTX_new();
     int n,m;
-    gboolean ok=ctx && RAND_bytes(iv,sizeof iv)==1 && keyfile(key,TRUE) &&
+    gboolean ok=ctx && RAND_bytes(iv,sizeof iv)==1 &&
         EVP_EncryptInit_ex(ctx,EVP_aes_256_gcm(),NULL,key,iv)==1 &&
         EVP_EncryptUpdate(ctx,NULL,&n,(unsigned char*)aad,strlen(aad))==1 &&
         EVP_EncryptUpdate(ctx,ct,&n,(unsigned char*)text,strlen(text))==1 && EVP_EncryptFinal_ex(ctx,ct+n,&m)==1 &&
         EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,16,ct+n+m)==1;
-    OPENSSL_cleanse(key,sizeof key);
     if (!ok) return NULL;
     g_autofree char *a=g_base64_encode(iv,12),*b=g_base64_encode(ct,n+m+16);
     return g_strconcat("v1.",a,".",b,NULL);
+}
+
+static char *seal_traffic(const char *project,Json *headers) {
+    unsigned char key[32];
+    char *result=keyfile(key,TRUE)?seal_headers(project,TRAFFIC,headers,key):NULL;
+    OPENSSL_cleanse(key,sizeof key);
+    return result;
+}
+
+// Encrypt only the rows being transferred under an ephemeral upload key.
+// The existing reseal endpoint accepts this key. The machine key stays local.
+char *source_for_upload(Json *source,const unsigned char *key) {
+    g_autoptr(Json) headers=unseal(source);
+    if (!headers) return NULL;
+    return seal_headers(field(source,"project"),field(source,"name"),headers,key);
 }
 
 static void append_query(GString *url,gboolean *has,const char *k,Json *v) {

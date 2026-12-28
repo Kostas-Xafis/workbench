@@ -6,6 +6,7 @@ import { UI } from "../../../src/ui";
 import { hashOf, versionedPage } from "../../../src/fresh";
 import { boardRoutes, type BoardHost } from "../../../src/routes";
 import { settingDefs, AGENT_MODELS, AGENT_EFFORTS, AGENT_MODES, AGENT_KINDS, SHARE_HOURS, SETUP_STEPS } from "../../../src/settings";
+import { installGuides } from "../../../src/share";
 import { PRESETS } from "../../../src/presets";
 import { integratePrompt, RULES_VERSION } from "../../../src/integrate";
 import { REPORT_CSP, withBridge } from "../../../src/reports";
@@ -52,7 +53,7 @@ if(bridge.length!==2) throw Error("Unexpected report template");
 const markup=readFileSync("../../../src/share.ts","utf8").split("function wrapper(")[1].split("`")[1];
 const wrapper=markup.replaceAll("${esc(title)}","@title@").replaceAll("${esc(project)}","@project@").replaceAll("${version}","@version@");
 if(!wrapper.includes("@title@") || wrapper.includes("${")) throw Error("Unexpected report share template");
-const literals={rules_prompt:integratePrompt(),rules_version:String(RULES_VERSION),share_template:wrapper,app_version:version,settings_json:JSON.stringify(defs),choices_json:JSON.stringify(choices),
+const literals={share_install:JSON.stringify(installGuides()),rules_prompt:integratePrompt(),rules_version:String(RULES_VERSION),share_template:wrapper,app_version:version,settings_json:JSON.stringify(defs),choices_json:JSON.stringify(choices),
     presets_json:JSON.stringify(presets),report_csp:REPORT_CSP,bridge_start:bridge[0],bridge_end:bridge[1]};
 await Bun.write(Bun.argv[2],Object.entries(literals).map(([k,v])=>
     (k==="app_version"?"":"static ")+"const char *"+k+"="+JSON.stringify(v)+";").join("\n")+
