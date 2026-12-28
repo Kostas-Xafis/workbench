@@ -482,6 +482,9 @@ describe("what a run couldn't do, and where it shows", () => {
 	test("Open in Claude Desktop: the resume link, once the run has ended, on this computer only", async () => {
 		const opened: string[] = [];
 		const open = desktop.open;
+		// runsInfo asks for today's costs. Fake sessions have no local usage logs.
+		const realCosts = costs.of;
+		costs.of = async () => new Map();
 		desktop.open = (url) => void opened.push(url);
 		try {
 			set({ "agents.command": cmd("FAKE_SLEEP=1") });
@@ -496,6 +499,7 @@ describe("what a run couldn't do, and where it shows", () => {
 			expect(() => openInDesktop(db, r.id)).toThrow("cloud board");
 			expect((await runsInfo(db, here)).desktop).toBe(false);
 		} finally {
+			costs.of = realCosts;
 			desktop.open = open;
 			desktop.here = true;
 		}

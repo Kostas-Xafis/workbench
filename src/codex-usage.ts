@@ -22,11 +22,11 @@ export class CodexUsage {
 	private model = "";
 	private previous: Counts = {};
 
-	read(line: string, msgs: Map<string, Msg>, branches: Map<string, string>) {
+	read(line: string | Buffer, msgs: Map<string, Msg>, branches: Map<string, string>) {
 		// Skip large tool results and messages without parsing their contents.
 		if (!line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"session_meta"')) return;
 		let d;
-		try { d = JSON.parse(line); } catch { return; }
+		try { d = JSON.parse(line.toString()); } catch { return; }
 		const p = d?.payload;
 		if (!p) return;
 		if (d.type === "session_meta") {

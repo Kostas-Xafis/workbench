@@ -6,7 +6,7 @@
  * Files are append-only, so each one is read from where the last look stopped; a file that shrank is read again.
  * The page gets hourly rows (hour × model × project × session × app × subagent) and slices them itself.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, promises as fs, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CodexUsage } from "./codex-usage";
@@ -75,73 +75,78 @@ function walk(dir: string, out: string[]) {
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-function readLines(st: FileState, text: string, sidechainFile: boolean, index: boolean) {
-	let start = 0;
-	while (start < text.length) {
-		let end = text.indexOf("\n", start);
-		if (end < 0) end = text.length;
-		const line = text.slice(start, end);
-		start = end + 1;
-		if (st.codex) {
-			st.codex.read(line, st.msgs, st.branches);
-			continue;
-		}
-		if (index) {
-			try {
-				const { id, thread_name } = JSON.parse(line);
-				if (typeof id === "string" && typeof thread_name === "string" && thread_name.trim()) st.titles.set(id, thread_name.trim());
-			} catch {}
-			continue;
-		}
-		if (line.includes('"usage"') && line.includes('"type":"assistant"')) {
-			let d;
-			try {
-				d = JSON.parse(line);
-			} catch {
-				continue;
-			}
-			const m = d.message;
-			const u = m?.usage;
-			if (!u || !m.model || m.model === "<synthetic>") continue;
-			const key = m.id ?? d.requestId ?? d.uuid;
-			if (!key) continue;
-			const cc = u.cache_creation;
-			const write = num(u.cache_creation_input_tokens);
-			const w1h = cc ? num(cc.ephemeral_1h_input_tokens) : 0;
-			const w5m = cc ? num(cc.ephemeral_5m_input_tokens) : write;
-			const msg: Msg = [
-				Date.parse(d.timestamp) || 0,
-				m.model,
-				d.cwd ?? "",
-				d.sessionId ?? "",
-				d.entrypoint ?? "unknown",
-				d.isSidechain || sidechainFile ? 1 : 0,
-				num(u.input_tokens),
-				w5m + Math.max(0, write - w5m - w1h),
-				w1h,
-				num(u.cache_read_input_tokens),
-				num(u.output_tokens),
-				u.speed === "fast" ? 1 : 0,
-			];
-			const prev = st.msgs.get(key);
-			// A response's lines repeat its usage; the last one has the final output count.
-			if (!prev || msg[10] >= prev[10]) st.msgs.set(key, msg);
-		} else if (line.startsWith('{"type":"custom-title"') || line.startsWith('{"type":"ai-title"')) {
-			try {
-				const d = JSON.parse(line);
-				const t = d.customTitle ?? d.aiTitle ?? d.title;
-				if (d.sessionId && typeof t === "string" && t.trim()) st.titles.set(d.sessionId, t.trim());
-			} catch {}
-		}
-		if (line.includes('"gitBranch":"')) {
-			const b = /"gitBranch":"([^"]*)"/.exec(line)?.[1];
-			const s = /"sessionId":"([^"]+)"/.exec(line)?.[1];
-			if (b && s && b !== "HEAD" && st.branches.get(s) !== b) {
-				// Regex captures can keep the entire decoded transcript chunk alive. Own only the two short strings.
-				st.branches.set(Buffer.from(s).toString(), Buffer.from(b).toString());
-			}
-		}
+// Extract just the two branch fields from records such as tool results. Decoding the entire
+// record would also convert potentially megabytes of unrelated text to a JavaScript string.
+function field(line: string | Buffer, marker: string) {
+	const pos = line.indexOf(marker);
+	if (pos < 0) return;
+	const from = pos + marker.length;
+	const end = line.indexOf('"', from);
+	if (end <= from) return;
+	// Copy captures from a native scanner string, too. A slice could pin the entire record.
+	return typeof line === "string" ? Buffer.from(line.slice(from, end)).toString() : line.toString("utf8", from, end);
+}
+
+function startsWith(line: string | Buffer, prefix: string) {
+	return typeof line === "string" ? line.startsWith(prefix) : line.subarray(0, prefix.length).toString() === prefix;
+}
+
+function readLine(st: FileState, line: string | Buffer, sidechainFile: boolean, index: boolean) {
+	if (st.codex) {
+		st.codex.read(line, st.msgs, st.branches);
+		return;
 	}
+	if (index) {
+		try {
+			const { id, thread_name } = JSON.parse(line.toString());
+			if (typeof id === "string" && typeof thread_name === "string" && thread_name.trim()) st.titles.set(id, thread_name.trim());
+		} catch {}
+		return;
+	}
+	if (line.includes('"usage"') && line.includes('"type":"assistant"')) {
+		let d;
+		try {
+			d = JSON.parse(line.toString());
+		} catch {
+			return;
+		}
+		const m = d.message;
+		const u = m?.usage;
+		if (!u || !m.model || m.model === "<synthetic>") return;
+		const key = m.id ?? d.requestId ?? d.uuid;
+		if (!key) return;
+		const cc = u.cache_creation;
+		const write = num(u.cache_creation_input_tokens);
+		const w1h = cc ? num(cc.ephemeral_1h_input_tokens) : 0;
+		const w5m = cc ? num(cc.ephemeral_5m_input_tokens) : write;
+		const msg: Msg = [
+			Date.parse(d.timestamp) || 0,
+			m.model,
+			d.cwd ?? "",
+			d.sessionId ?? "",
+			d.entrypoint ?? "unknown",
+			d.isSidechain || sidechainFile ? 1 : 0,
+			num(u.input_tokens),
+			w5m + Math.max(0, write - w5m - w1h),
+			w1h,
+			num(u.cache_read_input_tokens),
+			num(u.output_tokens),
+			u.speed === "fast" ? 1 : 0,
+		];
+		const prev = st.msgs.get(key);
+		// A response's lines repeat its usage; the last one has the final output count.
+		if (!prev || msg[10] >= prev[10]) st.msgs.set(key, msg);
+	} else if (startsWith(line, '{"type":"custom-title"') || startsWith(line, '{"type":"ai-title"')) {
+		try {
+			const d = JSON.parse(line.toString());
+			const t = d.customTitle ?? d.aiTitle ?? d.title;
+			if (d.sessionId && typeof t === "string" && t.trim()) st.titles.set(d.sessionId, t.trim());
+		} catch {}
+	}
+	const b = field(line, '"gitBranch":"');
+	if (!b || b === "HEAD") return;
+	const s = field(line, '"sessionId":"');
+	if (s && st.branches.get(s) !== b) st.branches.set(s, b);
 }
 
 function emptyState(kind: Segment["kind"]): FileState {
@@ -151,9 +156,9 @@ function emptyState(kind: Segment["kind"]): FileState {
 	};
 }
 
-async function readLocal({ path, size }: Segment, st: FileState) {
+async function readLocal({ path, size }: Segment, st: FileState, buffer: Buffer) {
 	try {
-		st.offset += await readFrom(path, st, size);
+		st.offset += await readFrom(path, st, size, buffer);
 		st.size = size;
 	} catch (e) {
 		// A session may move to the archive between the directory scan and the read.
@@ -176,11 +181,13 @@ async function scan() {
 	let helper = process.env.WB_USAGE_HELPER;
 	let batch: Segment[] = [];
 	let bytes = 0;
+	let buffer: Buffer | undefined;
+	const scratch = () => buffer ??= Buffer.allocUnsafe(256 * 1024);
 	async function flush() {
 		if (!batch.length) return;
 		const staged = batch.map(({ kind }) => emptyState(kind));
 		const offsets = await readUsageBatch(helper!, batch, (i, line) => {
-			readLines(staged[i], line, batch[i].path.includes("/subagents/"), batch[i].kind === "index");
+			readLine(staged[i], line, batch[i].path.includes("/subagents/"), batch[i].kind === "index");
 		});
 		if (!offsets) {
 			helper = undefined;
@@ -191,7 +198,7 @@ async function scan() {
 				staged[i].offset = offsets[i];
 				staged[i].size = segment.size;
 				files.set(segment.path, staged[i]);
-			} else await readLocal(segment, files.get(segment.path)!);
+			} else await readLocal(segment, files.get(segment.path)!, scratch());
 		}
 		batch = [];
 		bytes = 0;
@@ -215,39 +222,46 @@ async function scan() {
 			batch.push(segment);
 			bytes += size;
 			if (batch.length >= 256 || bytes >= 256 * 1024 * 1024) await flush();
-		} else await readLocal(segment, st);
+		} else await readLocal(segment, st, scratch());
 	}
 	await flush();
 	lastScan = Date.now();
 }
 
 /**
- * Reads a file from where the last look stopped, in the stream's chunks: transcripts run to hundreds of MB, and
- * reading one whole kept gigabytes in the board's memory. Only full lines are read (the app may be halfway
- * through writing the next one); returns how many bytes that was.
+ * Scan only complete records, reusing one buffer across all files. Only a record longer
+ * than the buffer needs a larger allocation. A partial last line is reread on append.
  */
-async function readFrom(path: string, st: FileState, size: number) {
+async function readFrom(path: string, st: FileState, size: number, scratch: Buffer) {
 	const side = path.includes("/subagents/");
-	const decoder = new TextDecoder();
-	let pending: Uint8Array[] = [];
-	let done = 0;
-	let pendingBytes = 0;
-	for await (const chunk of Bun.file(path).slice(st.offset, size).stream()) {
-		const nl = chunk.lastIndexOf(10);
-		if (nl < 0) {
-			pending.push(chunk);
-			pendingBytes += chunk.length;
-			continue;
+	const file = await fs.open(path, "r");
+	let buf = scratch;
+	let pos = st.offset, carry = 0;
+	try {
+		while (pos < size) {
+			if (carry === buf.length) {
+				const bigger = Buffer.allocUnsafe(Math.min(buf.length * 2, carry + size - pos));
+				buf.copy(bigger);
+				buf = bigger;
+			}
+			const { bytesRead } = await file.read(buf, carry, Math.min(buf.length - carry, size - pos), pos);
+			if (!bytesRead) break;
+			pos += bytesRead;
+			const end = carry + bytesRead;
+			const chunk = buf.subarray(0, end);
+			let start = 0;
+			for (let nl = chunk.indexOf(10, carry); nl >= 0; nl = chunk.indexOf(10, start)) {
+				if (nl > start) readLine(st, chunk.subarray(start, nl), side, path === CODEX_INDEX);
+				start = nl + 1;
+			}
+			carry = end - start;
+			if (carry <= scratch.length) buf = scratch;
+			if (carry && start) chunk.copy(buf, 0, start);
 		}
-		const head = chunk.subarray(0, nl);
-		const block = pending.length ? Buffer.concat([...pending, head]) : head;
-		readLines(st, decoder.decode(block), side, path === CODEX_INDEX);
-		done += pendingBytes + nl + 1;
-		const rest = chunk.subarray(nl + 1);
-		pending = rest.length ? [rest.slice()] : [];
-		pendingBytes = rest.length;
+		return pos - carry - st.offset;
+	} finally {
+		await file.close();
 	}
-	return done;
 }
 
 /** Read new transcript lines, at most every few seconds; callers share a scan that is already running. */

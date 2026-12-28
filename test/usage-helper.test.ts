@@ -86,6 +86,43 @@ exit 1`);
 	expect(result.warnings).not.toContain("private diagnostic");
 });
 
+test("usage preserves byte boundaries, partial records and truncation with a reused buffer", async () => {
+	const dir = mkdtempSync(join(root, "chunks-"));
+	mkdirSync(join(dir, "projects"));
+	const log = join(dir, "projects", "test.jsonl");
+	const block = 256 * 1024;
+	const meta = (data: string) => JSON.stringify({ data, gitBranch: "δοκιμή", sessionId: "chat" });
+	// The first multibyte character crosses the read boundary. The next record
+	// spans several buffers, and the final one must wait for its newline.
+	const pad = block - 1 - meta("").indexOf("δ");
+	const title = JSON.stringify({ type: "custom-title", customTitle: "Ομάδα", sessionId: "chat" });
+	writeFileSync(log, meta("x".repeat(pad)) + "\r\n" + chat("chat", "HEAD", 3) + "\n" +
+		JSON.stringify({ data: "y".repeat(block * 4) }) + "\n" + title + "\n" + chat("pending", "late", 7));
+	const proc = Bun.spawn([process.execPath, "-e", `
+		import { appendFileSync, writeFileSync } from "node:fs";
+		import { usageData, refreshUsage } from "./src/usage";
+		const path = process.env.TEST_LOG;
+		const read = async () => {
+			await refreshUsage(true);
+			const d = await usageData([]);
+			console.log(JSON.stringify([d.sessions.map(s => [s.id, s.title, s.branch]), d.rows.map(r => r[11])]));
+		};
+		await read();
+		appendFileSync(path, "\\n");
+		await read();
+		writeFileSync(path, "");
+		await read();
+	`], {
+		cwd: join(import.meta.dir, ".."),
+		env: { ...process.env, CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir, WB_USAGE_HELPER: "", TEST_LOG: log },
+		stdout: "pipe",
+	});
+	const result = (await new Response(proc.stdout).text()).trim().split("\n").map((row) => JSON.parse(row));
+	expect(await proc.exited).toBe(0);
+	const first = ["chat", "Ομάδα", "δοκιμή"];
+	expect(result).toEqual([[[first], [3]], [[first, ["pending", "", "late"]], [3, 7]], [[], []]]);
+});
+
 test.skipIf(!process.env.WB_USAGE_HELPER)("native scanner matches the built-in reader on mixed usage records", async () => {
 	const result = await scan(process.env.WB_USAGE_HELPER);
 	expect(result.warnings).toBe("");
