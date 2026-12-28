@@ -149,7 +149,8 @@ jobs:
 
   deploy:
     name: Deploy the cloud board
-    if: needs.build.outputs.prerelease == 'false'
+    # 0.8.2 ships desktop downloads only. Keep the existing cloud board in place on reruns too.
+    if: needs.build.outputs.prerelease == 'false' && needs.build.outputs.version != '0.8.2'
     needs: [build, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
