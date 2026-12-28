@@ -1,0 +1,12 @@
+Package {
+    name: "localboard"
+    entry: "localboard.main"
+    ffi: Ffi {
+        symbols: ["fixture_*", "db_*"]
+        linux: Link {
+            c_sources: ["storage.c", "test_storage.c"]
+            c_flags: ["-std=gnu17"]
+            libs: ["json-c", "sqlite3", "glib-2.0"]
+        }
+    }
+}

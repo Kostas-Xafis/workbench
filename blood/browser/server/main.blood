@@ -1,0 +1,114 @@
+namespace localboard
+
+// Only this process can listen on the board port and access SQLite.
+// The private shared route worker exchanges requests on one pipe and
+// issues synchronous statements against the same connection on another.
+extern service Host {
+    fn image(width: i32, height: i32, quality: i32) -> i32 = "http_image"
+    fn open(mode: i32) -> i32 = "local_open"
+    fn current() -> i32 = "local_current"
+    fn next() -> i32 = "local_next"
+    fn query() = "local_query"
+    fn respond() = "local_respond"
+    fn ready() = "local_ready"
+    fn maintain(job: std.ffi.CStr) = "local_maintain"
+    fn now() -> i64 = "local_now"
+    fn close() = "local_close"
+}
+
+fn mode(args: Vec<str>) -> i32 {
+    if args.len() == 1 && args[0] == "--demo" { return 1 }
+    if args.len() == 1 && args[0] == "--server" { return 2 }
+    if args.len() == 2 && args[0] == "--server" && args[1] == "--lan" { return 3 }
+    0
+}
+
+struct Schedule {
+    backup: i64 = 0
+    landing: i64 = 60
+    days: i64 = 10
+    trackers: i64 = 5
+    asks: i64 = 0
+    agents: i64 = 0
+}
+
+// Report a single due event after waking from sleep. Do not replay missed
+// ticks. Backup precedes retention and other automatic writes at startup.
+fn service(mut s: Schedule, elapsed: i64) needs { Host } {
+    if elapsed >= s.backup {
+        Host.maintain(c"backup")
+        s.backup = elapsed + 3600
+    }
+    if elapsed >= s.landing {
+        Host.maintain(c"landing")
+        s.landing = elapsed + 3600
+    }
+    if elapsed >= s.days {
+        Host.maintain(c"days")
+        s.days = elapsed + 1800
+    }
+    if elapsed >= s.trackers {
+        Host.maintain(c"trackers")
+        s.trackers = elapsed + 30
+    }
+    if elapsed >= s.asks {
+        Host.maintain(c"asks")
+        s.asks = elapsed + 60
+    }
+    if elapsed >= s.agents {
+        Host.maintain(c"agents")
+        s.agents = elapsed + 2
+    }
+}
+
+fn run(selected: i32) -> u8 needs { Host, Store } {
+    defer Host.close()
+    if Host.open(selected) == 0 { return 1 }
+    let started: i64 = -1
+    let jobs = Schedule {}
+    let op = Vec.filled<u8>(32, 0)
+    while true {
+        let event = Host.next()
+        if event == 0 { return 0 }
+        if event < 0 { return 1 }
+        // A board moved to the cloud must stop accepting local work. Leave
+        // uncommitted changes for SQLite to roll back when closing.
+        // Let the final pairing response drain. Further queries and maintenance
+        // are blocked immediately, even during the handover.
+        if event != 2 && Host.current() == 0 { return 75 }
+        match event {
+            1 => { statement(mut op); Host.query() }
+            2 => {
+                if started < 0 { return 1 }
+                Host.respond()
+            }
+            3 => {
+                if started >= 0 { return 1 }
+                started = Host.now()
+                service(mut jobs, 0)
+                Host.ready()
+            }
+            4 => {
+                if started >= 0 { service(mut jobs, Host.now() - started) }
+            }
+            _ => { return 1 }
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 4 && args[0] == "--image" {
+        let w = std.num.parse_i32(args[1]) ?? 0
+        let h = std.num.parse_i32(args[2]) ?? 0
+        let q = std.num.parse_i32(args[3]) ?? 0
+        provide { Host } { return Host.image(w, h, q).to_u8() }
+    }
+    let selected = mode(args)
+    if selected == 0 {
+        std.sys.Stdio.eprintln("Use --demo or --server [--lan].")
+        return 2
+    }
+    provide { Host, Store } { run(selected) }
+}

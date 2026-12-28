@@ -10,8 +10,8 @@ mkdir -p "$out"
 export WB_BROWSER_DIST="$(cd "$out" && pwd)"
 out=$WB_BROWSER_DIST
 command -v blood >/dev/null || { echo "Install Blood 0.0.24 and add it to PATH." >&2; exit 1; }
-pkg-config --exists gtk+-3.0 json-c libsoup-3.0 openssl || {
-    echo 'Install the development files for GTK 3, json-c, libsoup 3 and OpenSSL.' >&2
+pkg-config --exists gtk+-3.0 json-c libsoup-3.0 openssl "sqlite3 >= 3.38" || {
+    echo 'Install the development files for GTK 3, json-c, libsoup 3, OpenSSL and SQLite.' >&2
     exit 1
 }
 (
@@ -49,6 +49,5 @@ if [ -n "${WB_FRAME_ENGINE:-}" ]; then
 fi
 sh blood/browser/gateway/build.sh "$out"
 sh blood/browser/helper/build.sh "$out"
-bun build --compile --minify scripts/browser-local.ts --outfile "$out/local-server.new"
-mv "$out/local-server.new" "$out/local-server"
+sh blood/browser/server/build.sh "$out"
 bun scripts/browser-release.ts

@@ -2,7 +2,7 @@
 
 The goal is a Linux desktop that can run the same Workbench board as the installed client with less idle CPU and memory. The web interface, its API and the cloud deployment stay shared. A second implementation of every screen would make each new board feature a separate port.
 
-Milestones 1 and 2 are implemented for the experimental Linux build. The paired desktop has a native execution path. The standalone server still embeds Bun. The [direct frame path](blood-framebuffer.md) is available in an opt-in engine build.
+The experimental Linux build now includes a Blood host, paired services and standalone SQLite server. The local server retains a private JavaScript worker for the shared board logic. General distribution remains gated by the checks below. The [direct frame path](blood-framebuffer.md) is available in an opt-in engine build.
 
 ## Milestone 1 · A compiled desktop host
 
@@ -56,7 +56,7 @@ See [build and runtime requirements](../blood/browser/README.md). The compiled p
 
 The paired package now starts two Blood executables. The [gateway](../blood/browser/gateway/main.blood) decides which requests can reach the board, monitors pairing and controls local server ownership. The [helper](../blood/browser/helper/main.blood) routes all 15 job types, schedules project refresh and run monitoring, maintains the connection and falls back to HTTP long polling. The [Blood scanner](../blood/usage/main.blood) processes incremental transcript ranges. Substantial C code implements the native bindings and job logic, including libsoup transport, accounting, Git and GitHub queries, project discovery, permissions, trackers and agent supervision.
 
-Build-time generators use the existing route list and model rates. The previous TypeScript gateway supplies a test reference. When this desktop owns the helper, paired operation starts neither Bun nor a local SQLite server. A pre-existing helper keeps running if another desktop owns it. The [standalone entry point](../scripts/browser-local.ts) still embeds Bun for demos, unpaired boards and transitions back to local mode. The larger signed manifest covers all six executables. Upgrade from a previous fixed-file package by installing the complete directory side by side.
+Build-time generators use the existing route list and model rates. The previous TypeScript gateway supplies a test reference. When this desktop owns the helper, paired operation starts neither Bun nor a local SQLite server. A pre-existing helper keeps running if another desktop owns it. At this milestone the standalone entry point still embedded Bun for demos, unpaired boards and transitions back to local mode. That signed manifest covered six executables. Upgrade from a previous fixed-file package by installing the complete directory side by side.
 
 ### Paired service measurements
 
@@ -76,3 +76,32 @@ The CPU counters resolve only 10 ms. These samples cannot establish a lasting CP
 The packaged gateway passed the original HTTP and WebSocket contract plus native tests for profile identity, generated routes, large binary transfers, server ownership and pairing changes. Disposable profiles exercised the real gateway and helper together, including Unicode, reconnects, HTTP fallback, unpairing, repository queries, landing detection and incremental cost totals compared with the TypeScript reader. Mock programs exercised command decisions, tracker filters, typed messages, run adoption, stopping and acknowledgements. The GTK suite exercised both browser builds with a simulated paired board.
 
 These runs leave real provider credentials, live agents, a long Wayland session and the user's full usage history untested. External commands depend on local tools and permissions. Explicit project logos must resolve under the project directory. A fallback transcript reader skips individual lines over 64 MiB if the fast scanner rejects a file. The patch for direct frames is optional and PNG stays enabled by default.
+
+## Milestone 3 results
+
+The desktop now ships a compiled [Blood server](../blood/browser/server/main.blood) for the disposable demo and unpaired local boards. It owns the listener, live connections, maintenance schedule and database handles. The [storage module](../blood/browser/server/storage.blood) selects and steps statements, drains writes that return rows and controls schema upgrades. C bindings implement libsoup, GLib, SQLite and the private channels between processes. The gateway still reuses an existing server when possible. A paired desktop runs neither the standalone server nor its worker.
+
+The package no longer embeds Bun. To preserve the board's behavior without duplicating every rule, [a private Node 24 worker](../blood/browser/server/worker.ts) runs the existing shared routes, access checks, schema definitions and jobs. The build bundles these and the web assets from the checkout. The worker sends synchronous, parameterized database operations to Blood over an inherited socket. This adds a process and a round trip per query. It also leaves much of the application in TypeScript. The desktop build does not change the web server, cloud worker, board schema or Tauri app.
+
+### SQLite compatibility and recovery
+
+The native server selects one absolute database path and refuses an existing pairing marker or unrecognized database. On an existing board a schema change under a writer lock triggers a backup from a second connection. This captures the last committed rows, including WAL changes. The server verifies the copy before committing. If the upgrade or backup fails, it rolls back. The [recovery instructions](../blood/browser/README.md#local-upgrades-and-recovery) cover using the prior executable with a separate restored database.
+
+Seven existing suites ran 96 tests through the native SQL adapter. The fixtures included a board created with the original driver and an older schema, an interrupted transaction, a failed migration, a failed recovery copy, binary attachments and a backup reopened with the original driver. Packaged tests exercised a concurrent writer, WebSocket notifications, restart, streaming exports, mobile access and revocation, and a simulated sync handover. All 80 web assets matched the existing UI files. The expanded signed update manifest covers all seven executables, the board bundle, Node license and desktop resources. A disposable key verified a complete test manifest. Local development packages use manual updates.
+
+### Standalone service measurements
+
+The [Linux benchmark](../blood/browser/server/benchmark.py) alternated the previous embedded Bun server and the new package, using three fresh two-item demos per package. The figures below are medians across runs. Memory includes the service process and its children. Each run waited one second after the first successful ping and sampled proportional set size (PSS) six times at half-second intervals. Each read used the same loopback HTTP connection and included decoding one item in Python.
+
+| Measurement | Previous standalone | Blood server and Node worker |
+| --- | ---: | ---: |
+| Launch to first ping | 54 ms | 158 ms |
+| Idle PSS | 48.5 MiB | 64.4 MiB |
+| Idle CPU time in three seconds, range | 0–10 ms | 0 ms recorded |
+| CPU time for 100 reads | 20 ms | 120 ms |
+| Median item read | 0.22 ms | 0.82 ms |
+| 90th percentile item read | 0.27 ms | 1.26 ms |
+
+The new standalone path costs about 16 MiB more at idle and uses more CPU during reads. Idle sampling has only 10 ms resolution. These measurements exclude the renderer, paired services and real board history. They cannot establish a change in key-to-screen latency or long-session idle cost. Reproduce with `python3 blood/browser/server/benchmark.py /path/to/previous /path/to/current`.
+
+Both PNG and direct RGBA desktop tests saved a local answer, received paired updates and returned to a separate local database after unpairing. The standalone listener limits uploads to 32 MiB per request and 40 MiB in aggregate. The desktop remains experimental. Disposable X11 tests and a temporary signing key do not establish production upgrade safety, accessibility coverage, sustained Wayland performance or compatibility with every board size.

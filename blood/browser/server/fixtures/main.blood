@@ -1,0 +1,24 @@
+namespace localboard
+
+extern service Fixture {
+    fn open(path: [u8], shared: i32) = "fixture_open"
+    fn next() -> i32 = "fixture_next"
+    fn reply() = "fixture_reply"
+    fn close() -> i32 = "fixture_close"
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    provide { Fixture, Store } {
+        if args.len() == 1 { Fixture.open(std.bytes.of_str(args[0]).view_of(), 0) }
+        else if args.len() == 2 && args[0] == "--fixture" {
+            Fixture.open(std.bytes.of_str(args[1]).view_of(), 1)
+        } else { return 2 }
+        let buf = Vec.filled<u8>(32, 0)
+        while Fixture.next() == 1 {
+            statement(mut buf)
+            Fixture.reply()
+        }
+        Fixture.close().to_u8()
+    }
+}

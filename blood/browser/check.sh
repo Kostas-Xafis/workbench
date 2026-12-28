@@ -7,6 +7,12 @@ bun test test/browser-gateway.test.ts
 sh blood/browser/gateway/test.sh "$WB_BROWSER_DIST"
 sh blood/browser/helper/build.sh "$WB_BROWSER_DIST" --test
 bun test ./blood/browser/helper/helper.test.ts
+sh blood/browser/server/build.sh "$WB_BROWSER_DIST" --test
+sh blood/browser/server/test-storage.sh
+sh blood/browser/server/test-http.sh
+sh blood/browser/server/test-media.sh "$WB_BROWSER_DIST"
+sh blood/browser/server/test-worker.sh "$WB_BROWSER_DIST"
+bun test ./blood/browser/server/server.test.ts
 /usr/bin/python3 -B blood/browser/test_bridge.py
 
 tmp=$(mktemp -d)

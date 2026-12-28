@@ -1,0 +1,101 @@
+namespace localboard
+
+// One synchronous statement at a time. The native boundary owns SQLite
+// handles and row buffers. Operation selection, row consumption and the
+// decision to commit a schema change belong to the desktop.
+extern service Store {
+    fn operation(mut name: [u8]) -> u64 = "db_operation"
+    fn open() = "db_open"
+    fn select() -> i32 = "db_select"
+    fn close() = "db_close"
+    fn exec() = "db_exec"
+    fn prepare() -> i32 = "db_prepare"
+    fn step() -> i32 = "db_step"
+    fn readonly() -> i32 = "db_readonly"
+    fn row(values: i32, single: i32) = "db_row"
+    fn list() = "db_list"
+    fn changes() = "db_changes"
+    fn fail(message: std.ffi.CStr) = "db_fail"
+    fn control(sql: std.ffi.CStr) -> i32 = "db_control"
+    fn version() -> i64 = "db_version"
+    fn previous() -> i64 = "db_previous"
+    fn remember(version: i64) = "db_remember"
+    fn backup() -> i32 = "db_backup"
+}
+
+fn requires_copy(before: i64, after: i64) -> bool {
+    before >= 0 && before != after
+}
+
+fn start_migration() needs { Store } {
+    if Store.control(c"BEGIN IMMEDIATE") == 0 { return }
+    // -1 is an empty database. A negative value below -1 indicates an
+    // unreadable schema. The writer lock spans the shared migrations.
+    let before = Store.version()
+    if before < -1 {
+        Store.control(c"ROLLBACK")
+        return
+    }
+    Store.remember(before)
+}
+
+fn apply_migration() needs { Store } {
+    let before = Store.previous()
+    if before < -1 {
+        Store.fail(c"No active migration.")
+        return
+    }
+    let after = Store.version()
+    let ok = after >= -1
+    if ok && requires_copy(before, after) {
+        // Read the committed state from a second connection before the
+        // new schema becomes visible. A failed backup cancels the upgrade.
+        ok = Store.backup() == 1
+    }
+    if !ok || Store.control(c"COMMIT") == 0 {
+        Store.control(c"ROLLBACK")
+    }
+    Store.remember(-2)
+}
+
+fn rows(kind: str) needs { Store } {
+    if Store.prepare() == 0 { return }
+    let first = kind == "get"
+    let write = kind == "run"
+    if !first && !write { Store.list() }
+    let fetched = false
+    while true {
+        let rc = Store.step()
+        if rc < 0 { return }
+        if rc == 0 { break }
+        if first {
+            if !fetched { Store.row(0, 1) }
+            fetched = true
+            // A write with RETURNING must finish even when the caller
+            // requested a single row. Late constraint errors still count.
+            if Store.readonly() == 1 { break }
+        } else if !write {
+            if kind == "values" { Store.row(1, 0) }
+            else { Store.row(0, 0) }
+        }
+    }
+    if write { Store.changes() }
+}
+
+fn statement(mut buf: Vec<u8>) needs { Store } {
+    let n = Store.operation(mut buf)
+    let op = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    if op == "open" { Store.open(); return }
+    if Store.select() == 0 { return }
+    match op {
+        "close" => Store.close()
+        "beginMigration" => start_migration()
+        "applyMigration" => apply_migration()
+        "exec" => Store.exec()
+        "get" => rows(op)
+        "all" => rows(op)
+        "values" => rows(op)
+        "run" => rows(op)
+        _ => Store.fail(c"Unknown database operation.")
+    }
+}

@@ -1,0 +1,27 @@
+namespace localboard
+
+test "LAN is explicit and unavailable in demo mode" {
+    let args = Vec.new<str>()
+    assert mode(args) == 0
+    args.push("--demo")
+    assert mode(args) == 1
+    args.push("--lan")
+    assert mode(args) == 0
+}
+
+test "unknown server arguments are rejected" {
+    let args = Vec.new<str>()
+    args.push("--server")
+    assert mode(args) == 2
+    args.push("--lan")
+    assert mode(args) == 3
+    args.push("--helper")
+    assert mode(args) == 0
+}
+
+test "the first schema and unchanged reopens need no migration backup" {
+    assert !requires_copy(-1, 52)
+    assert !requires_copy(52, 52)
+    assert requires_copy(0, 1)
+    assert requires_copy(52, 53)
+}

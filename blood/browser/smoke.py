@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import socket
 import subprocess
 import tempfile
 import threading
@@ -118,7 +119,12 @@ def paired_window(home, port):
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkX11", "3.0")
     from gi.repository import GdkX11, Gtk
-    env = dict(os.environ, WB_APP_DB=str(home / "demo.db"), WB_PORT=str(port))
+    # The upstream and the desktop must have separate profiles. Creating a
+    # pairing beside the upstream DB would instruct that server to exit.
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        local_port = reserve.getsockname()[1]
+    env = dict(os.environ, WB_APP_DB=str(home / "local.db"), WB_PORT=str(local_port))
     Path(env["WB_APP_DB"] + ".sync.json").write_text(json.dumps({
         "url": f"http://127.0.0.1:{port}", "token": "test-device", "device": "smoke", "since": "test"
     }))
@@ -181,6 +187,8 @@ def paired_window(home, port):
             local = subprocess.check_output(["xdotool", "search", "--all", "--sync", "--onlyvisible",
                 "--pid", str(window.pid), "--name", "Local board"], text=True, timeout=12).strip()
             xdo("windowfocus", local)
+            info = api(local_port, "/api/ping")
+            assert info["db"] == env["WB_APP_DB"] and not info.get("moved")
             assert not cache.exists(), "The previous device's board cache survived unpairing."
             time.sleep(.6)
             xdo("key", "ctrl+q")

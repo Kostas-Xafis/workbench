@@ -220,7 +220,7 @@ int main(void) {
     for (guint i = 0; i < G_N_ELEMENTS(files); i++) {
         g_autofree char *path = g_build_filename(release, files[i], NULL);
         g_assert_cmpint(g_stat(path, &st), ==, 0);
-        if (i < 6) g_assert_cmpint(st.st_mode & 0777, ==, 0700);
+        if (i < EXECUTABLE_COUNT) g_assert_cmpint(st.st_mode & 0777, ==, 0700);
         else g_assert_cmpint(st.st_mode & 0111, ==, 0);
     }
     updates_close();
