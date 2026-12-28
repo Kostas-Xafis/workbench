@@ -36,7 +36,7 @@ static Json *event(const Exchange *x, const char *type) {
 }
 
 static void emit(Json *obj) {
-    http_send(json_object_to_json_string_ext(obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE));
+    http_send(obj);
 }
 
 static void notify(Exchange *x, const char *type) {
@@ -192,7 +192,7 @@ static void incoming(SoupServer *server, SoupServerMessage *msg, const char *pat
     emit(obj);
 }
 
-// No connection is stolen until the worker has checked the device and the
+// No connection is stolen until Blood has checked the device and the
 // server has written the 101 response. All following frames carry the same ID.
 static void ws_closed(SoupWebsocketConnection *ws, gpointer data) {
     Exchange *x = data;
@@ -301,9 +301,8 @@ static void respond(Exchange *x, Json *reply, gboolean stream) {
     pull(x);
 }
 
-void http_reply(const char *json) {
+void http_reply(Json *reply) {
     if (!active) return;
-    g_autoptr(Json) reply = json_tokener_parse(json);
     if (!json_object_is_type(reply, json_type_object)) return;
     gint64 id = json_object_get_int64(json_object_object_get(reply, "id"));
     Exchange *x = g_hash_table_lookup(active, &id);

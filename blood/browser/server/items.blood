@@ -1,0 +1,133 @@
+namespace localboard
+
+// The listener authenticates before calling us. A single write transaction
+// spans the edit, its history, any dependent work and the returned snapshot.
+extern service Items {
+    fn path(mut buf: [u8]) -> u64 = "items_path"
+    fn method(mut buf: [u8]) -> u64 = "items_method"
+    fn begin(write: i32) -> i32 = "items_begin"
+    fn finish(status: i32) = "items_finish"
+    fn list() = "items_list"
+    fn detail() = "items_detail"
+    fn create() = "items_create"
+    fn edit() = "items_edit"
+    fn note() = "items_note"
+    fn ask(action: [u8]) = "items_ask"
+    fn assign(action: [u8]) = "items_assign"
+    fn check(action: [u8]) = "items_check"
+    fn picture(action: [u8]) = "items_picture"
+    fn goals() = "items_goals"
+    fn rulings() = "items_rulings"
+    fn search() = "items_search"
+    fn queue() = "items_queue"
+    fn today() = "items_today"
+    fn next() -> i32 = "items_next"
+}
+
+fn item_action(path: str, verb: str) -> str {
+    let read = verb == "GET" || verb == "HEAD"
+    let post = verb == "POST"
+    let edit = verb == "PATCH"
+    let put = verb == "PUT"
+    let remove = verb == "DELETE"
+    if path == "/api/items" {
+        if read { return "list" }
+        if post { return "create" }
+    }
+    if path == "/api/queue" && read { return "queue" }
+    if path == "/api/search" && read { return "search" }
+    if path == "/api/today" && read { return "today" }
+    if path == "/api/catchup" && (read || put) { return "today" }
+    if path == "/api/goals" && (read || post) { return "goals" }
+    if path == "/api/goals/items" && read { return "goals" }
+    if path == "/api/rulings" && (read || post) { return "rulings" }
+    let p = path.split("/")
+    if p.len() < 4 || p[0] != "" || p[1] != "api" || p[3] == "" { return "" }
+    if p.len() == 4 {
+        if p[2] == "rulings" && edit { return "rulings" }
+        if p[2] == "goals" && edit { return "goals" }
+        if p[2] == "images" && (read || edit || remove) { return "picture" }
+        if p[2] != "items" { return "" }
+        if read { return "detail" }
+        if edit { return "edit" }
+        return ""
+    }
+    if p[2] != "items" { return "" }
+    if p.len() == 5 {
+        let a = p[4]
+        if a == "take" && remove { return "release" }
+        if a == "check" && read { return "check" }
+        if !post { return "" }
+        if a == "answer" || a == "reopen" || a == "ack" || a == "object" || a == "agents-ok"
+            || a == "defer" || a == "take" || a == "give-back" || a == "images" || a == "notes" { return a.clone() }
+    }
+    if p[4] != "check" { return "" }
+    if p.len() == 6 && post && (p[5] == "finish" || p[5] == "reset") { return p[5].clone() }
+    if p.len() >= 7 && p[5] == "steps" {
+        if put && p.len() == 7 { return "step" }
+        if post && p.len() == 8 && p[7] == "photos" { return "photo" }
+        if remove && p.len() == 9 && p[7] == "photos" { return "unphoto" }
+    }
+    ""
+}
+
+fn items_request() -> bool needs { Items } {
+    let buf = Vec.filled<u8>(1024, 0)
+    let n = Items.path(mut buf)
+    let path = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    let m = Vec.filled<u8>(16, 0)
+    let size = Items.method(mut m)
+    let verb = std.text.from_utf8(m.slice(0, size)) ?? ""
+    let op = item_action(path, verb)
+    if op == "" { return false }
+    let write: i32 = 1
+    if verb == "GET" || verb == "HEAD" { write = 0 }
+    if Items.begin(write) == 0 { return true }
+    let status: i32 = 200
+    if op == "create" || op == "images" || op == "photo" || ((op == "rulings" || op == "goals") && verb == "POST") { status = 201 }
+    match op {
+        "list" => Items.list()
+        "detail" => Items.detail()
+        "create" => Items.create()
+        "edit" => Items.edit()
+        "notes" => Items.note()
+        "queue" => Items.queue()
+        "goals" => Items.goals()
+        "search" => Items.search()
+        "rulings" => Items.rulings()
+        "today" => Items.today()
+        "images" => Items.picture(std.bytes.of_str(op).view_of())
+        "picture" => Items.picture(std.bytes.of_str(op).view_of())
+        "release" => Items.assign(std.bytes.of_str(op).view_of())
+        "take" => Items.assign(std.bytes.of_str(op).view_of())
+        "defer" => Items.assign(std.bytes.of_str(op).view_of())
+        "give-back" => Items.assign(std.bytes.of_str(op).view_of())
+        "check" => Items.check(std.bytes.of_str(op).view_of())
+        "step" => Items.check(std.bytes.of_str(op).view_of())
+        "finish" => Items.check(std.bytes.of_str(op).view_of())
+        "reset" => Items.check(std.bytes.of_str(op).view_of())
+        "photo" => Items.check(std.bytes.of_str(op).view_of())
+        "unphoto" => Items.check(std.bytes.of_str(op).view_of())
+        _ => Items.ask(std.bytes.of_str(op).view_of())
+    }
+    Items.finish(status)
+    true
+}
+
+fn items_due() needs { Items } {
+    // Each expired ask is independent. A bad old row must not stop later
+    // defaults, or turn the maintenance pass into an unbounded retry.
+    while Items.next() == 1 {
+        Items.ask(std.bytes.of_str("due").view_of())
+        Items.finish(0)
+    }
+}
+
+test "item routes never dispatch reads as writes" {
+    assert item_action("/api/items/1/answer", "GET") == ""
+    assert item_action("/api/items/1/check/steps/2/photos", "POST") == "photo"
+    assert item_action("/api/items/1/check/steps/2/photos/4", "DELETE") == "unphoto"
+    assert item_action("/api/items/1/check/steps/2/photos", "DELETE") == ""
+    assert item_action("/api/items/1", "HEAD") == "detail"
+    assert item_action("/api/items/1/diff", "GET") == ""
+}

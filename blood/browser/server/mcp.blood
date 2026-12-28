@@ -1,0 +1,39 @@
+namespace localboard
+
+// HTTP MCP is local-only. Reuse the board operations rather than maintaining
+// another mutation path. Only explicit native tools can select an operation.
+extern service Mcp {
+    fn open() -> i32 = "mcp_open"
+    fn method(mut name: [u8]) -> u64 = "mcp_method"
+    fn hello(modern: i32) = "mcp_hello"
+    fn empty() = "mcp_empty"
+    fn list() = "mcp_list"
+    fn tool() -> i32 = "mcp_tool"
+    fn finish() = "mcp_finish"
+    fn unsupported() = "mcp_unsupported"
+}
+
+fn mcp_request() -> bool needs { Mcp, Items, Catalog, Host, Access } {
+    let code = Mcp.open()
+    if code == 0 { return false }
+    if code < 0 { return true }
+    let buf = Vec.filled<u8>(128, 0)
+    let n = Mcp.method(mut buf)
+    let method = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    match method {
+        "initialize" => Mcp.hello(0)
+        "server/discover" => Mcp.hello(1)
+        "ping" => Mcp.empty()
+        "tools/list" => Mcp.list()
+        "tools/call" => {
+            let handler = Mcp.tool()
+            if handler == 1 {
+                if !items_request() { Host.error(404) }
+                Mcp.finish()
+            }
+            if handler == 2 { catalog_request(); Mcp.finish() }
+        }
+        _ => Mcp.unsupported()
+    }
+    true
+}

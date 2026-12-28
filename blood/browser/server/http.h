@@ -1,8 +1,8 @@
 #pragma once
+#include <json-c/json.h>
 
-// Called on the Blood host's GLib main context. Both directions use one
-// borrowed JSON string (no newline). The sender copies it before returning.
-void http_send(const char *json);
+// Both calls take borrowed events on the GTK-independent server main context.
+void http_send(struct json_object *event);
 int http_open(int port, int lan);
-void http_reply(const char *json);
+void http_reply(struct json_object *event);
 void http_close(void);

@@ -1,0 +1,52 @@
+namespace localboard
+
+extern service Trackers {
+    fn path(mut buf: [u8]) -> u64 = "trackers_path"
+    fn method(mut buf: [u8]) -> u64 = "trackers_method"
+    fn presets() = "trackers_presets"
+    fn list() = "trackers_list"
+    fn detail() = "trackers_detail"
+    fn save(add: i32) = "trackers_save"
+    fn remove() = "trackers_remove"
+    fn read() = "trackers_read"
+    fn refresh() = "trackers_refresh"
+    fn next() -> i32 = "trackers_next"
+}
+
+fn trackers_tick() needs { Trackers } {
+    // Limit scheduled work to three outstanding jobs. Leases live in SQLite
+    // and expire if the desktop is lost while a command is running.
+    for i in 0..3 {
+        if Trackers.next() == 0 { break }
+    }
+}
+
+fn trackers_request() -> bool needs { Trackers } {
+    let buf = Vec.filled<u8>(256, 0)
+    let n = Trackers.path(mut buf)
+    let path = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    if !path.starts_with("/api/tracker") { return false }
+    let method = Vec.filled<u8>(16, 0)
+    let m = Trackers.method(mut method)
+    let verb = std.text.from_utf8(method.slice(0,m)) ?? ""
+    let get = verb == "GET" || verb == "HEAD"
+    if path == "/api/tracker-presets" && get { Trackers.presets(); return true }
+    if path == "/api/trackers" {
+        if get { Trackers.list(); return true }
+        if verb == "POST" { Trackers.save(1); return true }
+        return false
+    }
+    if !path.starts_with("/api/trackers/") { return false }
+    let parts = path.split("/")
+    if parts.len() < 4 || parts[3] == "" { return false }
+    if parts.len() == 4 {
+        if get { Trackers.detail(); return true }
+        if verb == "PATCH" { Trackers.save(0); return true }
+        if verb == "DELETE" { Trackers.remove(); return true }
+    }
+    if parts.len() == 5 && verb == "POST" {
+        if parts[4] == "reading" { Trackers.read(); return true }
+        if parts[4] == "refresh" { Trackers.refresh(); return true }
+    }
+    false
+}

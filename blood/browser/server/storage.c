@@ -1,5 +1,5 @@
-// SQLite lives in the Blood process. Only the private, synchronous board
-// channel can supply statements. Network traffic never reaches this parser.
+// The standalone server uses a native SQLite handle. The SQL envelope
+// parser exercises shared database tests in a separate fixture binary.
 #include "storage.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -245,6 +245,30 @@ static Json *summary(sqlite3 *db) {
 static Json *in, *out;
 static Connection *current;
 static sqlite3_stmt *stmt;
+
+sqlite3 *storage_begin(void) {
+    g_autoptr(Json) options=json_object_new_object();
+    const char *path=g_getenv("WB_DB");
+    if (path) set(options,"file",json_object_new_string(path));
+    set(options,"create",json_object_new_boolean(1));
+    out=json_object_new_object();
+    open_connection(options,out);
+    if (!get(out,"error"))
+        current=g_hash_table_lookup(connections,GUINT_TO_POINTER(json_object_get_int(get(out,"result"))));
+    return current ? current->db : NULL;
+}
+
+int storage_end(void) {
+    const char *error=string(get(out,"error"));
+    int ok=current && !error && sqlite3_get_autocommit(current->db);
+    if (!ok) {
+        g_printerr("Local database: %s\n",error ? error : "Upgrade did not finish.");
+        storage_close();
+    }
+    current=NULL;
+    g_clear_pointer(&out,json_object_put);
+    return ok;
+}
 
 void storage_load(const char *request) {
     in = json_tokener_parse(request);

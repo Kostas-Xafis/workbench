@@ -1,0 +1,50 @@
+namespace localboard
+
+extern service Repo {
+    fn path(mut p: [u8]) -> u64 = "repo_path"
+    fn method(mut p: [u8]) -> u64 = "repo_method"
+    fn status() = "repo_status"
+    fn code() = "repo_code"
+    fn diff() = "repo_diff"
+    fn trusted() -> i32 = "repo_trusted"
+    fn deny() = "repo_deny"
+    fn land() = "repo_land"
+}
+
+fn git_route(path: str, method: str) -> i32 {
+    let get = method == "GET" || method == "HEAD"
+    if get && path == "/api/git" { return 1 }
+    if get && path == "/api/code" { return 2 }
+    if !path.starts_with("/api/items/") { return 0 }
+    let parts = path.split("/")
+    if parts.len() != 5 || parts[3] == "" { return 0 }
+    if get && parts[4] == "diff" { return 3 }
+    if method == "POST" && parts[4] == "land" { return 4 }
+    0
+}
+
+fn git_request() -> bool needs { Repo } {
+    let p = Vec.filled<u8>(256, 0)
+    let m = Vec.filled<u8>(16, 0)
+    let n = Repo.path(mut p)
+    let k = Repo.method(mut m)
+    let path = std.text.from_utf8(p.slice(0,n)) ?? ""
+    let verb = std.text.from_utf8(m.slice(0,k)) ?? ""
+    let route = git_route(path,verb)
+    if route == 1 { Repo.status() }
+    else if route == 2 { Repo.code() }
+    else if route == 3 { Repo.diff() }
+    else if route == 4 {
+        if Repo.trusted() == 1 { Repo.land() }
+        else { Repo.deny() }
+    }
+    else { return false }
+    true
+}
+
+test "only explicit POST can ask to land an item" {
+    assert git_route("/api/items/22/land","GET") == 0
+    assert git_route("/api/items/a/b/land","POST") == 0
+    assert git_route("/api/items/22/land","POST") == 4
+    assert git_route("/api/items/22/diff","GET") == 3
+}

@@ -6,31 +6,28 @@ case "$out" in /*) ;; *) echo "Use an absolute package directory." >&2; exit 1 ;
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp ./*.blood session.c storage.c storage.h http.c http.h image.c image.h "$stage/"
+cp ./*.blood ./*.c ./*.h "$stage/"
+cp ../helper/helper.h ../helper/jobs.h ../helper/folders.c ../helper/repository.c ../helper/github.inc ../helper/usage.c "$stage/"
+cp ../helper/agents.c ../helper/agents.h ../helper/agents.*.inc "$stage/"
+bun ../helper/tables.ts "$stage"
+bun daily.ts > "$stage/daily.inc"
+bun assets.ts "$stage/assets.inc"
+bun schema.ts "$stage/schema.inc"
+bun access.ts > "$stage/access.inc"
 export DESKTOP_CC="${BLOOD_CC:-clang}"
 export BLOOD_CC="$PWD/native-cc"
 (
     cd "$stage"
-    if [ "${2:-}" = --test ]; then
-        blood test --release
-    else
-        blood build --release -o "$stage/local-server"
-    fi
+    case "${2:-}" in
+        --test) blood test --release ;;
+        --fixture)
+            # Test only. The production server cannot accept synthetic peer addresses.
+            sed -i 's/"-std=gnu17"/"-std=gnu17", "-DTEST_BOARD_EVENTS"/' package.blood
+            blood build --release -o "$out/local-server" ;;
+        "") blood build --release -o "$stage/local-server"
+            install -m755 "$stage/local-server" "$out/local-server.new"
+            mv "$out/local-server.new" "$out/local-server"
+            rm -f "$out/board-js" "$out/board.cjs" "$out/NODE-LICENSE" ;;
+        *) exit 2 ;;
+    esac
 )
-if [ "${2:-}" = --test ]; then exit 0; fi
-
-# Only the shared feature modules use this runtime. Include it with its
-# notices so desktop launches do not depend on PATH or an installed Node.
-node=${WB_BOARD_NODE:-$(command -v node)}
-license=${WB_BOARD_NODE_LICENSE:-$(dirname "$(realpath "$node")")/../LICENSE}
-if [ ! -r "$license" ] || [ "$("$node" -p 'process.versions.node.split(".")[0]')" != 24 ]; then
-    echo "Use a Node 24 Linux distribution. Set WB_BOARD_NODE and WB_BOARD_NODE_LICENSE for custom paths." >&2
-    exit 1
-fi
-bun bundle.ts "$stage/board.cjs"
-"$node" --check "$stage/board.cjs"
-install -m755 "$stage/local-server" "$out/local-server.new"
-install -m755 "$node" "$out/board-js.new"
-install -m644 "$license" "$out/NODE-LICENSE.new"
-install -m644 "$stage/board.cjs" "$out/board.cjs.new"
-for name in board-js NODE-LICENSE board.cjs local-server; do mv "$out/$name.new" "$out/$name"; done

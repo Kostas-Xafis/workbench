@@ -1,0 +1,101 @@
+namespace localboard
+
+extern service Data {
+    fn open() -> i32 = "data_open"
+    fn finish() -> i32 = "data_finish"
+    fn count() -> i32 = "data_count"
+    fn upgrade(index: i32) -> i32 = "data_upgrade"
+    fn legacy() -> i32 = "data_legacy"
+    fn demo() -> i32 = "data_demo"
+    fn seed() -> i32 = "data_seed"
+    fn close() = "data_close_all"
+    fn route() -> i32 = "data_route"
+    fn method() -> i32 = "data_method"
+    fn allowed(write: i32) -> i32 = "data_allowed"
+    fn error(status: i32) = "data_error"
+    fn overview() = "data_overview"
+    fn preview() = "data_preview"
+    fn tidy() = "data_tidy"
+    fn save() = "data_save"
+    fn export_rows() = "data_export"
+    fn download(restore: i32) = "data_download"
+    fn compact() = "data_compact"
+    fn pull() -> i32 = "data_pull"
+    fn cancel() = "data_cancel"
+    fn due() -> i32 = "data_due"
+    fn nightly() -> i32 = "data_nightly"
+    fn prune_days() = "data_prune_days"
+}
+
+// Keep the writer lock for every schema step, including data migrations.
+// Check each ADD COLUMN against the board, since some older CREATE TABLE
+// statements already include columns that even earlier boards lack.
+fn open_board() -> bool needs { Store, Data } {
+    if Data.open() == 0 {
+        Data.finish()
+        return false
+    }
+    start_migration()
+    let ok = Store.previous() >= -1
+    let count = Data.count()
+    let index: i32 = 0
+    while ok && index < count {
+        ok = Data.upgrade(index) == 1
+        index = index + 1
+    }
+    if ok { ok = Data.legacy() == 1 }
+    if ok && Data.demo() == 1 {
+        if Store.previous() != -1 {
+            Store.fail(c"The demo needs a new board.")
+            ok = false
+        } else {
+            ok = Data.seed() == 1
+        }
+    }
+    if ok { apply_migration() }
+    else { Store.control(c"ROLLBACK") }
+    Data.finish() == 1 && ok
+}
+
+// Backup files and exports contain the complete board. Apply the same
+// local page restrictions to every route, including the preview and HEAD.
+fn data_request() -> bool needs { Data } {
+    let route = Data.route()
+    if route == 0 { return false }
+    let method = Data.method()
+    if method < 0 {
+        Data.error(405)
+    } else if Data.allowed(method) == 0 {
+        Data.error(403)
+    } else if method == 1 {
+        match route {
+            2 => Data.tidy()
+            3 => Data.save()
+            7 => Data.compact()
+            _ => Data.error(405)
+        }
+    } else {
+        match route {
+            1 => Data.overview()
+            2 => Data.preview()
+            4 => Data.download(0)
+            5 => Data.download(1)
+            6 => Data.export_rows()
+            _ => Data.error(405)
+        }
+    }
+    true
+}
+
+fn data_event() needs { Data } {
+    if Data.pull() == 0 { Data.cancel() }
+}
+
+fn data_backup() needs { Data } {
+    if Data.due() == 1 && Data.nightly() == 0 { return }
+    Data.prune_days()
+}
+
+fn data_close() needs { Data } {
+    Data.close()
+}

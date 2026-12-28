@@ -1,17 +1,18 @@
 namespace localboard
 
-// Only this process can listen on the board port and access SQLite.
-// The private shared route worker exchanges requests on one pipe and
-// issues synchronous statements against the same connection on another.
+// Each event runs to completion on the GLib main context. Streaming responses
+// yield between chunks, so the server can process a cancellation or another reader.
 extern service Host {
     fn image(width: i32, height: i32, quality: i32) -> i32 = "http_image"
     fn open(mode: i32) -> i32 = "local_open"
     fn current() -> i32 = "local_current"
     fn next() -> i32 = "local_next"
-    fn query() = "local_query"
-    fn respond() = "local_respond"
+    fn decode() -> i32 = "local_decode"
+    fn changed() -> i32 = "local_changed"
+    fn error(status: i32) = "local_error"
+    fn updates() -> i64 = "local_updates"
+    fn release(explicit: i32) = "local_release"
     fn ready() = "local_ready"
-    fn maintain(job: std.ffi.CStr) = "local_maintain"
     fn now() -> i64 = "local_now"
     fn close() = "local_close"
 }
@@ -25,72 +26,84 @@ fn mode(args: Vec<str>) -> i32 {
 
 struct Schedule {
     backup: i64 = 0
-    landing: i64 = 60
-    days: i64 = 10
-    trackers: i64 = 5
     asks: i64 = 0
     agents: i64 = 0
+    trackers: i64 = 5
+    days: i64 = 10
+    landing: i64 = 60
 }
 
-// Report a single due event after waking from sleep. Do not replay missed
-// ticks. Backup precedes retention and other automatic writes at startup.
-fn service(mut s: Schedule, elapsed: i64) needs { Host } {
+fn service(mut s: Schedule, elapsed: i64) needs { Host, Access, Items, Data, Trackers, Activity, Daily, Sources } {
     if elapsed >= s.backup {
-        Host.maintain(c"backup")
+        data_backup()
+        sources_tick()
+        Host.release(0)
         s.backup = elapsed + 3600
     }
-    if elapsed >= s.landing {
-        Host.maintain(c"landing")
-        s.landing = elapsed + 3600
-    }
-    if elapsed >= s.days {
-        Host.maintain(c"days")
-        s.days = elapsed + 1800
+    if elapsed >= s.agents {
+        activity_tick()
+        s.agents = elapsed + 2
     }
     if elapsed >= s.trackers {
-        Host.maintain(c"trackers")
+        trackers_tick()
         s.trackers = elapsed + 30
     }
-    if elapsed >= s.asks {
-        Host.maintain(c"asks")
-        s.asks = elapsed + 60
+    if elapsed >= s.days {
+        daily_tick(1)
+        s.days = elapsed + 1800
     }
-    if elapsed >= s.agents {
-        Host.maintain(c"agents")
-        s.agents = elapsed + 2
+    if elapsed >= s.landing {
+        daily_tick(0)
+        s.landing = elapsed + 3600
+    }
+    if elapsed >= s.asks {
+        let before = Host.updates()
+        items_due()
+        if Host.updates() != before { access_changed() }
+        s.asks = elapsed + 60
     }
 }
 
-fn run(selected: i32) -> u8 needs { Host, Store } {
+fn request() needs { Host, Access, Data, Items, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } {
+    if Host.current() == 0 { Host.error(409); return }
+    // Parse before admission because the member rules examine write fields.
+    if Host.decode() == 0 || !allowed() { return }
+    if !sharing_request() && !mcp_request() && !access_request()
+        && !git_request() && !activity_request() && !trackers_request() && !data_request()
+        && !items_request() && !vault_request() && !sources_request() {
+        catalog_request()
+    }
+    if Host.changed() == 1 { access_changed() }
+}
+
+fn run(selected: i32) -> u8 needs { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } {
     defer Host.close()
     if Host.open(selected) == 0 { return 1 }
-    let started: i64 = -1
+    defer data_close()
+    if !open_board() { return 1 }
+    if Host.current() == 0 { return 75 }
+    defer activity_close()
+    defer Sharing.close()
+    let started = Host.now()
     let jobs = Schedule {}
-    let op = Vec.filled<u8>(32, 0)
+    service(mut jobs, 0)
+    Host.ready()
     while true {
-        let event = Host.next()
-        if event == 0 { return 0 }
-        if event < 0 { return 1 }
-        // A board moved to the cloud must stop accepting local work. Leave
-        // uncommitted changes for SQLite to roll back when closing.
-        // Let the final pairing response drain. Further queries and maintenance
-        // are blocked immediately, even during the handover.
-        if event != 2 && Host.current() == 0 { return 75 }
-        match event {
-            1 => { statement(mut op); Host.query() }
+        match Host.next() {
+            0 => { return 0 }
+            1 => request()
             2 => {
-                if started < 0 { return 1 }
-                Host.respond()
-            }
-            3 => {
-                if started >= 0 { return 1 }
-                started = Host.now()
-                service(mut jobs, 0)
-                Host.ready()
+                data_event()
+                if Host.current() == 1 { access_event() }
             }
             4 => {
-                if started >= 0 { service(mut jobs, Host.now() - started) }
+                // Refuse new writes at once, then let the join response drain.
+                if Host.current() == 0 { return 75 }
+                access_tick()
+                Sharing.tick()
+                service(mut jobs, Host.now() - started)
             }
+            5 => data_backup()
             _ => { return 1 }
         }
     }
@@ -110,5 +123,5 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         std.sys.Stdio.eprintln("Use --demo or --server [--lan].")
         return 2
     }
-    provide { Host, Store } { run(selected) }
+    provide { Host, Store, Data, Items, Access, Catalog, Vault, Trackers, Activity, Mcp, Sharing, Daily, Sources, Repo } { run(selected) }
 }

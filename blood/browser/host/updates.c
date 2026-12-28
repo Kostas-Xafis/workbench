@@ -14,11 +14,10 @@
 #define METADATA_LIMIT 65536
 #define FILE_LIMIT (512 * 1024 * 1024)
 
-#define EXECUTABLE_COUNT 7
+#define EXECUTABLE_COUNT 6
 static const char *files[] = {
     "workbench-browser", "gateway", "blood-browser", // executable files first
-    "helper", "usage-scan", "local-server", "board-js",
-    "board.cjs", "NODE-LICENSE",
+    "helper", "usage-scan", "local-server",
     "bridge.js", "transfers.js", "report-transfers.js",
     "icon.png", "LICENSE", "NOTICES.txt", "README.md"
 };

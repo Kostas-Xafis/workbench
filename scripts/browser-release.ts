@@ -16,7 +16,7 @@ if (keyFile) {
 	const key = createPrivateKey(await readFile(keyFile));
 	if (key.asymmetricKeyType !== "ed25519") throw new Error("Use an Ed25519 PEM key for Blood Browser releases.");
 	const files: Record<string, unknown> = {};
-	for (const name of [...modules, "icon.png", "workbench-browser", "blood-browser", "gateway", "helper", "usage-scan", "local-server", "board-js", "board.cjs", "NODE-LICENSE", "LICENSE", "NOTICES.txt"]) {
+	for (const name of [...modules, "icon.png", "workbench-browser", "blood-browser", "gateway", "helper", "usage-scan", "local-server", "LICENSE", "NOTICES.txt"]) {
 		const file = Bun.file(join(out, name));
 		const hash = createHash("sha256");
 		for await (const chunk of file.stream()) hash.update(chunk);

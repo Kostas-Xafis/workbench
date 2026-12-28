@@ -45,7 +45,7 @@ void fixture_open(const char *file,size_t length,int shared) {
         assert(dup2(pair[1],3)==3);
         if (pair[1]!=3) close(pair[1]);
         if (fixture) execlp("bun","bun","test",path,NULL);
-        else execlp("node","node",path,NULL);
+        else execlp("bun","bun",path,NULL);
         _exit(127);
     }
     close(pair[1]);

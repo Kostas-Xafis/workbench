@@ -4,8 +4,8 @@
 #include <unistd.h>
 #include <signal.h>
 static GMainLoop *loop;
-void http_send(const char *line) {
-    puts(line);
+void http_send(struct json_object *msg) {
+    puts(json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN));
     fflush(stdout);
 }
 static gboolean input(int fd, GIOCondition condition, gpointer data) {
@@ -22,7 +22,9 @@ static gboolean input(int fd, GIOCondition condition, gpointer data) {
     for (int i = 0; i < n; i++) {
         if (bytes[i] != '\n') continue;
         g_string_append_len(buffer, bytes + start, i - start);
-        http_reply(buffer->str);
+        struct json_object *reply = json_tokener_parse(buffer->str);
+        http_reply(reply);
+        json_object_put(reply);
         g_string_truncate(buffer, 0);
         start = i+1;
     }

@@ -1,0 +1,42 @@
+namespace localboard
+
+extern service Sources {
+    fn path(mut p: [u8]) -> u64 = "sources_path"
+    fn method() -> i32 = "sources_method"
+    fn fetch() = "sources_fetch"
+    fn read() = "sources_read"
+    fn records() = "sources_import"
+    fn refresh(scheduled: i32) = "sources_refresh"
+    fn due() -> i32 = "sources_due"
+}
+
+// The caller checks local authority before resolving a report or using a
+// credential. A report never chooses a project or a destination URL.
+fn sources_request() -> bool needs { Sources } {
+    let buf = Vec.filled<u8>(256, 0)
+    let size = Sources.path(mut buf)
+    let path = std.text.from_utf8(buf.slice(0, size)) ?? ""
+    if path == "/api/analytics" {
+        match Sources.method() {
+            1 => Sources.read()
+            2 => Sources.records()
+            _ => { return false }
+        }
+        return true
+    }
+    if path == "/api/analytics/refresh" && Sources.method() == 2 {
+        Sources.refresh(0)
+        return true
+    }
+    if path.starts_with("/api/reports/") && path.ends_with("/fetch") && Sources.method() == 2 {
+        let p = path.split("/")
+        if p.len() != 5 || p[3] == "" { return false }
+        Sources.fetch()
+        return true
+    }
+    false
+}
+
+fn sources_tick() needs { Sources } {
+    if Sources.due() == 1 { Sources.refresh(1) }
+}

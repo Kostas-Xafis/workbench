@@ -1,5 +1,5 @@
-// Feed HTTP envelopes to a real worker over anonymous pipes. This exercises
-// remote-device policy without enabling a public listener on the test host.
+// Test the native HTTP dispatch with simulated remote socket addresses.
+// The fixture is compiled without a listener and uses a fresh database.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -10,15 +10,15 @@ import { UI } from "../../../src/ui";
 import { hashOf } from "../../../src/fresh";
 import { SYNC_FORMAT } from "../../../src/sync";
 
-const [work,dist] = process.argv.slice(2);
+const [work] = process.argv.slice(2);
 const db = join(work,"demo.db");
 const host = "127.0.0.1:4141";
 const remote = "192.0.2.3";
 const env = {
 	HOME:work,PATH:work+":/usr/bin:/bin",XDG_RUNTIME_DIR:work,
-	WB_DB:db,WB_SERVER_DEMO:"1",WB_SERVER_LAN:"0",WB_SERVER_PID:"1003",WB_APP:"1",WB_PORT:"4141",
+	WB_DB:db,WB_APP:"1",WB_PORT:"0",
 };
-const app = spawn(join(work,"host"),[join(dist,"board.cjs")],{cwd:work,env,stdio:["pipe","pipe","inherit"]});
+const app = spawn(join(work,"local-server"),["--demo"],{cwd:work,env,stdio:["pipe","pipe","inherit"]});
 const closed = once(app,"close");
 const lines = createInterface({input:app.stdout})[Symbol.asyncIterator]();
 function send(data:object) {
@@ -26,7 +26,7 @@ function send(data:object) {
 }
 async function read() {
 	const line = await lines.next();
-	if (line.done) throw Error("Unexpected route worker exit");
+	if (line.done) throw Error("Unexpected board fixture exit");
 	return JSON.parse(line.value);
 }
 const notifications:{t:string,id:number}[] = [];
@@ -78,7 +78,7 @@ function sqlite(statement:string) {
 try {
 	assert.deepEqual(await read(),{t:"ready"});
 	send({t:"maintenance",job:"backup"});
-	assert.equal((await request("/api/ping",200)).json().pid,1003);
+	assert.equal((await request("/api/ping",200)).json().pid,app.pid);
 	const html = (await request("/",200)).data.toString();
 	for (const [name,path] of Object.entries(UI)) {
 		const bytes = readFileSync(path);
@@ -98,7 +98,7 @@ try {
 	const path = "/api/data/backups/"+backup;
 	assert.deepEqual((await request(path,200)).data,readFileSync(join(work,"backups",backup)));
 	const commands = (await request(path+"/restore",200)).data.toString();
-	assert.ok(commands.includes("1003") && commands.includes("local-server") && !commands.includes("board.cjs"));
+	assert.ok(commands.includes(String(app.pid)) && commands.includes("local-server") && !commands.includes("board.cjs"));
 
 	// Neither a Host header nor a forwarded IP can impersonate a local peer.
 	await request("/api/items",401,{ip:remote,headers:{"x-forwarded-for":"127.0.0.1"}});

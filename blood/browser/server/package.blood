@@ -2,11 +2,14 @@ Package {
     name: "localboard"
     entry: "localboard.main"
     ffi: Ffi {
-        symbols: ["local_*", "db_*", "http_image"]
+        symbols: ["local_*", "db_*", "http_image", "access_*", "items_*", "data_*", "catalog_*", "vault_*", "trackers_*", "activity_*", "mcp_*", "sharing_*", "daily_*", "sources_*", "repo_*"]
         linux: Link {
-            c_sources: ["session.c", "http.c", "storage.c", "image.c"]
+            c_sources: ["session.c", "http.c", "storage.c", "image.c", "query.c",
+                "schema.c", "data.c", "items.c", "access.c", "access_devices.c",
+                "access_presence.c", "access_sync.c", "access_scope.c", "catalog.c", "sources.c", "git.c", "daily.c", "vault.c", "trackers.c", "mcp.c", "activity.c", "activity_helper.c",
+                "repository.c", "usage.c", "folders.c"]
             c_flags: ["-std=gnu17"]
-            libs: ["json-c", "sqlite3", "gobject-2.0", "glib-2.0", "gio-2.0", "soup-3.0", "gdk_pixbuf-2.0", "dl", "m"]
+            libs: ["json-c", "sqlite3", "gobject-2.0", "glib-2.0", "gio-2.0", "soup-3.0", "gdk_pixbuf-2.0", "crypto", "dl", "m"]
         }
     }
 }

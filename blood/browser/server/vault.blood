@@ -1,0 +1,59 @@
+namespace localboard
+
+// The browser already seals each field and supplies an authentication
+// token. Neither passwords nor decrypted values enter the local database.
+extern service Vault {
+    fn path(mut p: [u8]) -> u64 = "vault_path"
+    fn method(mut p: [u8]) -> u64 = "vault_method"
+    fn allowed(write: i32) -> i32 = "vault_allowed"
+    fn begin(write: i32) -> i32 = "vault_begin"
+    fn auth() -> i32 = "vault_auth"
+    fn denied() = "vault_denied"
+    fn abort() = "vault_abort"
+    fn error(status: i32) = "vault_error"
+    fn info() = "vault_info"
+    fn history() = "vault_history"
+    fn configure(rekey: i32) = "vault_configure"
+    fn list() = "vault_list"
+    fn fetch() = "vault_fetch"
+    fn save(create: i32) = "vault_save"
+    fn remove() = "vault_remove"
+}
+
+fn vault_request() -> bool needs { Vault } {
+    let path_buf = Vec.filled<u8>(128, 0)
+    let method_buf = Vec.filled<u8>(12, 0)
+    let n = Vault.path(mut path_buf)
+    let m = Vault.method(mut method_buf)
+    let path = std.text.from_utf8(path_buf.slice(0, n)) ?? ""
+    let method = std.text.from_utf8(method_buf.slice(0, m)) ?? ""
+    let setup = path == "/api/vault"
+    let item = path.starts_with("/api/secrets/")
+    if !setup && !item && path != "/api/vault/rekey" && path != "/api/vault/access"
+        && path != "/api/secrets" { return false }
+
+    let read = method == "GET" || method == "HEAD"
+    let write: i32 = 1
+    if read { write = 0 }
+    if Vault.allowed(write) == 0 { Vault.error(403); return true }
+
+    // Reading the verifier and changing the vault must be one transaction.
+    // In particular, rekey cannot race a secret update from another client.
+    if Vault.begin(write) == 0 { Vault.error(409); return true }
+    defer Vault.abort()
+    if !setup && Vault.auth() == 0 {
+        Vault.denied()
+        return true
+    }
+    if setup && read { Vault.info() }
+    else if setup && method == "POST" { Vault.configure(0) }
+    else if path == "/api/vault/rekey" && method == "POST" { Vault.configure(1) }
+    else if path == "/api/vault/access" && read { Vault.history() }
+    else if item && read { Vault.fetch() }
+    else if item && method == "PATCH" { Vault.save(0) }
+    else if item && method == "DELETE" { Vault.remove() }
+    else if path == "/api/secrets" && read { Vault.list() }
+    else if path == "/api/secrets" && method == "POST" { Vault.save(1) }
+    else { Vault.error(405) }
+    true
+}

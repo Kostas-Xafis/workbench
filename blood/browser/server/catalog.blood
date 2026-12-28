@@ -1,0 +1,92 @@
+namespace localboard
+
+// Each endpoint selects an explicit operation. No SQL or filesystem names
+// are derived from the request by the asset handler.
+extern service Catalog {
+    fn page() -> i32 = "catalog_page"
+    fn ping() = "catalog_ping"
+    fn settings(write: i32) = "catalog_settings"
+    fn projects(action: i32) = "catalog_projects"
+    fn orgs(action: i32) = "catalog_orgs"
+    fn order(action: i32) = "catalog_order"
+    fn links(action: i32) = "catalog_links"
+    fn reports(action: i32) = "catalog_reports"
+    fn features() -> i32 = "catalog_features"
+}
+
+fn change_action(method: str, collection: bool) -> i32 {
+    if collection {
+        if method == "GET" { return 1 }
+        if method == "POST" { return 2 }
+    } else {
+        if method == "PATCH" { return 3 }
+        if method == "DELETE" { return 4 }
+    }
+    0
+}
+
+fn catalog_route(path: str, method: str) needs { Catalog, Host } {
+    let get = method == "GET"
+    if get && path == "/api/ping" { Catalog.ping(); return }
+    if get && catalog_asset(path) {
+        if Catalog.page() == 0 { Host.error(404) }
+        return
+    }
+    let parts = path.split("/")
+    if path == "/api/settings" {
+        if get { Catalog.settings(0); return }
+        if method == "PATCH" { Catalog.settings(1); return }
+    }
+    if get && path == "/api/settings/defs" { Catalog.settings(2); return }
+    if method == "PUT" {
+        if path == "/api/project-order" { Catalog.order(1); return }
+        if path == "/api/org-order" { Catalog.order(2); return }
+        if parts.len() == 5 && path.starts_with("/api/projects/") {
+            if parts[4] == "report-order" { Catalog.order(3); return }
+            if parts[4] == "order" { Catalog.order(4); return }
+            if parts[4] == "folder" { Catalog.projects(5); return }
+        }
+    }
+    if parts.len() == 3 || parts.len() == 4 {
+        let action = change_action(method, parts.len() == 3)
+        if parts[1] == "api" && action != 0 {
+            if parts[2] == "projects" { Catalog.projects(action); return }
+            if parts[2] == "orgs" { Catalog.orgs(action); return }
+            if parts[2] == "links" { Catalog.links(action); return }
+        }
+    }
+    if get && path == "/api/reports" { Catalog.reports(1); return }
+    if get && path.starts_with("/r/") && parts.len() == 3 { Catalog.reports(2); return }
+    if path.starts_with("/api/reports/") {
+        if parts.len() == 4 && get { Catalog.reports(3); return }
+        if parts.len() == 5 && parts[4] == "state" {
+            if get { Catalog.reports(4); return }
+            if method == "PUT" { Catalog.reports(5); return }
+            if method == "DELETE" { Catalog.reports(6); return }
+        }
+    }
+    if Catalog.features() == 0 {
+        Host.error(404)
+    }
+}
+
+fn catalog_asset(path: str) -> bool {
+    path == "/" || path == "/pair" || path == "/favicon.svg" || path == "/manifest.webmanifest"
+        || path.starts_with("/icons/") || path.starts_with("/ui/")
+}
+
+fn catalog_request() needs { Catalog, Host, Access } {
+    let p = Vec.filled<u8>(4096, 0)
+    let m = Vec.filled<u8>(12, 0)
+    let n = Access.path(mut p)
+    let k = Access.method(mut m)
+    catalog_route(std.text.from_utf8(p.slice(0, n)) ?? "", std.text.from_utf8(m.slice(0, k)) ?? "")
+}
+
+test "catalog collection writes and individual changes stay separate" {
+    assert change_action("DELETE", true) == 0
+    assert change_action("POST", false) == 0
+    assert change_action("PATCH", false) == 3
+    assert catalog_asset("/ui/boot.js")
+    assert !catalog_asset("/api/items")
+}

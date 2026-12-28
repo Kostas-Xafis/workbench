@@ -1,0 +1,152 @@
+namespace localboard
+
+// The listener supplies the actual socket address. Proxy headers and page
+// fields cannot confer authority. The native side keeps tokens out of Blood
+// strings and implements the storage and libsoup calls below.
+extern service Access {
+    fn path(mut p: [u8]) -> u64 = "access_path"
+    fn method(mut p: [u8]) -> u64 = "access_method"
+    fn identity() -> i32 = "access_identity"
+    fn mime() -> i32 = "access_mime"
+    fn local() -> i32 = "access_local"
+    fn own_page() -> i32 = "access_board"
+    fn command() -> i32 = "access_command"
+    fn scope() -> i32 = "access_scope"
+    fn pair_page() -> i32 = "access_pair_page"
+    fn refuse(status: i32) = "access_refuse"
+    fn info() = "access_pair_info"
+    fn tries() -> i32 = "access_tries"
+    fn pair() = "access_pair"
+    fn devices() = "access_devices"
+    fn socket() = "access_socket"
+    fn event() = "access_peer_event"
+    fn refresh() -> i32 = "access_refresh"
+    fn recheck() = "access_recheck"
+    fn notify() = "access_notify"
+    fn connected() -> i32 = "access_connected"
+    fn join_info() = "access_join_info"
+    fn connect() -> i32 = "access_connect"
+    fn owner() -> i32 = "access_owner"
+    fn populated() -> i32 = "access_populated"
+    fn upload() -> i32 = "access_upload"
+    fn install(uploaded: i32) = "access_install"
+    fn finish() = "access_finish"
+}
+
+fn pair_public(path: str) -> bool {
+    path == "/pair" || path == "/api/pair" || path == "/manifest.webmanifest"
+        || path == "/favicon.svg" || path.starts_with("/icons/")
+}
+
+fn on_computer(path: str, read: bool) -> bool {
+    if path == "/mcp" || path == "/usage" || path == "/api/setup" || path == "/api/share/check"
+        || path.starts_with("/api/devices") || path.starts_with("/api/people")
+        || path.starts_with("/api/data") || path.starts_with("/api/sync/")
+        || path.starts_with("/api/usage") || path.starts_with("/api/analytics")
+        || path.starts_with("/api/vault") || path.starts_with("/api/secrets")
+        || path.starts_with("/api/shares") { return true }
+    if path.starts_with("/api/settings/") && path != "/api/settings/defs" { return true }
+    if read { return false }
+    if path.starts_with("/api/reports/") && (path.contains("/share") || path.ends_with("/fetch")) { return true }
+    path == "/api/settings" || path == "/api/update/check"
+        || path.starts_with("/api/projects") || path.starts_with("/api/orgs")
+        || path == "/api/org-order" || path == "/api/project-order"
+        || path.ends_with("/agents-ok") || path.ends_with("/desktop")
+}
+
+fn permitted(path: str, method: str, identity: i32) -> i32 needs { Access } {
+    if path == "" || method == "" { return 400 }
+    if !pair_public(path) && identity == 0 { return 401 }
+    let read = method == "GET" || method == "HEAD"
+    if !read && method != "POST" && method != "DELETE" && method != "PUT" && method != "PATCH" { return 405 }
+    if !read && path != "/mcp" && Access.mime() == 0 { return 415 }
+    if on_computer(path, read) {
+        if read && Access.local() == 0 { return 403 }
+        if !read && Access.own_page() == 0 { return 403 }
+    }
+    if !read && path.starts_with("/api/trackers") && Access.command() != 0 && Access.own_page() == 0 { return 403 }
+    if identity >= 3 && !pair_public(path) { return Access.scope() }
+    0
+}
+
+fn allowed() -> bool needs { Access } {
+    let path_buf = Vec.filled<u8>(4096, 0)
+    let method_buf = Vec.filled<u8>(12, 0)
+    let n = Access.path(mut path_buf)
+    let m = Access.method(mut method_buf)
+    let path = std.text.from_utf8(path_buf.slice(0, n)) ?? ""
+    let method = std.text.from_utf8(method_buf.slice(0, m)) ?? ""
+    let status = permitted(path, method, Access.identity())
+    if status != 0 { Access.refuse(status); return false }
+    if path == "/pair" && Access.pair_page() != 0 { return false }
+    true
+}
+
+// Only the owner's device can seed an empty cloud board. Never replace an
+// existing board or publish a local configuration on a failed transfer.
+fn join_board() needs { Access } {
+    defer Access.finish()
+    if Access.connect() == 0 { return }
+    let owner = Access.owner()
+    if owner < 0 { return }
+    if owner == 1 {
+        let populated = Access.populated()
+        if populated < 0 { return }
+        if populated == 0 {
+            if Access.upload() == 1 { Access.install(1) }
+            return
+        }
+    }
+    Access.install(0)
+}
+
+fn access_request() -> bool needs { Access } {
+    let path_buf = Vec.filled<u8>(4096, 0)
+    let method_buf = Vec.filled<u8>(12, 0)
+    let n = Access.path(mut path_buf)
+    let m = Access.method(mut method_buf)
+    let path = std.text.from_utf8(path_buf.slice(0, n)) ?? ""
+    let method = std.text.from_utf8(method_buf.slice(0, m)) ?? ""
+    let read = method == "GET" || method == "HEAD"
+    if path == "/api/live" {
+        if method == "GET" { Access.socket() } else { Access.refuse(405) }
+    } else if path == "/api/pair" {
+        if read { Access.info() }
+        else if method != "POST" { Access.refuse(405) }
+        else if Access.tries() >= 5 { Access.refuse(429) }
+        else { Access.pair() }
+    } else if path == "/api/sync/join" {
+        if read { Access.join_info() }
+        else if method == "POST" { join_board() }
+        else { Access.refuse(405) }
+    } else if path.starts_with("/api/devices") || path.starts_with("/api/people") {
+        Access.devices()
+    } else { return false }
+    true
+}
+
+fn access_event() needs { Access } { Access.event() }
+fn access_changed() needs { Access } {
+    if Access.connected() != 0 {
+        Access.recheck()
+        Access.notify()
+    }
+}
+fn access_tick() needs { Access } {
+    if Access.connected() != 0 && Access.refresh() != 0 { access_changed() }
+}
+
+test "only the pairing page and its assets bypass the phone gate" {
+    assert pair_public("/pair")
+    assert pair_public("/icons/icon-192.png")
+    assert !pair_public("/api/pairing")
+    assert !pair_public("/api/items")
+    assert !pair_public("/api/live")
+}
+test "administration always stays local" {
+    assert on_computer("/api/settings", false)
+    assert !on_computer("/api/settings", true)
+    assert on_computer("/api/data/export", true)
+    assert on_computer("/api/sync/join", false)
+    assert on_computer("/api/items/1/agents-ok", false)
+}

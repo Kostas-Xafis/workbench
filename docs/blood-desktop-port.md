@@ -2,7 +2,7 @@
 
 The goal is a Linux desktop that can run the same Workbench board as the installed client with less idle CPU and memory. The web interface, its API and the cloud deployment stay shared. A second implementation of every screen would make each new board feature a separate port.
 
-The experimental Linux build now includes a Blood host, paired services and standalone SQLite server. The local server retains a private JavaScript worker for the shared board logic. General distribution remains gated by the checks below. The [direct frame path](blood-framebuffer.md) is available in an opt-in engine build.
+The experimental Linux build now includes a Blood host, paired services and standalone SQLite server. The local server runs in a single native process. The original interface still uses JavaScript in Blood Browser. General distribution remains gated by the checks below. The [direct frame path](blood-framebuffer.md) is available in an opt-in engine build.
 
 ## Milestone 1 · A compiled desktop host
 
@@ -79,9 +79,9 @@ These runs leave real provider credentials, live agents, a long Wayland session 
 
 ## Milestone 3 results
 
-The desktop now ships a compiled [Blood server](../blood/browser/server/main.blood) for the disposable demo and unpaired local boards. It owns the listener, live connections, maintenance schedule and database handles. The [storage module](../blood/browser/server/storage.blood) selects and steps statements, drains writes that return rows and controls schema upgrades. C bindings implement libsoup, GLib, SQLite and the private channels between processes. The gateway still reuses an existing server when possible. A paired desktop runs neither the standalone server nor its worker.
+Milestone 3 shipped a compiled [Blood server](../blood/browser/server/main.blood) for the disposable demo and unpaired local boards. It owns the listener, live connections, maintenance schedule and database handles. The [storage module](../blood/browser/server/storage.blood) selects and steps statements, drains writes that return rows and controls schema upgrades. C bindings implement libsoup, GLib, SQLite and the private channels between processes. The gateway still reuses an existing server when possible. A paired desktop runs neither the standalone server nor its worker.
 
-The package no longer embeds Bun. To preserve the board's behavior without duplicating every rule, [a private Node 24 worker](../blood/browser/server/worker.ts) runs the existing shared routes, access checks, schema definitions and jobs. The build bundles these and the web assets from the checkout. The worker sends synchronous, parameterized database operations to Blood over an inherited socket. This adds a process and a round trip per query. It also leaves much of the application in TypeScript. The desktop build does not change the web server, cloud worker, board schema or Tauri app.
+That build removed the embedded Bun server. To preserve the board's behavior without duplicating every rule, a private Node 24 worker ran the existing shared routes, access checks, schema definitions and jobs. The build bundles these and the web assets from the checkout. The worker sends synchronous, parameterized database operations to Blood over an inherited socket. This adds a process and a round trip per query. It also leaves much of the application in TypeScript. The desktop build does not change the web server, cloud worker, board schema or Tauri app.
 
 ### SQLite compatibility and recovery
 
@@ -102,6 +102,34 @@ The [Linux benchmark](../blood/browser/server/benchmark.py) alternated the previ
 | Median item read | 0.22 ms | 0.82 ms |
 | 90th percentile item read | 0.27 ms | 1.26 ms |
 
-The new standalone path costs about 16 MiB more at idle and uses more CPU during reads. Idle sampling has only 10 ms resolution. These measurements exclude the renderer, paired services and real board history. They cannot establish a change in key-to-screen latency or long-session idle cost. Reproduce with `python3 blood/browser/server/benchmark.py /path/to/previous /path/to/current`.
+The milestone 3 standalone path costs about 16 MiB more at idle and uses more CPU during reads. Idle sampling has only 10 ms resolution. These measurements exclude the renderer, paired services and real board history. They cannot establish a change in key-to-screen latency or long-session idle cost. Reproduce with `python3 blood/browser/server/benchmark.py /path/to/previous /path/to/current`.
 
 Both PNG and direct RGBA desktop tests saved a local answer, received paired updates and returned to a separate local database after unpairing. The standalone listener limits uploads to 32 MiB per request and 40 MiB in aggregate. The desktop remains experimental. Disposable X11 tests and a temporary signing key do not establish production upgrade safety, accessibility coverage, sustained Wayland performance or compatibility with every board size.
+
+## Native standalone server
+
+The [Blood event loop](../blood/browser/server/main.blood) now dispatches requests in process. Blood coordinates access, migration, live connections, backups, trackers and agent maintenance. The native C code implements much of the domain logic, including SQL queries, body validation, member filtering, vault operations and report generation. Handlers use the same SQLite connection. The socket adapter remains in the test harness so shared database suites still exercise the Blood driver.
+
+The desktop build extracts schema definitions, access tables, templates and the existing web assets with Bun. The packaged server has no Node, Bun, application worker bundle or query transport process. The web interface continues to use JavaScript in the browser. The paired desktop still uses the gateway and computer helper. It bypasses this server entirely. The unsigned stock package shrank from 150.2 to 29.9 MiB. The changed release manifest requires installing a complete directory alongside the previous build.
+
+### Compatibility
+
+The native routes are a separate implementation of the board rules. The desktop tests exercise disposable databases, loopback peers and simulated providers. They cover device admission and revocation, member visibility, local edits, backup recovery, live updates and a simulated pairing transition. Both PNG and RGBA builds passed the desktop scenarios. A second check compared HTTP status and top-level fields on 24 demo reads. Matching fields alone cannot establish equal behavior for every value, write or error case.
+
+The [standalone limitations](../blood/browser/README.md#which-services-run) matter most for agent-heavy boards. The server refuses unsupported command overrides and capped launches. Autopilot needs local reactivation after a restart. Member access to local controls is more restrictive, queue grouping is simpler and MCP exposes a subset of tools. Uploading encrypted data source credentials requires a subsequent `wb sync sources`. Use a running original server with `--port 4321` for the shared TypeScript behavior.
+
+### Server benchmark after removing the worker
+
+Run `python3 blood/browser/server/benchmark.py dist/workbench-blood-m3-linux-x64 dist/workbench-blood-linux-x64` from the repository. Repeat with `--extra 600`. Each size uses three fresh demo profiles per package in alternating order. The larger profile adds identical synthetic items with 275-character bodies after the first ping. Launch timing therefore always measures a fresh two-item demo. The benchmark checks the returned data and includes loopback HTTP and Python JSON decoding in latency. CPU and proportional memory include the standalone service and its children. The desktop host, browser, paired services and cloud are outside this measurement.
+
+| Median across three runs | Two items, worker | Two items, native | 602 items, worker | 602 items, native |
+| --- | ---: | ---: | ---: | ---: |
+| Idle PSS | 63.75 MiB | 3.78 MiB | 63.77 MiB | 3.83 MiB |
+| CPU time for 100 single reads | 130 ms | 40 ms | 160 ms | 50 ms |
+| Median single read | 1.14 ms | 0.60 ms | 1.70 ms | 0.63 ms |
+| 90th percentile single read | 2.15 ms | 0.79 ms | 4.34 ms | 1.03 ms |
+| Median full list read | 1.12 ms | 0.77 ms | 38.62 ms | 21.72 ms |
+| CPU time for ten full lists | 10 ms | <10 ms | 330 ms | 160 ms |
+| PSS after ten full lists | 65.07 MiB | 3.73 MiB | 71.94 MiB | 8.07 MiB |
+
+In the two-item runs, first ping improved from 197 to 16 ms. The three-second idle samples recorded 0–10 ms of CPU with the worker and zero ticks with the native server. The 10 ms counter resolution limits what these samples can show about idle CPU. The demo omits background jobs. These are service measurements on synthetic boards, so the results do not predict frame latency or total desktop memory on a live board.

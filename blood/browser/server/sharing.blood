@@ -1,0 +1,31 @@
+namespace localboard
+
+extern service Sharing {
+    fn check() = "sharing_check"
+    fn list() = "sharing_list"
+    fn stop(all: i32) = "sharing_stop"
+    fn start() = "sharing_start"
+    fn extend() = "sharing_extend"
+    fn tick() = "sharing_tick"
+    fn close() = "sharing_close"
+}
+
+fn sharing_request() -> bool needs { Access, Sharing } {
+    let buf = Vec.filled<u8>(512, 0)
+    let n = Access.path(mut buf)
+    let path = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    let get = Vec.filled<u8>(16, 0)
+    let m = Access.method(mut get)
+    let verb = std.text.from_utf8(get.slice(0, m)) ?? ""
+    if path == "/api/share/check" && verb == "GET" { Sharing.check(); return true }
+    if path == "/api/shares" && verb == "GET" { Sharing.list(); return true }
+    let parts = path.split("/")
+    if path == "/api/shares/stop-all" && verb == "POST" { Sharing.stop(1); return true }
+    if !path.starts_with("/api/reports/") || parts.len() < 5 || parts[4] != "share" { return false }
+    if Access.own_page() == 0 { Access.refuse(403); return true }
+    if parts.len() == 5 && verb == "POST" { Sharing.start() }
+    else if parts.len() == 5 && verb == "DELETE" { Sharing.stop(0) }
+    else if parts.len() == 6 && parts[5] == "extend" && verb == "POST" { Sharing.extend() }
+    else { Access.refuse(405) }
+    true
+}
