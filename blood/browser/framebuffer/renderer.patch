@@ -1,3 +1,16 @@
+diff --git a/install.sh b/install.sh
+index 372752a..64ed33a 100755
+--- a/install.sh
++++ b/install.sh
+@@ -202,6 +202,8 @@ if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
+         if command -v sha256sum >/dev/null; then sha256sum -c digest; else shasum -a 256 -c digest; fi
+     )
+     bounded 600 sh "$work/install" --version "$version"
++    # Forget a different compiler found on PATH before this local install.
++    hash -r
+ fi
+ blood --version | grep -F "blood $version "
+ bounded 300 blood pkg fetch
 diff --git a/pkg/app/cdp_cycle.blood b/pkg/app/cdp_cycle.blood
 index 7ff30d7..8164c80 100644
 --- a/pkg/app/cdp_cycle.blood
@@ -23,7 +36,7 @@ index 8ab41cb..afed3ac 100644
      /// Take the commands that have come.
      fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>);
 diff --git a/pkg/app/cdp_screencast.blood b/pkg/app/cdp_screencast.blood
-index 2a1e5a5..3b73656 100644
+index 2a1e5a5..ce098ce 100644
 --- a/pkg/app/cdp_screencast.blood
 +++ b/pkg/app/cdp_screencast.blood
 @@ -3,6 +3,7 @@ namespace app
@@ -42,7 +55,7 @@ index 2a1e5a5..3b73656 100644
                  session, jpeg: format == "jpeg", quality: std.f64.clamp(j_num(v, "quality", 80.0), 1.0, 100.0).to_u32()
                  width: j_num(v, "maxWidth", 0.0), height: j_num(v, "maxHeight", 0.0)
                  every: std.f64.max(1.0, j_num(v, "everyNthFrame", 1.0)).to_u64(), most: std.f64.clamp(j_num(v, "maxFramesInFlight", 2.0), 1.0, 60.0).to_u64()
-@@ -66,7 +68,7 @@ priv fn page_marks(mut p: web.Page) -> u64 {
+@@ -66,21 +68,32 @@ priv fn page_marks(mut p: web.Page) -> u64 {
  }
 
  /// Take the pictures that are due. Returns when to look again, `std.u64.MAX` when nobody watches.
@@ -51,8 +64,27 @@ index 2a1e5a5..3b73656 100644
      if c.casts.is_empty() { return std.u64.MAX }
      let now = std.perf.now_ns()
      if !c.frames[0].seen.commit { return now + CAST_GAP }
-@@ -80,7 +82,7 @@ priv fn cast_tick(mut c: Cdp, mut p: web.Page) -> u64 needs { std.tasks.Tasks }
-     now + CAST_GAP
+     let marks = page_marks(mut p)
++    let next = now + CAST_GAP
+     for i in 0..c.casts.len() {
+         let x: view Cast = c.casts[i]
+-        if x.waiting >= x.most || now < x.at + CAST_GAP { continue }
++        if x.waiting >= x.most { continue }
++        // Direct frames are for interactive display. A changed scene may
++        // be ready before the video cadence, especially after a hover.
++        // Keep the normal wakeup interval when nothing has changed.
++        if x.surface > 0 && x.marks != marks {
++            let due = x.at + 12_000_000
++            if now < due {
++                next = std.num.min(next, due)
++                continue
++            }
++        } else if now < x.at + CAST_GAP { continue }
+         if x.sent > 0 && x.marks == marks && now < x.at + CAST_LOOK { continue }
+         cast_one(mut c, mut p, i, marks)
+     }
+-    now + CAST_GAP
++    next
  }
 
 -priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.tasks.Tasks } {
@@ -60,7 +92,7 @@ index 2a1e5a5..3b73656 100644
      // A turn may have changed the DOM without reading geometry. The
      // renderer consumes an existing layout; don't paint the last one and
      // then mark the new version as seen.
-@@ -103,6 +105,15 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
+@@ -103,6 +116,15 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
      c.casts[i].hash = hash
      c.casts[i].seen += 1
      if (c.casts[i].seen - 1) % c.casts[i].every != 0 { return }

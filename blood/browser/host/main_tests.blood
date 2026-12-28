@@ -1,5 +1,14 @@
 namespace browser
 
+test "only main frame history counts towards periodic collection" {
+    let data = r#"{"frameId":"a","url":"http://127.0.0.1:24812/#inbox","navigationType":"fragment"}"#
+    assert route_count(2, "a", data) == 3
+    assert route_count(2, "report", data) == 2
+    assert route_count(2, "", data) == 2
+    assert route_count(2, "a", "{}") == 2
+    assert route_count(ROUTES_PER_COLLECTION, "a", data) == ROUTES_PER_COLLECTION
+}
+
 test "capture follows the first frame, then focus and visibility" {
     let v = Capture {}
     assert !continuous(v, true, true)

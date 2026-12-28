@@ -62,6 +62,8 @@ After a build, `bun run test:browser` uses the build dependencies plus a C compi
 
 GTK displays PNG frames by default. A build with the optional patched engine can send read-only RGBA frames directly to GTK. Run `WB_BROWSER_FRAMEBUFFER=1 ./workbench-browser` for a disposable trial. The stock engine falls back to PNG. To save CPU, the desktop stops capturing frames when hidden and repaints on changes when unfocused or after five seconds of inactivity. Focused editors, reports and animations keep continuous capture. Input resumes capture, so the first click after a pause may take an extra frame. The board and notifications keep running in the background. The private renderer uses an 8 MiB allocation threshold on glibc to help release large frame buffers.
 
+The desktop keeps navigation links and icons in place when only the selection changes. It also reuses the previous heading and asks the renderer to collect temporary script objects after every eight main-page history changes, once a frame has been presented. With the patched renderer and direct frames enabled, a changed scene can be captured 12 ms after the previous capture. Unchanged scenes keep the regular polling interval. The stock PNG renderer keeps its original timing.
+
 The two desktop clients can share one local helper. To test the bundled helper when the installed desktop is running its own helper, quit both desktops completely and open this one first. A separately managed helper can continue to serve both.
 
 Assistive tools cannot see a native tree of page controls. Rich input methods, multiple windows and arbitrary third-party web content are limited. The paired page needs a connection to open.

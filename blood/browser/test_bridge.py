@@ -11,6 +11,46 @@ ENGINE = HERE / "blood-browser"
 
 
 class BridgeTests(unittest.TestCase):
+    def test_navigation_reuses_controls_but_refreshes_changed_content(self):
+        script = """
+        (() => {
+            function paint(el, html) {
+                if (el._html === html) return;
+                el.innerHTML = el._html = html;
+            }
+            SCRIPT
+            window.dispatchEvent(new Event("load"));
+            const nav = document.getElementById("nav-projects");
+            const head = document.getElementById("here");
+            const group = '<button aria-expanded="true">Team</button>';
+            const rows = (name, active) => group + '<div>' + ["One", name].map((label, i) =>
+                '<a href="#' + i + '"' + (i === active ? ' aria-current="page"' : '') +
+                '><span>' + label + '</span></a>').join("") + '</div>';
+            paint(nav, rows("Two", 0));
+            const first = nav.querySelector("a"), icon = first.firstChild;
+            paint(nav, rows("Two", 1));
+            const selected = nav.querySelector('[aria-current="page"]');
+            const result = [first === nav.querySelector("a"), icon === first.firstChild,
+                            !first.hasAttribute("aria-current"), selected.textContent];
+            paint(nav, rows("Two", -1));
+            result.push(!nav.querySelector("[aria-current]"));
+            paint(nav, rows("Changed", 1));
+            result.push(nav.querySelector("[aria-current]").textContent);
+            paint(head, '<b>Inbox</b>');
+            const heading = head.firstChild;
+            paint(head, '<span>Logo</span><b>One</b>');
+            paint(head, '<b>Inbox</b>');
+            result.push(heading === head.firstChild);
+            paint(head, '<b>New name</b>');
+            result.push(head.textContent);
+            return result;
+        })()
+        """.replace("SCRIPT", (HERE / "bridge.js").read_text())
+        output = subprocess.check_output([ENGINE, "eval", "http://127.0.0.1:24812/",
+                                          "--html", '<body><nav id="nav-projects"></nav><div id="here"></div>',
+                                          "--script", script], timeout=10)
+        self.assertEqual(json.loads(output), [True, True, True, "Two", True, "Changed", True, "New name"])
+
     def test_desktop_visibility(self):
         script = """
         (() => {

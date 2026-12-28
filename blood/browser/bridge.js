@@ -94,6 +94,48 @@
         window.dispatchEvent(new Event(on ? "focus" : "blur"));
     };
 
+    // Blood Browser 0.1.12 retains detached nodes for the document's
+    // lifetime. Changing the selection used to rebuild every sidebar
+    // link, icon and tab. Only optimize the board's known containers.
+    function reuseNavigation() {
+        if (typeof paint !== "function") return;
+        const draw = paint;
+        const current = ' aria-current="page"';
+        function select(el, html) {
+            if (!el._html || el._html.replace(current, "") !== html.replace(current, "")) return false;
+            // Group toggles and hidden entries also occupy a position.
+            // Fall back to the normal renderer on any structural change.
+            const tags = html.match(/<(?:a|button)\b[^>]*>/g);
+            const links = el.querySelectorAll("a,button");
+            if (!tags || tags.length !== links.length) return false;
+            for (let i = 0; i < tags.length; i++) {
+                if (tags[i].includes(current)) links[i].setAttribute("aria-current", "page");
+                else if (links[i].hasAttribute("aria-current")) links[i].removeAttribute("aria-current");
+            }
+            el._html = html;
+            return true;
+        }
+        // Keep only the preceding heading, including its loaded logo.
+        // A renamed project or a changed icon has different markup.
+        let previous, nodes;
+        paint = (el, html) => {
+            if (el._html === html) return;
+            if (el.id === "here") {
+                const old = el._html, saved = [...el.childNodes];
+                if (previous === html && nodes) {
+                    el.replaceChildren(...nodes);
+                    el._html = html;
+                } else draw(el, html);
+                previous = old;
+                nodes = saved;
+                return;
+            }
+            if ((el.id === "nav-projects" || el.id === "nav-entries" || el.id === "tabbar") &&
+                select(el, html)) return;
+            return draw(el, html);
+        };
+    }
+
     // Restore only the board's own UI preferences in a fresh renderer.
     const profile = /*PROFILE*/false;
     const saved = /*PREFERENCES*/{};
@@ -191,6 +233,7 @@
         if (visible || count === -1) showCount(document.getElementById("board-lost")?.hidden === false ? null : state.projects);
     }
     window.addEventListener("load", () => {
+        reuseNavigation();
         mirrorCache();
         publish();
         // Keep the board's existing update dialog and change the instructions

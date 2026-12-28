@@ -77,10 +77,29 @@ def compare(pipe, sock):
         assert reference.getchannel("A").getextrema() == (255, 255)
         saved.append((pixels, reference))
         print(f"{scale}× {reference.width}x{reference.height} matched every RGBA byte.")
+    # Update the page with an outstanding frame. Even on the shorter
+    # direct-frame interval the renderer must wait for the acknowledgement
+    # and present the latest scene without another input event.
+    pipe.call("Page.startScreencast", format="png", wbSurfaceV1=4, maxFramesInFlight=1)
+    first = event(pipe)
+    with surface(sock, first, 4) as pixels:
+        assert pixels[:] == saved[-1][1].tobytes()
+        pipe.call("Runtime.evaluate", expression="document.querySelector('h2').textContent='Updated'")
+        assert not pipe.events
+        pipe.call("Page.screencastFrameAck", sessionId=first["sessionId"])
+        second = event(pipe)
+        assert second["sessionId"] == first["sessionId"] + 1
+        with surface(sock, second, 4) as updated:
+            assert pixels[:] != updated[:]
+            pipe.call("Page.screencastFrameAck", sessionId=second["sessionId"])
+            pipe.call("Page.stopScreencast")
+            latest = png(frame(pipe)).tobytes()
+            assert updated[:] == latest
+    print("Verified that a pending change is delivered after frame acknowledgement.")
     # Stop accepting frames while CDP remains healthy. Every failed descriptor
     # handoff must fall back to the standard PNG event in that same capture.
     sock.close()
-    assert png(frame(pipe, 4)).tobytes() == saved[-1][1].tobytes()
+    assert png(frame(pipe, 5)).tobytes() == latest
     for pixels, reference in saved:
         assert pixels[:] == reference.tobytes()
         pixels.close()

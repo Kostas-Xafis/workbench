@@ -137,6 +137,18 @@ struct Frame {
 @derive(std.Json)
 struct Navigation { frame: Frame }
 @derive(std.Json)
+struct RouteChange { frameId: str }
+
+// A route creates temporary script objects even when the board reuses
+// its DOM. Bound the outstanding work and collect after presenting a
+// frame. Subframe history (e.g. a report) must not drive collection.
+const ROUTES_PER_COLLECTION: u32 = 8
+fn route_count(count: u32, frame: str, data: str) -> u32 {
+    if frame == "" || count >= ROUTES_PER_COLLECTION { return count }
+    let change = try { std.json.decode<RouteChange>(data)? } catch { _ => return count }
+    if change.frameId == frame { count + 1 } else { count }
+}
+@derive(std.Json)
 struct FrameData {
     frameId: str = ""
     isDefault: bool = false
@@ -189,6 +201,7 @@ fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
     let buf = Vec.filled<u8>(128, 0)
     let metadata = Vec.filled<u8>(65536, 0)
     let main_frame = ""
+    let routes: u32 = 0
     let switching = false
     while true {
         let n = Native.next(mut buf)
@@ -216,11 +229,18 @@ fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
             }
             "Page.screencastFrame" => {
                 Native.frame(Native.visible())
+                if routes >= ROUTES_PER_COLLECTION {
+                    routes = 0
+                    Native.send("Runtime.collectGarbage", "{}")
+                }
                 if !view.started {
                     view.started = true
                     Native.visibility()
                     capture(mut view)
                 }
+            }
+            "Page.navigatedWithinDocument" => {
+                routes = route_count(routes, main_frame, read_metadata(mut metadata))
             }
             "Page.frameNavigated" => {
                 let nav = try { std.json.decode<Navigation>(read_metadata(mut metadata))? } catch {
@@ -231,6 +251,7 @@ fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
                     }
                 }
                 if nav.frame.parentId != "" { continue }
+                routes = 0
                 Native.bind(0)
                 main_frame = ""
                 if board_url(nav.frame.url) {
