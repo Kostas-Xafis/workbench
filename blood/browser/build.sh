@@ -20,6 +20,5 @@ if [ ! -f "$out/blood-browser" ] || ! verify "$out/blood-browser" 2>/dev/null; t
     verify "$stage/package/bin/blood-browser"
     mv "$stage/package/LICENSE" "$stage/package/NOTICES.txt" "$stage/package/bin/blood-browser" "$out/"
 fi
-bun build --compile --minify scripts/browser-demo.ts --outfile "$out/demo"
-install -m 755 blood/browser/shim.py "$out/workbench-browser"
-cp blood/browser/README.md "$out/"
+bun build --compile --minify scripts/browser-gateway.ts --outfile "$out/gateway"
+bun scripts/browser-release.ts

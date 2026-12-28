@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import select
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -19,13 +20,19 @@ def xdo(*args):
     return subprocess.check_output(["xdotool", *args], text=True, timeout=5).strip()
 
 
-def item(port):
+def api(port, path, method="GET", data=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        conn.request("GET", "/api/items/1")
-        return json.load(conn.getresponse())
+        conn.request(method, path, json.dumps(data) if data else None, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        assert 200 <= response.status < 300, (method, path, response.status)
+        return json.load(response)
     finally:
         conn.close()
+
+
+def item(port):
+    return api(port, "/api/items/1")
 
 
 with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
@@ -35,7 +42,7 @@ with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
         assert line.startswith("Temporary Workbench on http://127.0.0.1:"), line
         port = int(line.rsplit(":", 1)[1])
         assert item(port)["title"] == "When should the morning digest arrive?"
-        wid = xdo("search", "--sync", "--onlyvisible", "--pid", str(window.pid), "--name", "Temporary demo")
+        wid = xdo("search", "--all", "--sync", "--onlyvisible", "--pid", str(window.pid), "--name", "Temporary demo")
         xdo("windowfocus", wid)
         # 1280x800 logical pixels. Focus the free-form answer and submit it through the page.
         time.sleep(1)
@@ -73,4 +80,89 @@ with HTTPServer(("127.0.0.1", 0), Moved) as server:
         assert server.requests == ["/api/ping"]
     finally:
         server.shutdown()
-print("Saved the exact answer on the temporary board and rejected a cloud board.")
+print("Saved the exact answer on the temporary board and rejected a cloud handoff on --port.")
+
+
+def title_pixels():
+    # The detail heading is replaced after an incoming change. Sample the
+    # right half of the title, where the short replacement has no ink.
+    from gi.repository import Gdk
+    pix = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), 835, 120, 330, 40)
+    return sum(v < 110 for v in pix.get_pixels()[::pix.get_n_channels()])
+
+
+def paired_window(home, port):
+    import gi
+    gi.require_version("Gdk", "3.0")
+    env = dict(os.environ, WB_APP_DB=str(home / "demo.db"), WB_PORT=str(port))
+    Path(env["WB_APP_DB"] + ".sync.json").write_text(json.dumps({
+        "url": f"http://127.0.0.1:{port}", "token": "test-device", "device": "smoke", "since": "test"
+    }))
+    # More than ten items suppress the first-use guide.
+    for i in range(10):
+        api(port, "/api/items", "POST", {"title": f"Work {i}", "project": "notes", "kind": "task"})
+    with subprocess.Popen([app, "--live"], env=env) as window:
+        try:
+            wid = xdo("search", "--all", "--sync", "--onlyvisible", "--pid", str(window.pid), "--name", "Live board")
+            xdo("windowfocus", wid)
+            time.sleep(1.2)
+            assert title_pixels() > 200, "Missing initial decision"
+            # Faster than the 10-second fallback poll. No manual refresh.
+            api(port, "/api/items/1", "PATCH", {"title": "Breakfast?"})
+            for _ in range(40):
+                time.sleep(.1)
+                if title_pixels() < 30:
+                    break
+            else:
+                raise AssertionError("Incoming WebSocket edit did not repaint the page.")
+            # The incoming title edit adds a history entry above the answer box.
+            xdo("mousemove", "680", "610", "click", "1", "type", "--delay", "25", "Nine")
+            xdo("mousemove", "1144", "654", "click", "1")
+            for _ in range(40):
+                if item(port)["answer"] == "Nine":
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError("No edit arrived from the paired desktop.")
+            xdo("key", "ctrl+plus")
+            time.sleep(.4)
+            profile = Path.home() / ".config/workbench-browser"
+            for _ in range(110):
+                cache = next(profile.glob("*.kept"), None)
+                if cache:
+                    break
+                time.sleep(.1)
+            assert cache and cache.stat().st_mode & 0o777 == 0o600
+            keys = {record["key"] for record in json.loads(cache.read_text())}
+            assert {"about", "/api/projects", "/api/items?bodies=open"} <= keys
+            assert not keys.intersection({"/api/vault", "/api/items", "/api/sources"})
+            # Leaving the simulated shared board should restart on the local
+            # database, with a different renderer and the same visible window.
+            Path(env["WB_APP_DB"] + ".sync.json").unlink()
+            local = subprocess.check_output(["xdotool", "search", "--all", "--sync", "--onlyvisible",
+                "--pid", str(window.pid), "--name", "Local board"], text=True, timeout=12).strip()
+            xdo("windowfocus", local)
+            assert not cache.exists(), "The previous device's board cache survived unpairing."
+            time.sleep(.6)
+            xdo("key", "ctrl+q")
+            assert window.wait(timeout=5) == 0
+            prefs = profile / "window.json"
+            assert json.loads(prefs.read_text())["zoom"] == 1.1
+            assert item(port)["answer"] == "Nine", "Closing desktop stopped the borrowed board."
+        finally:
+            if window.poll() is None:
+                window.terminate()
+
+
+with tempfile.TemporaryDirectory() as folder:
+    home = Path(folder)
+    env = dict(HOME=folder, WB_DB=str(home / "demo.db"), WB_PORT="0", PATH=os.defpath)
+    with subprocess.Popen([app.with_name("gateway"), "--demo"], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as upstream:
+        try:
+            assert select.select([upstream.stdout], [], [], 10)[0], "no test board"
+            paired_window(home, int(upstream.stdout.readline()))
+        finally:
+            upstream.stdin.close()
+            upstream.wait(timeout=5)
+print("A paired window received a change, saved an answer, followed unpairing and persisted zoom.")
