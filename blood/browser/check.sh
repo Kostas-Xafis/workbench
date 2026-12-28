@@ -1,13 +1,33 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
+export WB_BROWSER_DIST="${WB_BROWSER_DIST:-$PWD/dist/workbench-blood-linux-x64}"
+(cd blood/browser/host && DESKTOP_CC="${BLOOD_CC:-clang}" BLOOD_CC="$PWD/gtk-cc" blood test --release)
 bun test test/browser-gateway.test.ts
-/usr/bin/python3 -B blood/browser/test_desktop.py
-/usr/bin/python3 -B blood/browser/test_updates.py
-/usr/bin/python3 -B blood/browser/test_transfers.py
+/usr/bin/python3 -B blood/browser/test_bridge.py
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Each harness includes its production module and a small set of test doubles.
+compile() {
+    "${CC:-cc}" -std=gnu17 -Wall -Wextra -Wno-unused-parameter "$1" -o "$tmp/$2" \
+        $(pkg-config --cflags --libs gtk+-3.0 json-c libsoup-3.0 openssl) -ldl -lm
+}
+
 # Never send test input to a user's desktop or a user's own session bus.
-home=$(mktemp -d)
-trap 'rm -rf "$home"' EXIT
-env -i HOME="$home" PATH="$PATH" LANG=C.UTF-8 XDG_RUNTIME_DIR="$home" \
-    GDK_BACKEND=x11 GDK_SCALE=1 NO_AT_BRIDGE=1 GIO_USE_VFS=local WB_BROWSER_TEST_DISPLAY=1 \
-    xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- /usr/bin/python3 -B blood/browser/smoke.py
+isolated() {
+    home=$(mktemp -d "$tmp/home.XXXXXX")
+    env -i HOME="$home" PATH="$PATH" LANG=C.UTF-8 XDG_RUNTIME_DIR="$home" \
+        GDK_BACKEND=x11 GDK_SCALE=1 NO_AT_BRIDGE=1 GIO_USE_VFS=local WB_BROWSER_TEST_DISPLAY=1 \
+        WB_BROWSER_DIST="$WB_BROWSER_DIST" WB_BROWSER_SCREENSHOT="${WB_BROWSER_SCREENSHOT:-}" \
+        GSETTINGS_BACKEND=memory \
+        xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- "$@"
+}
+
+compile blood/browser/host/desktop_test.c desktop-test
+compile blood/browser/host/test_transfers.c transfers-test
+compile blood/browser/host/test_updates.c updates-test
+env -i HOME="$tmp" PATH="$PATH" LANG=C.UTF-8 XDG_DATA_HOME="$tmp/data" "$tmp/updates-test"
+isolated "$tmp/desktop-test"
+isolated "$tmp/transfers-test"
+isolated /usr/bin/python3 -B blood/browser/smoke.py

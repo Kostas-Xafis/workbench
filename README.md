@@ -31,7 +31,7 @@ A new board opens the setup guide by itself: your name, your first projects, the
 
 ## Optional Blood tools on Linux
 
-The [Blood Browser desktop](blood/browser/README.md) runs the existing web interface in a separate Linux window. Use `bun run build:browser` and `bun run desktop:browser` to try it on a disposable board. Use `bun run desktop:browser:live` for this computer's paired or local board. Edits there are real.
+The [Blood Browser desktop](blood/browser/README.md) runs the existing web interface in a compiled Blood and GTK host on Linux. See the [desktop port plan](docs/blood-desktop-port.md) and [framebuffer experiment](docs/blood-framebuffer.md). Use `bun run build:browser` and `bun run desktop:browser` to try it on a disposable board. Use `bun run desktop:browser:live` for this computer's paired or local board. Edits there are real.
 
 The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It builds and runs independently of Tauri. A separate WebKitGTK reader starts when you open an interactive HTML report. The optional [usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both tools are experimental. The existing web board, Tauri app and cloud deployment remain available.
 

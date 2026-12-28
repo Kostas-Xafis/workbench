@@ -13,7 +13,15 @@ import time
 if os.getenv("WB_BROWSER_TEST_DISPLAY") != "1":
     raise SystemExit("Use bun run test:browser to isolate mouse and keyboard events in Xvfb.")
 
-app = Path(__file__).resolve().parents[2] / "dist/workbench-browser-linux-x64/workbench-browser"
+package = Path(os.environ.get("WB_BROWSER_DIST",
+                              Path(__file__).resolve().parents[2] / "dist/workbench-blood-linux-x64"))
+app = package / "workbench-browser"
+with app.open("rb") as binary:
+    assert binary.read(4) == b"\x7fELF", "The desktop host must be a native executable."
+assert not list(package.glob("*.py")), "The package still contains Python runtime modules."
+for args in (["--hidden"], ["--port", "0"], ["--port", "65536"], ["--live", "--port", "1"]):
+    result = subprocess.run([app, *args], capture_output=True, timeout=5)
+    assert result.returncode == 2, (args, result.stderr)
 
 
 def xdo(*args):
@@ -42,10 +50,18 @@ with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
         assert line.startswith("Temporary Workbench on http://127.0.0.1:"), line
         port = int(line.rsplit(":", 1)[1])
         assert item(port)["title"] == "When should the morning digest arrive?"
+        assert Path(f"/proc/{window.pid}/exe").samefile(app), "Host delegated to a runtime."
         wid = xdo("search", "--all", "--sync", "--onlyvisible", "--pid", str(window.pid), "--name", "Temporary demo")
         xdo("windowfocus", wid)
         # 1280x800 logical pixels. Focus the free-form answer and submit it through the page.
         time.sleep(1)
+        if screenshot := os.getenv("WB_BROWSER_SCREENSHOT"):
+            import gi
+            gi.require_version("Gdk", "3.0")
+            from gi.repository import Gdk
+            root = Gdk.get_default_root_window()
+            image = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+            image.savev(screenshot, "png", [], [])
         xdo("mousemove", "680", "530", "click", "1", "type", "--delay", "25", "After breakfast")
         xdo("mousemove", "1144", "577", "click", "1")
         for _ in range(50):

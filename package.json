@@ -23,8 +23,8 @@
 		"build:native": "sh blood/desktop/build.sh",
 		"desktop:native": "bun scripts/native-session.ts",
 		"build:browser": "sh blood/browser/build.sh",
-		"desktop:browser": "./dist/workbench-browser-linux-x64/workbench-browser",
-		"desktop:browser:live": "./dist/workbench-browser-linux-x64/workbench-browser --live",
+		"desktop:browser": "./dist/workbench-blood-linux-x64/workbench-browser",
+		"desktop:browser:live": "./dist/workbench-blood-linux-x64/workbench-browser --live",
 		"desktop:launcher": "bun scripts/native-launcher.ts",
 		"desktop:snapshot": "bun scripts/native-board.ts | ./dist/workbench-native -",
 		"build:server": "bun build --compile --minify --bytecode --sourcemap src/server.ts --outfile src-tauri/binaries/workbench-server-$(rustc --print host-tuple)"

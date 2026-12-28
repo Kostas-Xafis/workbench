@@ -1,0 +1,37 @@
+namespace browser
+
+test "capture follows the first frame, then focus and visibility" {
+    let v = Capture {}
+    assert !continuous(v, true, true)
+    v.ready = true
+    assert continuous(v, false, false)
+    v.started = true
+    assert !continuous(v, false, true)
+    assert !continuous(v, true, false)
+    assert continuous(v, true, true)
+    v.idle = true
+    assert !continuous(v, true, true)
+}
+
+test "privileged changes require user input, queries can run at startup" {
+    assert requires_input("autostart", true)
+    assert !requires_input("autostart", false)
+    assert requires_input("update_install", false)
+    assert requires_input("update_auto", true)
+    assert !requires_input("update_state", false)
+}
+
+test "the bridge belongs to the top-level board and its default world only" {
+    let board = std.json.decode<Navigation>(r#"{"frame":{"id":"a","url":"http://127.0.0.1:24812/#inbox","loaderId":"l"}}"#)?
+    assert board.frame.parentId == ""
+    assert board_url(board.frame.url)
+    assert board_url("http://127.0.0.1:24812/?solo")
+    assert !board_url("http://127.0.0.1:24812/r/1")
+    assert !board_url("http://127.0.0.1:24812.example.org/")
+    let created = std.json.decode<Created>(r#"{"context":{"id":7,"origin":"http://127.0.0.1:24812","auxData":{"isDefault":true,"frameId":"a"}}}"#)?
+    assert trusted("a", created.context)
+    assert !trusted("report", created.context)
+    assert !trusted("", created.context)
+    assert !trusted("a", World { id: 8, origin: "http://127.0.0.1:24812", auxData: FrameData { frameId: "a" } })
+    assert !trusted("a", World { id: 9, origin: "null", auxData: FrameData { frameId: "a", isDefault: true } })
+}

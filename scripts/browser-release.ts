@@ -4,12 +4,11 @@ import { chmod, copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { version } from "../package.json";
 
-const out = join(import.meta.dir, "../dist/workbench-browser-linux-x64");
-const modules = ["desktop.py", "session.py", "updates.py", "transfers.py", "bridge.js", "transfers.js", "report-transfers.js", "README.md"];
+const out = process.env.WB_BROWSER_DIST || join(import.meta.dir, "../dist/workbench-blood-linux-x64");
+const modules = ["bridge.js", "transfers.js", "report-transfers.js", "README.md"];
 for (const name of ["demo", "publisher.pem", "browser.json"]) await rm(join(out, name), { force: true });
 for (const name of modules) await copyFile(join(import.meta.dir, "../blood/browser", name), join(out, name));
 await copyFile(join(import.meta.dir, "../src-tauri/icons/128x128.png"), join(out, "icon.png"));
-await copyFile(join(import.meta.dir, "../blood/browser/shim.py"), join(out, "workbench-browser"));
 await chmod(join(out, "workbench-browser"), 0o755);
 
 const keyFile = process.env.WB_BROWSER_SIGNING_KEY;

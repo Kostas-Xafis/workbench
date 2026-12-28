@@ -1,0 +1,306 @@
+namespace browser
+
+// Native owns GLib objects and the current JSON message. Each borrowed
+// parameter stays valid until the next event. No frame pixels cross the FFI.
+extern service Native {
+    fn open(mode: i32, hidden: i32) -> i32 = "wb_open"
+    fn close() -> i32 = "wb_close"
+    fn window(kind: i32) -> std.ffi.MutPtr<u8> = "gtk_window_new"
+    fn size(window: std.ffi.MutPtr<u8>, w: i32, h: i32) = "gtk_window_set_default_size"
+    fn minimum(window: std.ffi.MutPtr<u8>, w: i32, h: i32) = "gtk_widget_set_size_request"
+    fn overlay() -> std.ffi.MutPtr<u8> = "gtk_overlay_new"
+    fn area() -> std.ffi.MutPtr<u8> = "gtk_event_box_new"
+    fn image() -> std.ffi.MutPtr<u8> = "gtk_image_new"
+    fn add(parent: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>) = "gtk_container_add"
+    fn layer(parent: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>) = "gtk_overlay_add_overlay"
+    fn pass(parent: std.ffi.MutPtr<u8>, child: std.ffi.MutPtr<u8>, enabled: i32) = "gtk_overlay_set_overlay_pass_through"
+    fn mount(window: std.ffi.MutPtr<u8>, area: std.ffi.MutPtr<u8>, image: std.ffi.MutPtr<u8>) = "wb_mount"
+    fn next(mut buf: [u8]) -> u64 = "wb_next"
+    fn send(method: [u8], params: [u8]) = "wb_send"
+    fn attach() = "wb_attach"
+    fn session() = "wb_session"
+    fn install() = "wb_install"
+    fn navigate() = "wb_navigate"
+    fn metrics() = "wb_metrics"
+    fn frame(show: i32) = "wb_frame"
+    fn visibility() = "wb_visibility"
+    fn visible() -> i32 = "wb_visible"
+    fn active() -> i32 = "wb_active"
+    fn timer(ms: i32) = "wb_timer"
+    fn metadata(mut buf: [u8]) -> u64 = "wb_metadata"
+    fn bind(id: i64) = "wb_bind"
+    fn invalidate() = "wb_invalidate"
+    fn request(mut buf: [u8]) -> u64 = "wb_request"
+    fn flag(key: [u8]) -> i32 = "wb_flag"
+    fn gesture() -> i32 = "wb_gesture"
+    fn reply() = "wb_reply"
+    fn reject(reason: [u8]) = "wb_reject"
+    fn cache() = "wb_cache"
+    fn preferences() = "wb_preferences"
+    fn info() = "wb_info"
+    fn count() = "wb_count"
+    fn desktop() = "wb_desktop"
+    fn transfers() = "wb_transfers"
+    fn updates() = "wb_updates"
+    fn control() -> i32 = "wb_control"
+    fn fail(reason: [u8]) = "wb_fail"
+}
+
+struct Capture {
+    ready: bool = false
+    started: bool = false
+    running: bool = false
+    burst: bool = false
+    idle: bool = false
+}
+
+fn continuous(view: Capture, visible: bool, focused: bool) -> bool {
+    view.ready && (!view.started || (visible && focused && !view.idle))
+}
+
+fn stream(mut view: Capture, on: bool) needs { Native } {
+    if view.running == on { return }
+    view.running = on
+    if on {
+        Native.send("Page.startScreencast", r#"{"format":"png"}"#)
+    } else {
+        Native.send("Page.stopScreencast", "{}")
+    }
+}
+
+// One short burst covers an unfocused repaint and any trailing layout.
+// A focus change cancels the timeout so it cannot suspend a newly active view.
+fn capture(mut view: Capture) needs { Native } {
+    let visible = Native.visible() == 1
+    let always = continuous(view, visible, Native.active() == 1)
+    if view.burst && (always || !visible) {
+        view.burst = false
+        Native.timer(0)
+    }
+    if view.ready && visible && !always && !view.burst {
+        Native.timer(160)
+        view.burst = true
+    }
+    stream(mut view, always || view.burst)
+}
+
+fn requires_input(name: str, setting: bool) -> bool {
+    name == "update_install" || name == "update_auto" || (name == "autostart" && setting)
+}
+
+fn command(mut view: Capture) needs { Native } {
+    let buf = Vec.filled<u8>(128, 0)
+    let n = Native.request(mut buf)
+    if n == 0 { return }
+    let name = std.text.from_utf8(buf.slice(0, n)) ?? ""
+    if requires_input(name, Native.flag("on") >= 0) && Native.gesture() == 0 {
+        Native.reject("Use the desktop control to confirm this action.")
+        return
+    }
+    match name {
+        "idle" => {
+            if Native.visible() == 1 && Native.active() == 1 {
+                view.idle = Native.flag("on") == 1
+                capture(mut view)
+            }
+            Native.reply()
+        }
+        "repaint" => {
+            capture(mut view)
+            Native.reply()
+        }
+        "app_info" => Native.info()
+        "snapshot_read" => Native.cache()
+        "snapshot_write" => Native.cache()
+        "preferences" => Native.preferences()
+        "count" => Native.count()
+        "autostart" => Native.desktop()
+        "zoom_level" => Native.desktop()
+        "zoom" => Native.desktop()
+        "notify" => Native.desktop()
+        _ => {
+            if name.starts_with("transfer_") { Native.transfers() }
+            else if name.starts_with("update_") { Native.updates() }
+            else { Native.reject("Unsupported desktop command.") }
+        }
+    }
+}
+
+// A report can have a default context and a matching origin, but it can
+// never own the top-level board frame. Revoke access on every navigation.
+@derive(std.Json)
+struct Frame {
+    id: str
+    url: str
+    parentId: str = ""
+}
+@derive(std.Json)
+struct Navigation { frame: Frame }
+@derive(std.Json)
+struct FrameData {
+    frameId: str = ""
+    isDefault: bool = false
+}
+@derive(std.Json)
+struct World {
+    id: i64
+    origin: str
+    auxData: FrameData
+}
+@derive(std.Json)
+struct Created { context: World }
+
+fn board_url(url: str) -> bool {
+    url == "http://127.0.0.1:24812/" || url.starts_with("http://127.0.0.1:24812/#") ||
+        url.starts_with("http://127.0.0.1:24812/?")
+}
+
+fn trusted(frame: str, world: World) -> bool {
+    frame != "" && world.id > 0 && world.auxData.isDefault &&
+        world.origin == "http://127.0.0.1:24812" && world.auxData.frameId == frame
+}
+
+fn read_metadata(mut buf: Vec<u8>) -> str needs { Native } {
+    let n = Native.metadata(mut buf)
+    std.text.from_utf8(buf.slice(0, n)) ?? ""
+}
+
+fn mount() needs { Native } {
+    let window = Native.window(0)
+    Native.size(window, 1280, 800)
+    Native.minimum(window, 480, 400)
+    let overlay = Native.overlay()
+    let area = Native.area()
+    let image = Native.image()
+    Native.add(overlay, area)
+    Native.layer(overlay, image)
+    Native.pass(overlay, image, 1)
+    Native.add(window, overlay)
+    Native.mount(window, area, image)
+}
+
+fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
+    let opened = Native.open(mode, hidden)
+    if opened == 0 { return 0 }
+    if opened < 0 { return Native.close().to_u8() }
+    mount()
+    Native.send("Target.createTarget", r#"{"url":"about:blank"}"#)
+    let view = Capture {}
+    let buf = Vec.filled<u8>(128, 0)
+    let metadata = Vec.filled<u8>(65536, 0)
+    let main_frame = ""
+    let switching = false
+    while true {
+        let n = Native.next(mut buf)
+        if n == 0 { break }
+        let event = std.text.from_utf8(buf.slice(0, n)) ?? ""
+        if event == "gateway" {
+            let change = Native.control()
+            if change == 1 { switching = true }
+            if change == 2 { break }
+            continue
+        }
+        if switching { continue }
+        match event {
+            "created" => Native.attach()
+            "attached" => {
+                Native.session()
+                Native.send("Page.enable", "{}")
+                Native.send("Runtime.enable", "{}")
+                Native.send("Runtime.addBinding", r#"{"name":"wbNative"}"#)
+                Native.install()
+                Native.metrics()
+                Native.navigate()
+                view.ready = true
+                capture(mut view)
+            }
+            "Page.screencastFrame" => {
+                Native.frame(Native.visible())
+                if !view.started {
+                    view.started = true
+                    Native.visibility()
+                    capture(mut view)
+                }
+            }
+            "Page.frameNavigated" => {
+                let nav = try { std.json.decode<Navigation>(read_metadata(mut metadata))? } catch {
+                    _ => {
+                        Native.bind(0)
+                        Native.fail("Invalid browser navigation.")
+                        continue
+                    }
+                }
+                if nav.frame.parentId != "" { continue }
+                Native.bind(0)
+                main_frame = ""
+                if board_url(nav.frame.url) {
+                    main_frame = nav.frame.id.clone()
+                } else if nav.frame.url != "about:blank" {
+                    Native.navigate()
+                }
+            }
+            "Runtime.executionContextCreated" => {
+                let event_data = try { std.json.decode<Created>(read_metadata(mut metadata))? } catch {
+                    _ => { continue }
+                }
+                if trusted(main_frame, event_data.context) { Native.bind(event_data.context.id) }
+            }
+            "Runtime.executionContextDestroyed" => Native.invalidate()
+            "Runtime.executionContextsCleared" => Native.bind(0)
+            "Runtime.bindingCalled" => command(mut view)
+            "Inspector.targetCrashed" => Native.fail("The renderer crashed.")
+            "resize" => {
+                if view.ready { Native.metrics() }
+                capture(mut view)
+            }
+            "sleep" => {
+                if view.burst {
+                    view.burst = false
+                    stream(mut view, false)
+                }
+            }
+            "visibility" => {
+                view.idle = false
+                Native.visibility()
+                capture(mut view)
+            }
+            "Page.loadEventFired" => {
+                view.idle = false
+                Native.visibility()
+                capture(mut view)
+            }
+            _ => {}
+        }
+    }
+    Native.close().to_u8()
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let mode: i32 = 0
+    let hidden: i32 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "--help" {
+            std.sys.Stdio.eprintln("workbench-browser [--live [--hidden] | --port PORT | --launcher | --remove-launcher]")
+            return 0
+        }
+        if arg == "--hidden" { hidden = 1 }
+        else if mode != 0 { return 2 }
+        else if arg == "--live" { mode = -1 }
+        else if arg == "--launcher" { mode = -2 }
+        else if arg == "--remove-launcher" { mode = -3 }
+        else if arg == "--port" && i < args.len() {
+            mode = std.num.parse_i32(args[i]) ?? 0
+            if mode < 1 || mode > 65535 { return 2 }
+            i += 1
+        } else {
+            std.sys.Stdio.eprintln("Invalid argument. Use --help for desktop modes.")
+            return 2
+        }
+    }
+    if hidden == 1 && mode != -1 { return 2 }
+    provide { Native } { run(mode, hidden) }
+}

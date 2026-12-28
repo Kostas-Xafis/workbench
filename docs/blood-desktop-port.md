@@ -25,3 +25,27 @@ Replace the local server only after validating SQLite compatibility, backups and
 ## Decision criteria
 
 A change is valuable if it removes a runtime dependency, reduces measured resource use or makes a feature more reliable. A rewrite alone does not establish a performance gain. The shared board's large-project Agents query failure affects both clients and must be kept separate from desktop performance results.
+
+## Milestone 1 results
+
+The [Blood entry point](../blood/browser/host/main.blood) now builds the GTK hierarchy, manages browser and capture state, validates the board frame and routes bridge requests. The compiled host links native C modules for platform APIs, pipe transport, transfers and update verification. Its package contains no Python. Bun remains embedded in the gateway and helper. The [frame transport experiment](blood-framebuffer.md) documents the separate engine work needed for direct pixel access.
+
+### Disposable board comparison
+
+Two simultaneous 1280 × 800 Linux desktops used separate temporary demo boards, Xvfb displays and session buses. The builds shared the exact engine and gateway files. The first 20 seconds of measurement covered the focused, settled Inbox. The next 17.4 seconds covered 120 edits at 145 ms intervals with a 2 ms screen polling interval. The memory figures are median proportional set size (PSS), including a proportional share of common pages. The process tree includes the demo server, gateway and renderer.
+
+| Measurement | Previous Python host | Compiled Blood host |
+| --- | ---: | ---: |
+| Idle host memory | 35.4 MiB | 15.0 MiB |
+| Idle process tree memory | 129.4 MiB | 106.9 MiB |
+| Active process tree memory | 130.3 MiB | 108.2 MiB |
+| Idle CPU, one core | 0.55% | 0.40% |
+| Active CPU, one core | 15.45% | 15.22% |
+| Median key to visible edit | 19.74 ms | 19.48 ms |
+| 90th percentile key to visible edit | 21.94 ms | 22.22 ms |
+
+Both demos saved the exact answer. The idle and typed screenshots matched outside the randomly generated demo item reference. These short trials support a memory reduction and similar typing latency. They do not measure a long Wayland session, the paired helper or a personal board.
+
+### Trying the build
+
+See [build and runtime requirements](../blood/browser/README.md). The compiled package is under `dist/workbench-blood-linux-x64`. A previously built Python package under `dist/workbench-browser-linux-x64` can stay in place for comparison. Both hosts use the same live profile and single-instance identity. Quit the active desktop completely before switching builds. The disposable demo can run alongside either.
