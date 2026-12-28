@@ -1,0 +1,52 @@
+namespace gateway
+
+fn sample(method: str, path: str) -> Request {
+    Request { method: method.clone(), path: path.clone(), host: "127.0.0.1:24812", origin: "http://127.0.0.1:24812",
+              site: "same-origin", content: "application/json; charset=utf-8" }
+}
+
+test "only same-origin page requests reach the board" {
+    let request = sample("GET", "/api/items")
+    assert allowed(request, true)
+    request.origin = "null"
+    assert !allowed(request, false)
+    request.origin = ""
+    request.host = "other.local:24812"
+    assert !allowed(request, true)
+    request.host = "127.0.0.1:24812"
+    request.site = "cross-site"
+    assert !allowed(request, true)
+}
+
+test "route patterns match whole non-empty segments and JSON writes" {
+    assert allowed(sample("PATCH", "/api/items/1"), true)
+    assert allowed(sample("PUT", "/api/items/1/check/steps/2"), false)
+    assert !allowed(sample("PUT", "/api/items/1/check/steps/2/"), true)
+    assert !allowed(sample("PUT", "/api/items//check/steps/2"), true)
+    assert !allowed(sample("GET", "/api/items/1%2Fanswer"), true)
+    assert !allowed(sample("GET", "/api/items/a%5cb"), true)
+    assert !allowed(sample("GET", "/api/items/a%00"), true)
+    assert !allowed(sample("GET", "/api/pair"), false)
+    assert !allowed(sample("GET", "/api/sync/join"), true)
+    assert allowed(sample("POST", "/api/sync/join"), false)
+    let edit = sample("POST", "/api/items")
+    edit.content = "application/jsonp"
+    assert !allowed(edit, false)
+    edit.content = "APPLICATION/JSON"
+    assert allowed(edit, true)
+}
+
+test "assets and report URLs exclude arbitrary HTML and nested paths" {
+    assert allowed(sample("HEAD", "/ui/notify.js"), true)
+    assert allowed(sample("GET", "/icons/icon_2.png"), false)
+    assert allowed(sample("GET", "/r/412"), true)
+    assert !allowed(sample("GET", "/r/0"), true)
+    assert !allowed(sample("GET", "/r/01"), true)
+    assert !allowed(sample("GET", "/ui/foo.html"), true)
+    assert !allowed(sample("GET", "/ui/nested/style.css"), true)
+    assert !allowed(sample("GET", "//example.invalid/api/items"), true)
+    assert !allowed(sample("POST", "/"), false)
+    assert vault("/api/secrets/1")
+    assert vault("/api/vault")
+    assert !vault("/api/vaults")
+}

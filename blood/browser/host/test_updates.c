@@ -216,7 +216,13 @@ int main(void) {
     try_stage(TRUE);
     g_assert_cmpstr(jstr(state, "busy"), ==, "restart");
     struct stat st;
-    g_assert_true(g_stat(selected, &st) == 0 && (st.st_mode & 0777) == 0700);
+    g_autofree char *release = g_path_get_dirname(selected);
+    for (guint i = 0; i < G_N_ELEMENTS(files); i++) {
+        g_autofree char *path = g_build_filename(release, files[i], NULL);
+        g_assert_cmpint(g_stat(path, &st), ==, 0);
+        if (i < 6) g_assert_cmpint(st.st_mode & 0777, ==, 0700);
+        else g_assert_cmpint(st.st_mode & 0111, ==, 0);
+    }
     updates_close();
     field(host_info, "version", "1.0.10");
     updates_init();

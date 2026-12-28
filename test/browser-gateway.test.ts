@@ -7,6 +7,13 @@ import { desktopOrigin, startGateway } from "../scripts/browser-gateway";
 import { addItem, addProject, open } from "../src/db";
 
 const secret = "local-fixture-token";
+
+// The compiled gateway writes status on a pipe, independently of the HTTP
+// response socket. Give the reader a bounded chance to receive that event.
+async function waitForStatus(events: unknown[]) {
+	for (let n = 0; !events.length && n < 50; n++) await Bun.sleep(10);
+}
+
 async function fixture(cloud = true) {
 	const home = mkdtempSync(join(tmpdir(), "gateway-test-"));
 	const db = join(home, "board.db");
@@ -139,6 +146,7 @@ test("do not relay credentials across redirects, origins, command endpoints or d
 		f.sync(secret);
 		expect((await f.send("/api/items")).status).toBe(409);
 		expect(f.requests).toHaveLength(1);
+		await waitForStatus(f.status);
 		expect(f.status).toEqual([expect.objectContaining({ changed: true })]);
 	} finally {
 		await f.close();
@@ -150,6 +158,7 @@ test("revoked cloud sessions tell the desktop to discard the stale view", async 
 	try {
 		f.server.revoked = true;
 		expect((await f.send("/api/projects")).ok).toBeFalse();
+		await waitForStatus(f.status);
 		expect(f.status).toEqual([expect.objectContaining({ changed: true, switching: false })]);
 		expect((await f.send("/api/items")).status).toBe(409);
 		expect(f.requests).toHaveLength(1);
@@ -171,6 +180,7 @@ test("port mode never uses device tokens, starts a helper, or changes the existi
 		f.server.db += "-different-board";
 		expect((await f.send("/api/items/1", { method: "PATCH", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(502);
 		expect(f.requests).toHaveLength(2);
+		await waitForStatus(f.status);
 		expect(f.status).toEqual([expect.objectContaining({ changed: true })]);
 	} finally {
 		await f.close();
@@ -212,6 +222,7 @@ test("live mode takes over a stopped local server with the same database and edi
 		expect(gateway.address().server).toBe("attached");
 		await borrowed.stop(true);
 		expect(await (await fetch(through, { unix: socket })).json()).toMatchObject({ title: "Initial title" });
+		await waitForStatus(status);
 		expect(gateway.address().server).toBe("owned");
 		expect(status).toEqual([{ server: "owned", lan: false }]);
 		expect((await fetch(through, { ...edit("Desktop edit"), unix: socket })).ok).toBeTrue();

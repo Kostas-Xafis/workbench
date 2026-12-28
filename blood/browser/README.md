@@ -1,6 +1,6 @@
 # Workbench in Blood Browser
 
-This experimental Linux desktop runs the existing Workbench page in [Blood Browser](https://bloodbrowser.context.dev/). It runs independently of Tauri, WebKit and the native GTK client. The compiled Blood host creates the GTK 3 window, drives the event loop, decides which document may access the desktop and controls frame capture over a private Chrome DevTools Protocol pipe. Its C bindings implement GTK callbacks, I/O, desktop services, file transfers and release verification. The existing JavaScript bridge, Bun gateway and computer helper still ship with it.
+This experimental Linux desktop runs the existing Workbench page in [Blood Browser](https://bloodbrowser.context.dev/). It runs independently of Tauri, WebKit and the native GTK client. The compiled Blood host creates the GTK 3 window, drives the event loop, decides which document may access the desktop and controls frame capture over a private Chrome DevTools Protocol pipe. Its C bindings implement GTK callbacks, I/O, desktop services, file transfers and release verification. Blood also runs the desktop gateway and the paired computer helper. The web interface and JavaScript bridge are unchanged.
 
 ## Start the desktop
 
@@ -14,13 +14,19 @@ bun run desktop:browser        # disposable two-item demo
 bun run desktop:browser:live   # real paired or local board
 ```
 
-The build verifies the pinned Blood Browser 0.1.12 npm archive and executable, then packages the Bun gateway, server and page. For a standalone copy, take the entire `dist/workbench-blood-linux-x64` directory. Run `./workbench-browser` for the demo or `./workbench-browser --live` inside it. The package needs no separate Bun, Blood compiler or Python runtime. Set `WB_BROWSER_DIST` to an absolute output directory to build and test another copy. The `desktop:browser` scripts always open the default build.
+The build verifies the pinned Blood Browser 0.1.12 npm archive and executable, then packages the host, gateway, helper, usage scanner and standalone server. For a standalone copy, take the entire `dist/workbench-blood-linux-x64` directory. Run `./workbench-browser` for the demo or `./workbench-browser --live` inside it. The package needs no separate Bun, Blood compiler or Python runtime. Set `WB_BROWSER_DIST` to an absolute output directory to build and test another copy. The `desktop:browser` scripts always open the default build.
 
 **Edits in live mode go directly to your board.** When this computer is paired, the app reads the existing connection beside the database and connects to the cloud board. It leaves the installed desktop and pairing in place. If pairing changes, the window restarts after confirming the change. A broken connection file stops startup. With no pairing file the app uses a local board, starting a server and creating the database if necessary.
 
 The database comes from `WB_APP_DB`, then `WB_DB`, then an existing `~/Projects/workbench/workbench.db`, otherwise the workbench database in the XDG data directory. The local port defaults to 4321 (`WB_PORT`). A running server or computer helper stays up when this app quits. If the desktop starts its own local server, the tray can enable phone access on the local network. This exposes the board to that network.
 
 Use `./workbench-browser --port 4321` to edit a trusted running local board in a temporary window. Its edits persist on the server. An explicit port or a live-mode `WB_APP_URL` override accepts only a local address and refuses cloud handoffs. The demo discards its server, board and profile on exit.
+
+## Which services run
+
+The gateway owns the private socket, decides which page requests to forward and monitors the board connection. For paired boards it uses the computer helper already on the configured port, or starts the packaged Blood helper. Both services run without Bun. Native libraries handle HTTP, WebSockets, job execution, file access and local command approvals. The helper uses Git and GNU coreutils for repository jobs, the GitHub CLI for GitHub queries and Zenity for interactive command approval. Without Zenity, use `wb helper allow`. Configured agent and tracker commands still require their own tools.
+
+The demo and an unpaired local board use `local-server`, which embeds Bun and the existing SQLite server. Keep that file for offline operation and transitions back to a local board. Launching with `--port` connects to an existing local server.
 
 ## Linux integration
 
@@ -38,10 +44,10 @@ Ordinary builds can check Workbench releases and show upgrade instructions. Rebu
 
 ## Verification and limits
 
-After a build, `bun run test:browser` uses the build dependencies plus a C compiler, Xvfb, xauth, xdotool, dbus-run-session, Python 3 and PyGObject with GTK 3. Python only drives the development tests. The tests use temporary boards, a simulated paired connection and isolated desktop sessions. They cover gateway access, live updates in both directions, desktop services, downloads, release verification and keyboard input.
+After a build, `bun run test:browser` uses the build dependencies plus a C compiler, Xvfb, xauth, xdotool, dbus-run-session, Python 3 and PyGObject with GTK 3. Python only drives the development tests. The tests use temporary boards, a simulated paired connection and isolated desktop sessions. They compare the compiled gateway against the reference contract and exercise the helper over WebSockets and HTTP. Agent tests use mock commands. They cover gateway access, live updates in both directions, desktop services, downloads, release verification and keyboard input.
 
-GTK displays a stream of PNG frames. To save CPU, the desktop stops capturing frames when hidden and repaints on changes when unfocused or after five seconds of inactivity. Focused editors, reports and animations keep continuous capture. Input resumes capture, so the first click after a pause may take an extra frame. The board and notifications keep running in the background. The private renderer uses an 8 MiB allocation threshold on glibc to help release large frame buffers.
+GTK displays PNG frames by default. A build with the optional patched engine can send read-only RGBA frames directly to GTK. Run `WB_BROWSER_FRAMEBUFFER=1 ./workbench-browser` for a disposable trial. The stock engine falls back to PNG. To save CPU, the desktop stops capturing frames when hidden and repaints on changes when unfocused or after five seconds of inactivity. Focused editors, reports and animations keep continuous capture. Input resumes capture, so the first click after a pause may take an extra frame. The board and notifications keep running in the background. The private renderer uses an 8 MiB allocation threshold on glibc to help release large frame buffers.
 
-The two desktop clients can share one local helper. To use the bundled usage reader when the installed desktop is running its own helper, quit both desktops completely and open this one first.
+The two desktop clients can share one local helper. To test the bundled helper when the installed desktop is running its own helper, quit both desktops completely and open this one first. A separately managed helper can continue to serve both.
 
 Assistive tools cannot see a native tree of page controls. Rich input methods, multiple windows and arbitrary third-party web content are limited. The paired page needs a connection to open.

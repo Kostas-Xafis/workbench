@@ -2,9 +2,11 @@
 
 The goal is a Linux desktop that can run the same Workbench board as the installed client with less idle CPU and memory. The web interface, its API and the cloud deployment stay shared. A second implementation of every screen would make each new board feature a separate port.
 
+Milestones 1 and 2 are implemented for the experimental Linux build. The paired desktop has a native execution path. The standalone server still embeds Bun. The [direct frame path](blood-framebuffer.md) is available in an opt-in engine build.
+
 ## Milestone 1 · A compiled desktop host
 
-Blood owns the desktop session and browser lifecycle. GTK, GDK, GLib and operating system calls cross a native interface. The package keeps the pinned Blood Browser, the JavaScript bridge and the compiled Bun gateway and helper. Users should need neither a Python runtime nor a separately installed compiler. Development tests can still use Python.
+Blood owns the desktop session and browser lifecycle. GTK, GDK, GLib and operating system calls cross a native interface. The first package kept the pinned Blood Browser, the JavaScript bridge and the compiled Bun gateway and helper. Users should need neither a Python runtime nor a separately installed compiler. Development tests can still use Python.
 
 The compatibility target is the current Linux shim, including its command line, demo and paired modes, single instance, input, transfers, tray, zoom, notifications, profile, pairing transitions and signed updates. The renderer must stay isolated from the device token, host network and home directory. Only the top-level board may call the desktop bridge. The helper must respect existing command approvals. Preserve the old package during testing and run the new build on temporary boards before trying it with a personal profile.
 
@@ -28,7 +30,7 @@ A change is valuable if it removes a runtime dependency, reduces measured resour
 
 ## Milestone 1 results
 
-The [Blood entry point](../blood/browser/host/main.blood) now builds the GTK hierarchy, manages browser and capture state, validates the board frame and routes bridge requests. The compiled host links native C modules for platform APIs, pipe transport, transfers and update verification. Its package contains no Python. Bun remains embedded in the gateway and helper. The [frame transport experiment](blood-framebuffer.md) documents the separate engine work needed for direct pixel access.
+The [Blood entry point](../blood/browser/host/main.blood) now builds the GTK hierarchy, manages browser and capture state, validates the board frame and routes bridge requests. The compiled host links native C modules for platform APIs, pipe transport, transfers and update verification. Its package contains no Python. That build still embedded Bun in the gateway and helper. The [frame transport experiment](blood-framebuffer.md) documents the separate engine work needed for direct pixel access.
 
 ### Disposable board comparison
 
@@ -49,3 +51,28 @@ Both demos saved the exact answer. The idle and typed screenshots matched outsid
 ### Trying the build
 
 See [build and runtime requirements](../blood/browser/README.md). The compiled package is under `dist/workbench-blood-linux-x64`. A previously built Python package under `dist/workbench-browser-linux-x64` can stay in place for comparison. Both hosts use the same live profile and single-instance identity. Quit the active desktop completely before switching builds. The disposable demo can run alongside either.
+
+## Milestone 2 results
+
+The paired package now starts two Blood executables. The [gateway](../blood/browser/gateway/main.blood) decides which requests can reach the board, monitors pairing and controls local server ownership. The [helper](../blood/browser/helper/main.blood) routes all 15 job types, schedules project refresh and run monitoring, maintains the connection and falls back to HTTP long polling. The [Blood scanner](../blood/usage/main.blood) processes incremental transcript ranges. Substantial C code implements the native bindings and job logic, including libsoup transport, accounting, Git and GitHub queries, project discovery, permissions, trackers and agent supervision.
+
+Build-time generators use the existing route list and model rates. The previous TypeScript gateway supplies a test reference. When this desktop owns the helper, paired operation starts neither Bun nor a local SQLite server. A pre-existing helper keeps running if another desktop owns it. The [standalone entry point](../scripts/browser-local.ts) still embeds Bun for demos, unpaired boards and transitions back to local mode. The larger signed manifest covers all six executables. Upgrade from a previous fixed-file package by installing the complete directory side by side.
+
+### Paired service measurements
+
+Three fresh profiles per package connected to a loopback simulation with one empty project and no agent history. Each run settled for two seconds and sampled both processes once a second for ten seconds. These are medians across the runs, using each process's lower median PSS for each run. They exclude the GTK host, browser and simulated board.
+
+| Idle measurement | Previous Bun services | Blood services |
+| --- | ---: | ---: |
+| Gateway PSS | 16.26 MiB | 1.41 MiB |
+| Computer helper PSS | 18.15 MiB | 4.49 MiB |
+| Combined PSS, median of paired sums | 34.44 MiB | 5.86 MiB |
+| Combined CPU time in ten seconds, range | 10–20 ms | 0 ticks recorded |
+
+The CPU counters resolve only 10 ms. These samples cannot establish a lasting CPU benefit. Reproduce the service comparison with `bun blood/browser/helper/benchmark.ts /path/to/previous /path/to/current`. For key-to-screen timing and CPU during edits see the separate [frame delivery measurements](blood-framebuffer.md).
+
+### Compatibility evidence and limits
+
+The packaged gateway passed the original HTTP and WebSocket contract plus native tests for profile identity, generated routes, large binary transfers, server ownership and pairing changes. Disposable profiles exercised the real gateway and helper together, including Unicode, reconnects, HTTP fallback, unpairing, repository queries, landing detection and incremental cost totals compared with the TypeScript reader. Mock programs exercised command decisions, tracker filters, typed messages, run adoption, stopping and acknowledgements. The GTK suite exercised both browser builds with a simulated paired board.
+
+These runs leave real provider credentials, live agents, a long Wayland session and the user's full usage history untested. External commands depend on local tools and permissions. Explicit project logos must resolve under the project directory. A fallback transcript reader skips individual lines over 64 MiB if the fast scanner rejects a file. The patch for direct frames is optional and PNG stays enabled by default.

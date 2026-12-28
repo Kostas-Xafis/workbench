@@ -47,5 +47,8 @@ if [ -n "${WB_FRAME_ENGINE:-}" ]; then
         mv "$candidate" "$out/blood-browser"
     )
 fi
-bun build --compile --minify scripts/browser-gateway.ts --outfile "$out/gateway"
+sh blood/browser/gateway/build.sh "$out"
+sh blood/browser/helper/build.sh "$out"
+bun build --compile --minify scripts/browser-local.ts --outfile "$out/local-server.new"
+mv "$out/local-server.new" "$out/local-server"
 bun scripts/browser-release.ts

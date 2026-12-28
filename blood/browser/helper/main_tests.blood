@@ -1,0 +1,18 @@
+namespace companion
+
+test "bounded reconnects and cloud tick intervals" {
+    assert backoff(1000) == 2000
+    assert backoff(32000) == 60000
+    assert next_tick(5) == 1000
+    assert next_tick(0) == 60000
+    assert next_tick(15000) == 15000
+}
+
+test "only recognized jobs can reach agent workers" {
+    assert group("run") == 4
+    assert group("tell") == 4
+    assert group("usage") == 1
+    assert group("landing") == 3
+    assert group("shell") == 0
+    assert group("constructor") == 0
+}

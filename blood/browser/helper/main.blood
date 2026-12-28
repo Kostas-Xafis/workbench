@@ -1,0 +1,177 @@
+namespace companion
+
+// One GLib thread owns the connection. Bounded workers handle blocking I/O.
+// Only the message type and job kind cross the control loop. Credentials,
+// transcripts, and command payloads stay in their respective native buffers.
+extern service Device {
+    fn open() -> i32 = "hb_open"
+    fn close() -> i32 = "hb_close"
+    fn now() -> i64 = "hb_now"
+    fn current() -> i32 = "hb_current"
+    fn next(mut event: [u8]) -> u64 = "hb_next"
+    fn kind(mut name: [u8]) -> u64 = "hb_kind"
+    fn connect() = "hb_connect"
+    fn disconnect() = "hb_disconnect"
+    fn hello() = "hb_hello"
+    fn ping() = "hb_ping"
+    fn tick() = "hb_tick"
+    fn delay() -> i64 = "hb_delay"
+    fn poll() = "hb_poll"
+    fn refresh() = "hb_refresh"
+    fn follow() = "hb_follow"
+    fn job(group: i32) = "hb_job"
+    fn control() = "hb_control"
+}
+
+fn group(name: str) -> i32 {
+    match name {
+        "usage" => 1
+        "costs" => 1
+        "projects" => 2
+        "folders" => 2
+        "logo" => 2
+        "git" => 3
+        "code" => 3
+        "landing" => 3
+        "diffstat" => 3
+        "ghruns" => 3
+        "run" => 4
+        "stop" => 4
+        "tell" => 4
+        "tracker" => 4
+        "test" => 4
+        _ => 0
+    }
+}
+
+fn backoff(previous: i64) -> i64 {
+    if previous >= 30000 { return 60000 }
+    previous * 2
+}
+
+fn next_tick(delay: i64) -> i64 {
+    if delay <= 0 { return 60000 }
+    if delay < 1000 { return 1000 }
+    if delay > 60000 { return 60000 }
+    delay
+}
+
+struct Channel {
+    online: bool = false
+    polling: bool = false
+    connecting: bool = false
+    retry: i64 = 0
+    next_poll: i64 = 0
+    interval: i64 = 1000
+    last_pong: i64 = 0
+    ping: i64 = 0
+    tick: i64 = 0
+    follow: i64 = 0
+    refresh: i64 = 0
+    folders_at: i64 = 0
+}
+
+fn service(mut link: Channel, now: i64, sockets: bool) needs { Device } {
+    if link.online {
+        if now >= link.ping {
+            link.ping = now + 30000
+            if now - link.last_pong > 75000 { Device.disconnect() }
+            else { Device.ping() }
+        }
+    } else {
+        if sockets && !link.connecting && now >= link.retry {
+            link.connecting = true
+            Device.connect()
+        }
+        if !link.polling && now >= link.next_poll {
+            link.polling = true
+            Device.poll()
+        }
+    }
+    if now >= link.follow {
+        link.follow = now + 2000
+        Device.follow()
+    }
+    if now >= link.refresh {
+        link.refresh = now + 600000
+        link.folders_at = now
+        Device.refresh()
+    }
+    if now >= link.tick {
+        link.tick = now + 60000
+        if link.online || link.polling { Device.tick() }
+    }
+}
+
+fn run() -> u8 needs { Device } {
+    let mode = Device.open()
+    if mode < 0 { return 1 }
+    let link = Channel {}
+    let ready = false
+    let events = Vec.filled<u8>(96, 0)
+    let names = Vec.filled<u8>(64, 0)
+    while true {
+        let n = Device.next(mut events)
+        if n == 0 { break }
+        let event = std.text.from_utf8(events.slice(0, n)) ?? ""
+        let now = Device.now()
+        if event == "clock" || event == "job" || event == "ready" || event == "connected"
+            || event == "welcome" || event == "stop" || event == "ack" {
+            if Device.current() == 0 { break }
+        }
+        match event {
+            "ready" => {
+                ready = true
+                link.tick = now + 15000
+                link.refresh = now + 600000
+                link.folders_at = now
+                if mode == 1 { link.next_poll = now + 5000 }
+            }
+            "connected" => {
+                link.online = true
+                link.connecting = false
+                link.interval = 1000
+                link.last_pong = now
+                link.ping = now + 30000
+                link.tick = now + 2000
+                Device.hello()
+            }
+            "lost" => {
+                link.connecting = false
+                link.online = false
+                link.interval = backoff(link.interval)
+                link.retry = now + link.interval
+                link.next_poll = now
+            }
+            "polled" => {
+                link.polling = false
+                link.next_poll = now + 100
+            }
+            "poll_failed" => {
+                link.polling = false
+                link.next_poll = now + 10000
+            }
+            "pong" => { link.last_pong = now }
+            "next" => { link.tick = now + next_tick(Device.delay()) }
+            "places_changed" => { if link.online { Device.hello() } }
+            "folders" => { link.refresh = now }
+            "welcome" => Device.control()
+            "stop" => Device.control()
+            "ack" => Device.control()
+            "job" => {
+                if now - link.folders_at >= 30000 { link.refresh = now + 1000 }
+                let length = Device.kind(mut names)
+                let kind = std.text.from_utf8(names.slice(0, length)) ?? ""
+                Device.job(group(kind))
+            }
+            _ => {}
+        }
+        if ready { service(mut link, now, mode == 1) }
+    }
+    Device.close().to_u8()
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    if std.os.args().len() != 0 { return 2 }
+    provide { Device } { run() }
+}

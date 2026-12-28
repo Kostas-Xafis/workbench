@@ -16,6 +16,7 @@
 
 static const char *files[] = {
     "workbench-browser", "gateway", "blood-browser", // executable files first
+    "helper", "usage-scan", "local-server",
     "bridge.js", "transfers.js", "report-transfers.js",
     "icon.png", "LICENSE", "NOTICES.txt", "README.md"
 };
@@ -300,7 +301,7 @@ static gboolean stage(Request *req, Json *doc, GError **error) {
     g_autofree char *key = g_build_filename(req->folder, "publisher.pem", NULL);
     if (!g_file_set_contents_full(key, req->pem, -1, G_FILE_SET_CONTENTS_DURABLE |
                                   G_FILE_SET_CONTENTS_CONSISTENT, 0600, error)) return FALSE;
-    for (guint i = 0; i < 3; i++) {
+    for (guint i = 0; i < 6; i++) {
         g_autofree char *path = g_build_filename(req->folder, files[i], NULL);
         if (g_chmod(path, 0700)) return fail(error, "Could not mark update executable");
     }

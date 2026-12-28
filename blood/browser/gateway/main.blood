@@ -1,0 +1,180 @@
+namespace gateway
+
+// The bindings own the GLib main context, sockets and subprocess handles.
+// Decisions about forwarding, authority, ownership and restart stay here.
+extern service Native {
+    fn demo() -> i32 = "gw_demo"
+    fn configure(port: i32) -> i32 = "gw_configure"
+    fn ping() -> i32 = "gw_ping"
+    fn owned() -> i32 = "gw_owned"
+    fn running() -> i32 = "gw_running"
+    fn pairing() -> i32 = "gw_pairing"
+    fn block(changed: i32) = "gw_block"
+    fn confirm() = "gw_confirm"
+    fn launch(lan: i32) -> i32 = "gw_launch"
+    fn stop() = "gw_stop"
+    fn phone() -> i32 = "gw_phone"
+    fn remember(lan: i32) -> i32 = "gw_remember"
+    fn announce(result: i32) = "gw_announce"
+    fn listen() -> i32 = "gw_listen"
+    fn next() -> i32 = "gw_next"
+    fn metadata(mut buf: [u8]) -> u64 = "gw_metadata"
+    fn reject(status: i32) = "gw_reject"
+    fn forward(vault: i32) = "gw_forward"
+    fn upgrade() = "gw_upgrade"
+    fn response() -> i32 = "gw_response"
+    fn deliver() = "gw_deliver"
+    fn close() = "gw_close"
+    fn error() = "gw_error"
+}
+
+@derive(std.Json)
+struct Request {
+    method: str
+    path: str
+    host: str
+    origin: str
+    site: str
+    content: str
+}
+
+fn public_path(path: str) -> bool {
+    if path == "/" || path == "/favicon.svg" || path == "/manifest.webmanifest" { return true }
+    let parts = path.split("/")
+    if parts.len() != 3 || parts[0] != "" || parts[2] == "" { return false }
+    if parts[1] == "r" {
+        if parts[2].starts_with("0") { return false }
+        for i in 0..parts[2].len() {
+            let b = parts[2].byte(i)
+            if !std.text.is_ascii_digit(b) { return false }
+        }
+        return true
+    }
+    if parts[1] != "icons" && parts[1] != "ui" { return false }
+    for i in 0..parts[2].len() {
+        let b = parts[2].byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' { return false }
+    }
+    parts[1] == "icons" || (parts[2].ends_with(".css") && parts[2].len() > 4)
+        || (parts[2].ends_with(".js") && parts[2].len() > 3)
+}
+
+fn allowed(r: Request, paired: bool) -> bool {
+    if r.host != "127.0.0.1:24812" || (r.origin != "" && r.origin != "http://127.0.0.1:24812") { return false }
+    if r.site != "" && r.site != "same-origin" && r.site != "none" { return false }
+    let read = r.method == "HEAD" || r.method == "GET"
+    if !read {
+        if r.method != "POST" && r.method != "PUT" && r.method != "PATCH" && r.method != "DELETE" { return false }
+        let mime = std.text.ascii_lower_str(r.content)
+        if mime != "application/json" && !mime.starts_with("application/json;") { return false }
+    }
+    if !r.path.starts_with("/api/") { return read && public_path(r.path) }
+    if paired && r.path == "/api/sync/join" { return false }
+    let lower = std.text.ascii_lower_str(r.path)
+    if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00") || lower.contains("\\") { return false }
+    if r.method == "HEAD" { return api_route("GET", r.path.split("/")) }
+    api_route(r.method, r.path.split("/"))
+}
+
+fn vault(path: str) -> bool {
+    path == "/api/vault" || path == "/api/secrets" || path.starts_with("/api/vault/") || path.starts_with("/api/secrets/")
+}
+
+const CLOUD: i32 = 1
+const LOCAL: i32 = 2
+const EXPLICIT: i32 = 3
+
+fn current() -> bool needs { Native } {
+    let status = Native.pairing()
+    if status == 1 { return true }
+    // A replacement file needs a second matching read. A revocation,
+    // malformed file or upstream redirect cannot authorize a switch.
+    if status == 0 { Native.block(1) }
+    else if status == -1 { Native.block(0) }
+    false
+}
+
+fn connect(mode: i32, lan: i32) -> bool needs { Native } {
+    let ping = Native.ping()
+    if ping == 1 { return true }
+    if ping == -2 { Native.block(0) }
+    if ping != 0 || mode == EXPLICIT || !current() || Native.running() == 1 { return false }
+    if Native.launch(lan) == 1 { return true }
+    Native.stop()
+    false
+}
+
+fn phone(mode: i32, setting: i32) needs { Native } {
+    if mode != LOCAL || !current() || Native.owned() != 1 || Native.ping() != 1 || Native.owned() != 1 || !current() {
+        Native.announce(-1)
+        return
+    }
+    if Native.phone() != setting {
+        Native.stop()
+        if !connect(mode, setting) || Native.owned() != 1 || Native.phone() != setting || !current() || Native.remember(setting) != 1 {
+            Native.announce(-2)
+            return
+        }
+    }
+    Native.announce(1)
+}
+
+fn route(mode: i32, mut buf: Vec<u8>) needs { Native } {
+    let n = Native.metadata(mut buf)
+    let request = try { std.json.decode<Request>(std.text.from_utf8(buf.slice(0, n))?)? } catch {
+        _ => { Native.reject(403); return }
+    }
+    if !allowed(request, mode == CLOUD) { Native.reject(403); return }
+    if !current() { Native.reject(409); return }
+    if mode != CLOUD && Native.owned() != 1 {
+        if !connect(mode, -1) { Native.reject(502); return }
+        Native.announce(0)
+        if !current() { Native.reject(409); return }
+    }
+    if request.path == "/api/live" {
+        if request.method == "GET" { Native.upgrade() } else { Native.reject(426) }
+    } else if vault(request.path) { Native.forward(1) } else { Native.forward(0) }
+}
+
+fn run(port: i32) -> u8 needs { Native } {
+    let mode = Native.configure(port)
+    defer Native.close()
+    if mode < 1 { Native.error(); return 1 }
+    // A paired page is usable even when its local helper is unavailable.
+    if !connect(mode, -1) && mode != CLOUD { Native.error(); return 1 }
+    if !current() || Native.listen() != 1 { Native.error(); return 1 }
+    let buf = Vec.filled<u8>(65536, 0)
+    while true {
+        match Native.next() {
+            1 => route(mode, mut buf)
+            2 => {
+                if current() && mode != EXPLICIT && Native.running() == 0 && connect(mode, -1) { Native.announce(0) }
+            }
+            3 => phone(mode, 0)
+            4 => phone(mode, 1)
+            5 => Native.announce(-3)
+            6 => Native.confirm()
+            7 => {
+                let status = Native.response()
+                if status == -1 { Native.block(0) }
+                if !current() { Native.reject(409) }
+                else if status < 200 || (status >= 300 && status < 400 && status != 304) { Native.reject(502) }
+                else { Native.deliver() }
+            }
+            _ => { break }
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--demo" { provide { Native } { return Native.demo().to_u8() } }
+    if args.len() == 1 && args[0] == "--live" { provide { Native } { return run(0) } }
+    if args.len() == 2 && args[0] == "--port" {
+        let port = std.num.parse_i32(args[1]) ?? 0
+        if port > 0 && port <= 65535 { provide { Native } { return run(port) } }
+    }
+    std.sys.Stdio.eprintln("Use --demo, --live or --port PORT.")
+    2
+}
