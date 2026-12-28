@@ -59,6 +59,9 @@ def renderer(socket):
                 sleep .01
             done
             grep -q '0100007F:60EC ' /proc/net/tcp
+            # Keep glibc's dynamic mmap cutoff from climbing after large frames.
+            # Reuse smaller buffers, return large surfaces to the OS on free.
+            export MALLOC_MMAP_THRESHOLD_=8388608 MALLOC_TRIM_THRESHOLD_=8388608
             exec /browser serve --cdp --remote-debugging-pipe --no-first-page 3<&0 4>&1 </dev/null >/dev/null
         """,
     ]

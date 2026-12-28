@@ -94,6 +94,9 @@ def title_pixels():
 def paired_window(home, port):
     import gi
     gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkX11", "3.0")
+    from gi.repository import GdkX11, Gtk
     env = dict(os.environ, WB_APP_DB=str(home / "demo.db"), WB_PORT=str(port))
     Path(env["WB_APP_DB"] + ".sync.json").write_text(json.dumps({
         "url": f"http://127.0.0.1:{port}", "token": "test-device", "device": "smoke", "since": "test"
@@ -107,6 +110,16 @@ def paired_window(home, port):
             xdo("windowfocus", wid)
             time.sleep(1.2)
             assert title_pixels() > 200, "Missing initial decision"
+            # Keep the board visible behind another focused window. Continuous
+            # capture must be off, but a live change should still be painted.
+            other = Gtk.Window()
+            other.set_default_size(60, 40)
+            other.show_all()
+            other.get_display().sync()
+            other_id = str(GdkX11.X11Window.get_xid(other.get_window()))
+            xdo("windowfocus", other_id)
+            time.sleep(.65)
+            assert xdo("getwindowfocus") == other_id
             # Faster than the 10-second fallback poll. No manual refresh.
             api(port, "/api/items/1", "PATCH", {"title": "Breakfast?"})
             for _ in range(40):
@@ -115,6 +128,11 @@ def paired_window(home, port):
                     break
             else:
                 raise AssertionError("Incoming WebSocket edit did not repaint the page.")
+            assert xdo("getwindowfocus") == other_id
+            xdo("windowfocus", wid)
+            other.destroy()
+            # Let focused capture idle, then make sure the first input wakes it.
+            time.sleep(6.3)
             # The incoming title edit adds a history entry above the answer box.
             xdo("mousemove", "680", "610", "click", "1", "type", "--delay", "25", "Nine")
             xdo("mousemove", "1144", "654", "click", "1")

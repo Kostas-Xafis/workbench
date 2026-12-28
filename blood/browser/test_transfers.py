@@ -135,6 +135,37 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(json.loads(output), [True, False, True, False, ["hidden", "visible"]])
 
     @unittest.skipUnless(ENGINE.is_file(), "build the Linux browser package first")
+    def test_snapshot_skips_unchanged_records(self):
+        script = """
+        (async () => {
+            const keep = {wrote: new Map([["inbox","v1"]])};
+            const calls = [];
+            let keptSave = async () => {}, keptForget = async () => {};
+            const keptStore = async () => ({getAll() {
+                calls.push("read");
+                return {result: [], set onsuccess(fn) { fn(); }};
+            }});
+            window.wbNative = message => {
+                const {id, command, args} = JSON.parse(message);
+                if (command === "snapshot_write") calls.push(args.data || "clear");
+                window.wbReply(id, true);
+            };
+            SCRIPT
+            window.dispatchEvent(new Event("load"));
+            await keptSave();
+            await keptSave();
+            keep.wrote.set("inbox","v2");
+            await keptSave();
+            await keptForget();
+            await keptSave();
+            return calls;
+        })()
+        """.replace("SCRIPT", (HERE / "bridge.js").read_text().replace("/*PROFILE*/false", "true"))
+        output = subprocess.check_output([ENGINE, "eval", "http://127.0.0.1:24812/", "--html", "<body>",
+                                          "--script", script], timeout=10)
+        self.assertEqual(json.loads(output), ["read", "[]", "read", "[]", "clear", "read", "[]"])
+
+    @unittest.skipUnless(ENGINE.is_file(), "build the Linux browser package first")
     def test_report_boundary(self):
         script = """
         (() => {

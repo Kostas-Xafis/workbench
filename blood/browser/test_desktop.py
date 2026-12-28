@@ -35,6 +35,29 @@ def spin_until(done):
 
 
 @unittest.skipUnless("--isolated" in sys.argv, "Run this file directly to isolate the session")
+class CaptureTest(unittest.TestCase):
+    def test_blur_invalidations_and_resume(self):
+        send = Mock()
+        stream = desktop.FrameStream(send)
+        stream.update(True, True)
+        stream.update(True, False)
+        spin_until(lambda: not stream.running)
+        send.assert_called_with("Page.stopScreencast")
+        stream.refresh()
+        stream.refresh()
+        self.assertEqual(send.call_count, 3)
+        send.assert_called_with("Page.startScreencast", format="png")
+        stream.update(True, True)
+        self.assertIsNone(stream.timer)
+        self.assertTrue(stream.running)
+        stream.update(False, False)
+        stream.refresh()
+        self.assertEqual(send.call_count, 4)
+        self.assertFalse(stream.running)
+        self.assertIsNone(stream.timer)
+
+
+@unittest.skipUnless("--isolated" in sys.argv, "Run this file directly to isolate the session")
 class DesktopTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(dir=Path.home()))

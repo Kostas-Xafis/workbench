@@ -40,4 +40,8 @@ Ordinary builds can check Workbench releases and show upgrade instructions. Rebu
 
 After a build, `bun run test:browser` requires Xvfb, xauth, xdotool and python3-cryptography. The tests use temporary boards, a simulated paired connection and isolated desktop sessions. They cover gateway access, live updates in both directions, desktop services, downloads, release verification and keyboard input.
 
-GTK displays a stream of PNG frames. Encoding and decoding cost CPU, and assistive tools cannot see a native tree of page controls. Rich input methods, multiple windows and arbitrary third-party web content are limited. The paired page needs a connection to open.
+GTK displays a stream of PNG frames. To save CPU, the desktop stops capturing frames when hidden and repaints on changes when unfocused or after five seconds of inactivity. Focused editors, reports and animations keep continuous capture. Input resumes capture, so the first click after a pause may take an extra frame. The board and notifications keep running in the background. The private renderer uses an 8 MiB allocation threshold on glibc to help release large frame buffers.
+
+The two desktop clients can share one local helper. To use the bundled usage reader when the installed desktop is running its own helper, quit both desktops completely and open this one first.
+
+Assistive tools cannot see a native tree of page controls. Rich input methods, multiple windows and arbitrary third-party web content are limited. The paired page needs a connection to open.

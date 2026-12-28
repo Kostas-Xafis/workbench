@@ -171,6 +171,45 @@ class Notifications:
             self.bus = None
 
 
+class FrameStream:
+    """Keep live data running without continuously capturing a background window."""
+
+    def __init__(self, send):
+        self.send = send
+        self.running = False
+        self.visible = self.focused = False
+        self.timer = None
+
+    def set_running(self, on):
+        if self.running == on:
+            return
+        self.running = on
+        if on:
+            self.send("Page.startScreencast", format="png")
+        else:
+            self.send("Page.stopScreencast")
+
+    def update(self, visible, focused):
+        self.visible, self.focused = visible, focused
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+        self.set_running(visible)
+        if visible and not focused:
+            self.refresh()
+
+    def refresh(self):
+        if self.visible and not self.focused and not self.timer:
+            self.set_running(True)
+            # Keep the stream briefly for the browser to paint async changes.
+            self.timer = GLib.timeout_add(160, self.pause)
+
+    def pause(self):
+        self.timer = None
+        self.set_running(False)
+        return False
+
+
 class Desktop:
     def __init__(self, window, executable, profile, emit, navigate, zoom, hidden=False):
         self.window, self.executable, self.emit, self.zoom = window, executable, emit, zoom

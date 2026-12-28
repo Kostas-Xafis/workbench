@@ -34,6 +34,46 @@
     // Let the page end presence when the GTK window is put away. Losing
     // focus alone should enable notifications without ending presence.
     let focused = false, visible = true;
+    // Blood still checks the scene every frame when a screencast produces no
+    // output. When idle or unfocused, ask GTK for a brief capture only
+    // after a change. Never stop the page's timers, notifications or socket.
+    let changes, repaintTimer, reportTimer, idle = false, lastInput = performance.now();
+    function repaint() {
+        if ((focused && !idle) || !visible || repaintTimer) return;
+        repaintTimer = setTimeout(() => {
+            repaintTimer = null;
+            if ((!focused || idle) && visible) invoke("repaint").catch(() => {});
+        }, 180);
+    }
+    function observeBackground() {
+        changes?.disconnect();
+        clearInterval(reportTimer);
+        clearTimeout(repaintTimer);
+        repaintTimer = null;
+        if ((focused && !idle) || !visible || !document.body) return;
+        changes ??= new MutationObserver(repaint);
+        changes.observe(document.body, {subtree:true, childList:true, characterData:true, attributes:true});
+        // Changes inside sandboxed reports are invisible to the parent observer.
+        reportTimer = setInterval(() => {
+            if (typeof state !== "undefined" && state.report) repaint();
+        }, 2000);
+    }
+    window.addEventListener("load", observeBackground);
+    document.addEventListener("load", repaint, true);
+    document.addEventListener("scroll", repaint, true);
+    function setIdle(on) {
+        if (on === idle) return;
+        idle = on;
+        observeBackground();
+        invoke("idle", {on}).catch(() => {});
+    }
+    function activity() {
+        lastInput = performance.now();
+        if (idle) setIdle(false);
+    }
+    for (const name of ["pointerdown", "pointermove", "wheel", "keydown", "input", "focusin"]) {
+        window.addEventListener(name, activity, {capture:true, passive:true});
+    }
     document.hasFocus = () => focused;
     Object.defineProperties(document, {
         hidden: {get: () => !visible},
@@ -42,11 +82,15 @@
     window.wbVisible = on => {
         if (on === visible) return;
         visible = on;
+        activity();
+        observeBackground();
         document.dispatchEvent(new Event("visibilitychange", {bubbles: true}));
     };
     window.wbFocus = (on) => {
         if (on === focused) return;
         focused = on;
+        activity();
+        observeBackground();
         window.dispatchEvent(new Event(on ? "focus" : "blur"));
     };
 
@@ -73,9 +117,10 @@
     function mirrorCache() {
         if (!profile || typeof keptSave !== "function" || typeof keptForget !== "function") return;
         const save = keptSave, forget = keptForget;
-        let revision = 0;
+        let revision = 0, mirrored = "", mirroredAt = 0;
         keptForget = async options => {
             revision++;
+            mirrored = "";
             await Promise.all([forget(options), invoke("snapshot_write").catch(() => {})]);
         };
         keptSave = async () => {
@@ -83,11 +128,20 @@
             await save();
             if (keep.off || keep.opening || !keep.wrote.size) return;
             try {
+                // A 304 refreshes timestamps in IndexedDB. Avoid loading and
+                // serializing megabytes through CDP for timestamps alone.
+                // Checkpoint them hourly so the on-disk view still ages out.
+                const version = JSON.stringify([...keep.wrote]);
+                if (version === mirrored && performance.now() - mirroredAt < 3600000) return;
                 const request = (await keptStore("readonly")).getAll();
                 request.onsuccess = () => {
                     if (current !== revision || keep.off) return;
                     const data = JSON.stringify(request.result);
-                    invoke("snapshot_write", data.length <= 8 * 1024 * 1024 ? {data} : {}).catch(() => {});
+                    invoke("snapshot_write", data.length <= 8 * 1024 * 1024 ? {data} : {}).then(() => {
+                        if (current !== revision) return;
+                        mirrored = version;
+                        mirroredAt = performance.now();
+                    }).catch(() => {});
                 };
             } catch {}
         };
@@ -114,6 +168,13 @@
     function publish() {
         // The gateway's retry page has the same URL but no board state.
         if (typeof state === "undefined") return;
+        if (visible && focused) {
+            // Keep carets, reports and animation playing. Input resumes full
+            // capture immediately without waiting for the next timer tick.
+            const editing = document.activeElement?.matches("textarea,input,[contenteditable]");
+            setIdle(performance.now() - lastInput > 5000 && !editing && !state.report &&
+                !document.getAnimations?.().length);
+        }
         try {
             const prefs = {};
             for (let i=0; i<localStorage.length; i++) {

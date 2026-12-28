@@ -21,7 +21,7 @@ try:
 except ImportError:  # Older GLib
     GLibUnix = None
 
-from desktop import Desktop, activate_existing, install_launcher, _write
+from desktop import Desktop, FrameStream, activate_existing, install_launcher, _write
 from session import HERE, ORIGIN, session
 from transfers import Transfers
 from updates import Updates
@@ -96,7 +96,9 @@ class Browser:
         self.desktop = Desktop(self.window, EXECUTABLE, profile, self.emit, self.go, self.zoom, args.hidden)
         self.updates = Updates(profile, info["version"], self.emit, self.desktop.set_update)
         self.zoom(self.desktop.level)
-        self.hidden_frame = None
+        self.frames = FrameStream(self.send)
+        self.minimized = False
+        self.window.connect("window-state-event", self.window_state)
         self.window.connect("notify::is-active", lambda *_: self.focus())
         self.window.connect("map", lambda *_: self.visibility())
         self.window.connect("unmap", lambda *_: self.visibility())
@@ -129,7 +131,6 @@ class Browser:
                 self.show_after_switch = self.window.get_visible()
                 self.context = None
                 self.image.clear()
-                self.hidden_frame = None
                 self.window.hide()
                 return True
             if self.switching and status.get("restart"):
@@ -151,13 +152,21 @@ class Browser:
 
     def focus(self):
         self.evaluate("window.wbFocus?.(" + json.dumps(self.window.is_active()) + ")")
+        if self.session and not self.startup:
+            self.frames.update(self.window.get_mapped() and not self.minimized, self.window.is_active())
+
+    def window_state(self, window, event):
+        if event.changed_mask & Gdk.WindowState.ICONIFIED:
+            self.minimized = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
+            self.visibility()
+        return False
 
     def visibility(self):
-        visible = self.window.get_mapped()
+        visible = self.window.get_mapped() and not self.minimized
         self.evaluate("window.wbVisible?.(" + json.dumps(visible) + ")")
-        if visible and self.hidden_frame:
-            self.display(self.hidden_frame)
-            self.hidden_frame = None
+        self.focus()
+        if not visible:
+            self.image.clear()
 
     def evaluate(self, script):
         if self.context is not None:
@@ -193,7 +202,14 @@ class Browser:
         try:
             if name in ("update_auto", "update_install") or (name == "autostart" and "on" in args):
                 self.transfers.require_gesture()
-            if name == "app_info":
+            if name == "idle":
+                if self.frames.visible and self.window.is_active():
+                    self.frames.update(True, not args.get("on"))
+                resolve()
+            elif name == "repaint":
+                self.frames.refresh()
+                resolve()
+            elif name == "app_info":
                 resolve({k: self.info[k] for k in ("version", "server", "port")})
             elif name == "snapshot_read" and self.snapshot:
                 if self.snapshot.exists():
@@ -250,7 +266,6 @@ class Browser:
         elif method == "Runtime.bindingCalled":
             self.command(params)
         elif method == "Page.loadEventFired":
-            self.focus()
             self.visibility()
         elif method == "Inspector.targetCrashed":
             self.fail("The renderer crashed.")
@@ -317,16 +332,15 @@ class Browser:
         self.send("Page.addScriptToEvaluateOnNewDocument", source=self.script)
         self.metrics()
         self.send("Page.navigate", url=self.url)
-        self.send("Page.startScreencast", format="png")
+        self.frames.set_running(True)
 
     def frame(self, params):
         if self.startup:
             GLib.source_remove(self.startup)
             self.startup = None
-        if self.window.get_mapped():
+            self.visibility()
+        if self.window.get_mapped() and not self.minimized:
             self.display(params["data"])
-        else:
-            self.hidden_frame = params["data"]
         self.send("Page.screencastFrameAck", sessionId=params["sessionId"])
 
     def display(self, data):
@@ -349,6 +363,7 @@ class Browser:
         if self.session and self.size:
             self.send("Emulation.setDeviceMetricsOverride", width=round(self.size[0] / self.level),
                       height=round(self.size[1] / self.level), deviceScaleFactor=self.level, mobile=False)
+            self.frames.refresh()
 
     @staticmethod
     def modifiers(state):
