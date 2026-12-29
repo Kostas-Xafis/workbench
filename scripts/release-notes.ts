@@ -24,18 +24,22 @@ const subjects = (await $`git log --no-merges --format=%s ${range}`.text())
 	.filter((s) => s && !/^Release \d+\.\d+\.\d+\S*$/.test(s) && !/^Merge (branch|pull request|remote-tracking branch) /.test(s));
 
 const version = tag.replace(/^v/, "");
+// Use the same release summary on GitHub and in the desktop updater.
+const summary = Bun.file(join(import.meta.dir, "../docs/releases", tag + ".md"));
+const changes = /^v\d+\.\d+\.\d+$/.test(tag) && await summary.exists()
+	? (await summary.text()).trim()
+	: subjects.map((s) => `- ${s}`).join("\n");
 const lines = [
 	prev ? `## Changes since ${prev}` : "## Changes (first release)",
 	"",
-	...subjects.map((s) => `- ${s}`),
+	changes,
 	"",
 	"## Downloads",
 	"",
-	`- \`Workbench_${version}_amd64.deb\`: the desktop app for Debian and Ubuntu (\`sudo apt install ./Workbench_${version}_amd64.deb\`).`,
-	`- \`Workbench_${version}_amd64.AppImage\`: the desktop app for any Linux; make it executable and run it.`,
-	`- \`workbench-server_${version}_linux_x86_64\`: the board's server alone, one file, for running it without the app (e.g. as a systemd service).`,
-	"- `SHA256SUMS`: checksums of every file (`sha256sum -c SHA256SUMS --ignore-missing`).",
-	"- `*.sig` and `latest.json`: for the app's own update check.",
+	`- Install \`Workbench_${version}_amd64.deb\` on Debian or Ubuntu with \`sudo apt install ./Workbench_${version}_amd64.deb\`.`,
+	`- To run \`Workbench_${version}_amd64.AppImage\` on Linux x86-64, make it executable and open it.`,
+	`- Use \`workbench-server_${version}_linux_x86_64\` to run the board without the desktop app.`,
+	"- Run `sha256sum -c SHA256SUMS --ignore-missing` in your download folder to verify the files. The desktop updater uses `latest.json` and the `.sig` files.",
 ];
 if (prev) lines.push("", `Full diff: https://github.com/${repo}/compare/${prev}...${tag}`);
 console.log(lines.join("\n"));

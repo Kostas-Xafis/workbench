@@ -107,7 +107,7 @@ bun run nightly --no-launch     # build and install only
 
 ## Releases
 
-A version tag builds and publishes a release on GitHub (Actions → Release): the desktop app as a `.deb` and an AppImage, the server alone as one executable (`workbench-server_<version>_linux_x86_64`), `SHA256SUMS`, and the signed files the app's update check reads (`*.sig`, `latest.json`). The notes are the commit subjects since the previous tag.
+A version tag builds and publishes a release on GitHub (Actions → Release): the desktop app as a `.deb` and an AppImage, the server alone as one executable (`workbench-server_<version>_linux_x86_64`), `SHA256SUMS`, and the signed files the app's update check reads (`*.sig`, `latest.json`). GitHub and the desktop updater use the release summary in `docs/releases/v<version>.md` when available. Otherwise the notes come from commit subjects since the previous tag.
 
 ```bash
 bun run release 0.2.0 --dry-run   # show the version fields it would change
