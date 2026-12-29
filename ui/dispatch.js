@@ -643,14 +643,6 @@ hooks.readerClosed.push(() => { clearTimeout(runs.timer); runs.panel = null; });
 
 TAB_IC.agents = '<rect x="2.25" y="3" width="11.5" height="9.5" rx="1.75"/><path d="m5 6.25 2 1.75-2 1.75M8.5 9.75h2.5"/>';
 
-function runRow(r) {
-	const howLong = r.ended_at ? `after ${took(r.started_at, r.ended_at)}` : `for ${took(r.started_at)}`;
-	return `<div class="so-wide run-row"><div class="run-row-main">
-		<button type="button" class="run-link" data-run-item="${r.item_id}"><code>wb-${esc(r.ref)}</code> ${esc(r.title)}</button>
-		<small>${esc([`#${r.id}`, ago(r.started_at), r.started_from && `from ${r.started_from}`, howLong, r.uses, runCost(r), r.error, r.refused && `refused ${r.refused}`].filter(Boolean).join(" · "))}</small></div>
-		<span class="run-chip ${r.moved ? "moved" : r.status}">${runWord(r)}</span>
-		${r.ended_at || stoppingRun(r) ? "" : `<button type="button" class="ghost sm danger" data-run-stop-set="${r.id}">Stop</button>`}</div>`;
-}
 /** Settings → Agents → Agents start with: the board's model, effort and mode. '' (the setting's default) is "as the
  * command says": its option is named after what the command says, so an untouched board shows what it runs with. */
 function startsWithGroup(off) {
@@ -728,13 +720,10 @@ function runsSettings() {
 			<p class="hint">${cmdUnattended}</p>
 			<details class="fold run-prompt" data-key="run-prompt"${isOpen("run-prompt")}><summary>Agent instructions</summary><pre>${esc(info.prompt)}</pre></details></div>`],
 			{ key: "set-agents-command", note: cmdNote })}
-		${optGroup("Recent runs", info.runs.length ? info.runs.map(runRow) : [`<div class="so-wide set-empty">No agent has been started yet.</div>`])}
 	</div>`;
 }
 $("#settings-view").addEventListener("click", async (e) => {
 	const test = e.target.closest("[data-run-test]");
-	const stop = e.target.closest("[data-run-stop-set]");
-	const open = e.target.closest("[data-run-item]");
 	if (test) {
 		runs.testing = true;
 		renderSettings();
@@ -743,12 +732,6 @@ $("#settings-view").addEventListener("click", async (e) => {
 		catch (err) { runs.test = { ok: false, problem: err.message }; }
 		runs.testing = false;
 		renderSettings();
-	} else if (stop) {
-		stop.disabled = true;
-		try { await stopAgent(stop.dataset.runStopSet); } catch (err) { toast(err.message); }
-		renderSettings();
-	} else if (open) {
-		try { await openItemById(open.dataset.runItem); } catch (err) { toast(err.message); }
 	}
 });
 onSettingsChange((key) => {

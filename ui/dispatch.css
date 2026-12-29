@@ -84,13 +84,6 @@
 .agents-tab .run-bad { color: var(--bug); }
 .agents-tab .run-prompt summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; color: var(--muted); font-size: var(--fs-12); }
 .agents-tab .run-prompt pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.run-row { display: flex; align-items: center; gap: 10px; }
-.run-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.run-row-main small { color: var(--muted); overflow-wrap: anywhere; }
-.run-link { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.run-link:hover { text-decoration: underline; }
-.run-link code { color: var(--muted); margin-right: 4px; }
-.run-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .run-offer .primary:disabled { opacity: .45; cursor: default; }
 
 /* A permission a run asks you for (ui/dispatch.js permHtml): in its run box, and at the top of the Inbox. */

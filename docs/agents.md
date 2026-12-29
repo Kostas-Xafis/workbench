@@ -200,10 +200,10 @@ What a run starts with: Claude Code's `--model` (Fable, Opus, Sonnet, Haiku), `-
 - **Where it comes from**, first that says: `wb run <ref> --model opus --effort high --mode plan` (that run only), the item's own choice, Settings → Agents → **Agents start with**, else the command as it is. An untouched board runs its command unchanged.
 - **The item's choice:** the line in its agent box opens three small selects; a change is saved at once and holds for every run on it from then on (Run, Answer & send, a restart, Continue, Merge it, and work sent when it's unblocked). "Board default" puts one back; "Claude Code's default" leaves the model or effort out. Bypass permissions is chosen only on the board on this computer.
 - **How it gets in the command:** word by word as the shell splits it, never inside quotes: the flag's value is replaced where the command has it, or the flag goes in right after the program. A command with more than one plain command in it (a pipe, `&&`, `;`, …) can't take them: the run is refused, saying to set them in the command itself.
-- **What a run used** shows on its line ("#12 · 5 min ago from this computer · Opus · high · Auto"), in Settings → Agents → Recent runs, `wb runs`, and the history's "Agent started" line when it differs from the command.
+- **What a run used** shows on its line ("#12 · 5 min ago from this computer · Opus · high · Auto"), in `wb runs`, and the history's "Agent started" line when it differs from the command.
 - **On the cloud board** the computer runs a command with a model, an effort or a mode other than Bypass permissions put in the command it allowed, without a new OK. Bypass permissions is a command of its own there, which waits for a yes on the computer.
 
-**Tools it was refused:** a run counts the tool calls its permissions refused ("Edit ×4, Bash ×6"). The item, Settings → Agents → Recent runs and the run's end line in the history say so, and its card shows "agent refused tools" for two days.
+**Tools it was refused:** a run counts the tool calls its permissions refused ("Edit ×4, Bash ×6"). The item and the run's end line in the history say so, and its card shows "agent refused tools" for two days.
 
 **Nothing left parked:** an item a run leaves doing, or waiting on nothing, goes back to to-do with a line saying so. One waiting on an item (a check, a decision for you) stays waiting and comes back when that's dealt with.
 
