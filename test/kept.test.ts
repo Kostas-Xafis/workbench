@@ -23,8 +23,8 @@ const records = (...list: { key: string }[]) => new Map(list.map((r) => [r.key, 
 
 describe("what's kept", () => {
 	test("the part of an address that changes from open to open doesn't make another record", () => {
-		expect(keptKey("/api/items?bodies=open")).toBe("/api/items?bodies=open");
-		expect(keptKey("/api/items?bodies=open&project=isokratis")).toBe(keptKey("/api/items?bodies=open&project=workbench"));
+		expect(keptKey("/api/items?bodies=open&view=board")).toBe("/api/items?bodies=open&view=board");
+		expect(keptKey("/api/items?bodies=open&view=board&project=isokratis")).toBe(keptKey("/api/items?bodies=open&view=board&project=workbench"));
 		expect(keptKey("/api/agents?project=*&since=2026-12-21T00%3A00%3A00.000Z")).toBe("/api/agents?project=*&since=*");
 		expect(keptKey("/api/agents?since=2026-12-21T00%3A00%3A00.000Z")).toBe("/api/agents?since=*");
 	});
@@ -80,21 +80,21 @@ describe("when it's used", () => {
 });
 
 describe("what's drawn for an address", () => {
-	const all = record("/api/items?bodies=open", [{ id: 1, project: "a" }, { id: 2, project: "b c" }, { id: 3, project: "a" }]);
+	const all = record("/api/items?bodies=open&view=board", [{ id: 1, project: "a" }, { id: 2, project: "b c" }, { id: 3, project: "a" }]);
 
 	test("its own record, the very same object", () => {
-		expect(keptFor("/api/items?bodies=open", records(all))).toBe(all.data);
+		expect(keptFor("/api/items?bodies=open&view=board", records(all))).toBe(all.data);
 		expect(keptFor("/api/links", records(all))).toBeUndefined();
 	});
 
 	test("one project's items, from every project's when its own weren't kept or are older", () => {
-		const other = { ...record("/api/items?bodies=open&project=a", [{ id: 1, project: "a" }]), seen: 5 };
+		const other = { ...record("/api/items?bodies=open&view=board&project=a", [{ id: 1, project: "a" }]), seen: 5 };
 		const every = (seen: number) => records({ ...all, seen }, other);
-		expect(keptFor("/api/items?bodies=open&project=b%20c", every(4))).toEqual([{ id: 2, project: "b c" }]);
-		expect(keptFor("/api/items?bodies=open&project=a", every(4))).toBe(other.data);
-		expect(keptFor("/api/items?bodies=open&project=a", every(6))).toEqual([{ id: 1, project: "a" }, { id: 3, project: "a" }]);
-		expect(keptFor("/api/items?bodies=open&project=a", records(other))).toBe(other.data);
-		expect(keptFor("/api/items?bodies=open&project=a", records())).toBeUndefined();
+		expect(keptFor("/api/items?bodies=open&view=board&project=b%20c", every(4))).toEqual([{ id: 2, project: "b c" }]);
+		expect(keptFor("/api/items?bodies=open&view=board&project=a", every(4))).toBe(other.data);
+		expect(keptFor("/api/items?bodies=open&view=board&project=a", every(6))).toEqual([{ id: 1, project: "a" }, { id: 3, project: "a" }]);
+		expect(keptFor("/api/items?bodies=open&view=board&project=a", records(other))).toBe(other.data);
+		expect(keptFor("/api/items?bodies=open&view=board&project=a", records())).toBeUndefined();
 	});
 
 	test("the Agents place since a later visit: the same lanes, and only what finished since then", () => {

@@ -255,7 +255,7 @@ describe("the board", () => {
 			expect([path, /zz-|OPSX/.test(text)]).toEqual([path, false]);
 			return { status: r.status, text };
 		};
-		for (const path of ["/api/projects", "/api/orgs", "/api/items", "/api/search?q=OPSX", "/api/today", "/api/queue", "/api/agents", "/api/runs", "/api/jobs", "/api/reports", "/api/links", "/api/trackers", "/api/goals", "/api/rulings", "/api/git", "/api/code", "/api/devices", "/api/settings", "/"])
+		for (const path of ["/api/projects", "/api/orgs", "/api/items", "/api/items?bodies=open&view=board", "/api/search?q=OPSX", "/api/today", "/api/queue", "/api/agents", "/api/runs", "/api/jobs", "/api/reports", "/api/links", "/api/trackers", "/api/goals", "/api/rulings", "/api/git", "/api/code", "/api/devices", "/api/settings", "/"])
 			// What a computer answers (git, code) may say none is online; it still says nothing it shouldn't.
 			expect([path, (await leaks(path)).status]).toEqual([path, ["/api/git", "/api/code", "/api/agents"].includes(path) ? expect.any(Number) : 200]);
 		expect(JSON.parse((await leaks("/api/projects")).text).map((p: { slug: string }) => p.slug)).toEqual(["demo"]);

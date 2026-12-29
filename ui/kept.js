@@ -27,8 +27,8 @@ const KEEP = {
 	"/api/orgs": keptProjects,
 	"/api/settings": () => loadSettings(),
 	"/api/settings/defs": async () => { state.settingDefs = await api("/api/settings/defs"); },
-	"/api/items?bodies=open": () => loadItems(),
-	"/api/items?bodies=open&project=*": () => loadItems(),
+	"/api/items?bodies=open&view=board": () => loadItems(),
+	"/api/items?bodies=open&view=board&project=*": () => loadItems(),
 	"/api/links": () => loadLinks(),
 	"/api/reports": () => loadReports(),
 	"/api/trackers": () => loadTrackers(),
@@ -79,7 +79,7 @@ function keptFor(path, records) {
 	const own = records.get(keptKey(path)), mine = own?.path === path;
 	const q = new URLSearchParams(path.split("?")[1]);
 	// One project's items are among every project's too, in the same order: whichever the board answered last.
-	const all = path.startsWith("/api/items?bodies=open&project=") && records.get("/api/items?bodies=open");
+	const all = path.startsWith("/api/items?bodies=open&view=board&project=") && records.get("/api/items?bodies=open&view=board");
 	if (all && !(mine && own.seen >= all.seen)) return all.data.filter((i) => i.project === q.get("project"));
 	if (mine) return own.data;
 	// The Agents place since another visit: the same lanes, and of what finished, what's since then.
@@ -189,7 +189,7 @@ async function keptAnswer(path) {
 async function keptOpen() {
 	await keptReady;
 	const has = (path) => keptFor(path, keep.records) !== undefined;
-	return keep.opening &&= ["/api/projects", "/api/orgs", "/api/settings", "/api/settings/defs", "/api/items?bodies=open", "/api/links", "/api/reports", "/api/trackers"].every(has)
+	return keep.opening &&= ["/api/projects", "/api/orgs", "/api/settings", "/api/settings/defs", "/api/items?bodies=open&view=board", "/api/links", "/api/reports", "/api/trackers"].every(has)
 		&& (!state.project || keptFor("/api/projects", keep.records).some((p) => p.slug === state.project));
 }
 /** The first view is drawn: from here on the board is asked, first of all for what was drawn from what's kept. */

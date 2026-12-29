@@ -352,7 +352,9 @@ function createReader(host, opts = {}) {
 		part("reply", r.compose ? "" : replyHtml(item));
 		if (!r.compose && item.id) part("replyfoot", replyFoot(item));
 		part("err", r.err ? `<p class="rd-err" role="alert">${esc(r.err)}</p>` : "");
-		slot("props", [...RD_PROPS, ...hooks.readerProps].sort((a, b) => (a.order ?? 150) - (b.order ?? 150)));
+		// A closed item's list entry lacks editable values. Don't offer blank fields while it loads.
+		const summary = item.loading && !OPEN.includes(item.status);
+		slot("props", summary ? [] : [...RD_PROPS, ...hooks.readerProps].sort((a, b) => (a.order ?? 150) - (b.order ?? 150)));
 		// A button that answered is gone now: keys go on working in the reader rather than the page behind it.
 		if ((!document.activeElement || document.activeElement === document.body) && host.getClientRects().length) scroller.focus({ preventScroll: true });
 	};

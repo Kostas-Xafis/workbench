@@ -179,7 +179,7 @@ def paired_window(home, port):
                 time.sleep(.1)
             assert cache and cache.stat().st_mode & 0o777 == 0o600
             keys = {record["key"] for record in json.loads(cache.read_text())}
-            assert {"about", "/api/projects", "/api/items?bodies=open"} <= keys
+            assert {"about", "/api/projects", "/api/items?bodies=open&view=board"} <= keys
             assert not keys.intersection({"/api/vault", "/api/items", "/api/sources"})
             # Leaving the simulated shared board should restart on the local
             # database, with a different renderer and the same visible window.

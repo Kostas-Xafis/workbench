@@ -27,11 +27,11 @@ function useProject(slug) {
 const setProject = (slug) => go(slug ? `#project/${encodeURIComponent(slug)}` : "");
 
 // Each loader draws again (redraw(), hooks.js) only when its answer changed: api() gives back the same object when
-// the board answered 304 (ui/core.js), which is most polls. Closed items come without their details (bodies=open),
-// which the reader loads when one is opened.
+// the board answered 304 (ui/core.js), which is most polls. Closed items come without their details (view=board),
+// which the reader loads when one is opened. Keep bodies=open for older and standalone servers.
 const drawn = {};
 async function loadItems() {
-	const items = await api(`/api/items?bodies=open${state.project ? `&project=${encodeURIComponent(state.project)}` : ""}`);
+	const items = await api(`/api/items?bodies=open&view=board${state.project ? `&project=${encodeURIComponent(state.project)}` : ""}`);
 	const archived = state.allProjects.filter((p) => p.archived_at).map((p) => p.slug).join();
 	if (drawn.items === items && drawn.archived === archived) return;
 	Object.assign(drawn, { items, archived });
