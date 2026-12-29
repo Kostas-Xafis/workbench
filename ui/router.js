@@ -102,7 +102,7 @@ defineView({
 	name: "settings",
 	el: "#settings-view",
 	match: (h) => { const m = h.match(/^#settings(?:\/(.*))?$/); return m ? { tab: m[1] } : null; },
-	show: (p) => openSettings(p.tab),
+	show: (p, previous) => openSettings(p.tab, previous),
 	title: "Settings",
 	nav: "settings",
 });

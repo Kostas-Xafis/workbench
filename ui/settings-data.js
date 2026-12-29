@@ -29,7 +29,7 @@ const dtWould = (key) => {
 	const t = dataTab.info?.tidy;
 	if (!t) return "";
 	const what = dtRemoves(key, t);
-	return `<span class="dt-would${what ? " some" : ""}">${what ? `Removes ${esc(what)} tonight` : "Removes nothing right now"}</span>`;
+	return `<span class="dt-would${what ? " some" : ""}">${what ? `Scheduled for deletion tonight · ${esc(what)}` : "No records to delete"}</span>`;
 };
 // A number for one of the keep settings. It doesn't save itself: a change that would delete something asks first.
 function dtKeepInput(key, { unit = "", step = 1, label }) {
@@ -75,7 +75,7 @@ function setDataRender() {
 	const backups = optGroup("Backups", [
 		optRow({
 			label: "Backups kept",
-			hint: `The board makes one every night and removes the oldest beyond this. ${dtWould("backups.keep")}`,
+			hint: `The board backs up nightly and removes older copies beyond this limit. ${dtWould("backups.keep")}`,
 			bind: { setting: "backups.keep" },
 			control: dtKeepInput("backups.keep", { label: "Backups kept" }),
 		}),
@@ -91,7 +91,7 @@ function setDataRender() {
 	const exp = optGroup("Export", [
 		optRow({
 			label: "Export everything",
-			hint: "One file with everything on the board, a row per line: projects, items with their notes and pictures, links, reports with every version, trackers and their history, goals, rulings, settings, and the vault, still encrypted. <code>wb export &gt; file.jsonl</code> does the same; <code>wb import</code> puts it on an empty board.",
+			hint: "Download the whole board as a JSON Lines file, including history, attachments and the encrypted vault. Restore it to an empty board with <code>wb import</code>.",
 			control: `<a class="ghost sm dt-dl" href="/api/data/export" download>${svg16(DT_IC.down, 1.4)}Download</a>`,
 		}),
 	]);
@@ -102,37 +102,37 @@ function setDataRender() {
 	const database = optGroup("Database", [
 		optRow({
 			label: `${fmtBytes(s.bytes + s.wal)} on disk`,
-			hint: `<span class="dt-path">${esc(s.path)}</span>${s.wal ? ` · ${fmtBytes(s.wal)} of it in the write-ahead log, which goes back into the file as the board runs` : ""}`,
+			hint: `<span class="dt-path">${esc(s.path)}</span>${s.wal ? ` · ${fmtBytes(s.wal)} in the write-ahead log` : ""}`,
 			control: "",
 		}),
 		`<div class="so-wide"><dl class="dt-stats">${stat("Items", s.items)}${stat("Notes", s.notes)}${stat("Report versions", s.reportVersions)}${stat("Tracker readings", s.trackerReadings)}${stat("Images", s.images)}${stat("Link icons", s.linkIcons)}</dl></div>`,
 		optRow({
 			label: "Compact",
-			hint: `Gives back the room that removed things left behind, so the file is no bigger than what it holds.${compacted}`,
+			hint: `Reclaim disk space left behind by deleted items.${compacted}`,
 			control: `<button type="button" class="ghost sm" data-data="compact"${busy("compact") || !canChangeBoard() ? " disabled" : ""}>${busy("compact") ? "Compacting…" : "Compact"}</button>`,
 		}),
 	], "Republishing a report with changes adds a version.");
 
-	const tidy = optGroup("Keeping things tidy", [
+	const tidy = optGroup("Retention", [
 		optRow({
 			label: "Report versions",
-			hint: `Versions kept per report. 0 keeps every one; the latest always stays. ${dtWould("keep.report-versions")}`,
+			hint: `Keep the most recent versions of each report. Use 0 to keep all versions. ${dtWould("keep.report-versions")}`,
 			bind: { setting: "keep.report-versions" },
 			control: dtKeepInput("keep.report-versions", { unit: "per report", label: "Report versions kept per report, 0 for all" }),
 		}),
 		optRow({
 			label: "Tracker history",
-			hint: `Readings kept per tracker, for the trend in its dialog. ${dtWould("keep.tracker-history")}`,
+			hint: `Keep this many readings for each tracker’s trend chart. ${dtWould("keep.tracker-history")}`,
 			bind: { setting: "keep.tracker-history" },
 			control: dtKeepInput("keep.tracker-history", { unit: "readings", step: 100, label: "Tracker readings kept per tracker" }),
 		}),
 		optRow({
 			label: "Done and dropped items",
-			hint: `Removed with their notes this many days after they close. 0 keeps them forever; otherwise 30 to 3650. ${dtWould("keep.closed-items-days")}`,
+			hint: `Delete closed items and their notes after 30 to 3,650 days. Use 0 to keep them forever. ${dtWould("keep.closed-items-days")}`,
 			bind: { setting: "keep.closed-items-days" },
 			control: dtKeepInput("keep.closed-items-days", { unit: "days", label: "Days to keep done and dropped items, 0 for forever" }),
 		}),
-	], "Applied every night right after the backup, so the backup still has what goes, and as soon as you change one here.");
+	], "These limits apply after each nightly backup. If a change would delete anything now, Workbench asks you first.");
 
 	return intro + err + backups + exp + database + tidy;
 }
@@ -170,7 +170,7 @@ function dtRemovedText(r) {
 	return parts.length ? `Removed ${parts.join(", ")}` : "Nothing to remove";
 }
 
-// A keep setting changed (typed, or "Default"): say what it would delete, ask, save, then apply it right away.
+// A keep setting changed (typed, or "Reset"): say what it would delete, ask, save, then apply it right away.
 async function dtChangeKeep(key, value, anchor) {
 	const d = DATA_KEEP[key];
 	// Puts the typed value back to the saved one: paint() skips HTML it has already drawn.
@@ -231,7 +231,7 @@ $("#settings-view").addEventListener("input", (e) => {
 	}, 300);
 });
 $("#settings-view").addEventListener("click", async (e) => {
-	// "Default" on a keep setting can delete things too: it goes through the same question.
+	// "Reset" on a keep setting can delete things too: it goes through the same question.
 	const reset = e.target.closest("[data-reset]");
 	const resetKey = reset?.dataset.reset.startsWith("setting:") && reset.dataset.reset.slice(8);
 	if (resetKey && DATA_KEEP[resetKey]) {

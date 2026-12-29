@@ -3,7 +3,7 @@
 const NOTIFY_ONLY_NEEDS = ["needs", "stuck"];
 const browserScope = `<span class="scope browser" title="${SCOPE.browser[1]}">${SCOPE.browser[0]}</span>`;
 function notifyState() {
-	if (appNotify) return notify.on ? ["ok", `On. The app sends them through your system's notifications.${quietAt() ? " Quiet hours now." : ""}`] : ["off", "Off. Turning them on sends them through your system's notifications, which you can silence there."];
+	if (appNotify) return notify.on ? ["ok", `On. The app sends them through your system's notifications.${quietAt() ? " Quiet hours now." : ""}`] : ["off", "Turn this on to receive alerts through your system’s notification center."];
 	if (!("Notification" in window)) return window.isSecureContext
 		? ["bad", "This browser doesn't offer desktop notifications."]
 		: ["off", `Notifications need the board at localhost or over https. Opened over plain http, as from a phone on your network (${esc(location.host)}), the browser doesn't offer them.`];
@@ -12,24 +12,24 @@ function notifyState() {
 		// Installed as an app (push.js), there's no address bar: Android keeps the setting with the app.
 		if (matchMedia("(display-mode: standalone)").matches && /Android/.test(navigator.userAgent))
 			return ["bad", "Blocked for this app. To allow them, long-press Workbench's icon, tap App info → Notifications and turn them on, then open the app again."];
-		return ["bad", "Blocked for this page in the browser. To allow them, click the icon at the left of the address bar, set Notifications to Allow, then reload this page."];
+		return ["bad", "Your browser blocks notifications. Open the site settings beside the address bar, allow notifications and reload this page."];
 	}
-	if (p === "default") return ["off", "The browser hasn't been asked yet: turning them on asks it."];
+	if (p === "default") return ["off", "Your browser will ask for permission when you turn notifications on."];
 	// The cloud board's push notifications (push.js).
 	if (pushActive()) return ["ok", `On. The board sends them to this device, even with the board closed.${quietAt() ? " Quiet hours now." : ""}`];
 	if (notify.on && pushable() && push.busy) return ["ok", "On. Signing this device up with the board…"];
 	if (notify.on && pushable() && push.error) return ["warn", `On, but only while the board is open: this device couldn't sign up for them with the board closed (${esc(push.error)}). Turning them off and on again tries once more.`];
-	return notify.on ? ["ok", `On, and allowed in this browser.${quietAt() ? " Quiet hours now." : ""}`] : ["off", "Allowed in this browser, and off."];
+	return notify.on ? ["ok", `Notifications are on for this browser.${quietAt() ? " Quiet hours now." : ""}`] : ["off", "This browser allows notifications. Turn them on to receive alerts."];
 }
 const fmtClock = (hhmm) => {
 	const m = minutesOf(hhmm, "00:00");
 	return new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
 function quietSummary() {
-	if (!pref("notify.quiet", false)) return "Off: things pop up at any hour.";
+	if (!pref("notify.quiet", false)) return "You can receive notifications at any time.";
 	const from = pref("notify.quiet-from", "22:00"), to = pref("notify.quiet-to", "08:00");
 	const wk = pref("notify.quiet-weekend", false);
-	const span = minutesOf(from, "22:00") === minutesOf(to, "08:00") ? (wk ? "All weekend" : "Start and end are the same, so never") : `${fmtClock(from)} to ${fmtClock(to)}${minutesOf(from, "22:00") > minutesOf(to, "08:00") ? " the next morning" : ""}${wk ? ", and all weekend" : ""}`;
+	const span = minutesOf(from, "22:00") === minutesOf(to, "08:00") ? (wk ? "All weekend" : "Choose different start and end times to silence alerts") : `${fmtClock(from)} to ${fmtClock(to)}${minutesOf(from, "22:00") > minutesOf(to, "08:00") ? " the next morning" : ""}${wk ? ", and all weekend" : ""}`;
 	return `${span}. ${quietAt() ? "Quiet now." : "Not quiet now."}`;
 }
 function setNotifyRender() {
@@ -46,23 +46,23 @@ function setNotifyRender() {
 	const isAll = NOTIFY_KINDS.every(([k]) => wants[k]);
 	const isNeeds = NOTIFY_KINDS.every(([k]) => wants[k] === NOTIFY_ONLY_NEEDS.includes(k));
 	const presets = optRow({
-		label: "Quick pick",
-		hint: "Only what needs me: new things for you, and agents that got stuck.",
-		control: `<div class="radios nt-presets" role="group" aria-label="Quick pick">
+		label: "Notification presets",
+		hint: "Limit alerts to items that need you and agents that get stuck.",
+		control: `<div class="radios nt-presets" role="group" aria-label="Notification presets">
 			<button type="button" data-notify="all" aria-pressed="${isAll}">Everything</button>
-			<button type="button" data-notify="needs" aria-pressed="${isNeeds}">Only what needs me</button></div>`,
+			<button type="button" data-notify="needs" aria-pressed="${isNeeds}">Needs attention</button></div>`,
 	});
 	const kinds = NOTIFY_KINDS.map(([k, label, hint]) => optRow({ label, hint, bind: { pref: `notify.${k}`, def: true }, control: ctlToggle({ pref: `notify.${k}`, def: true }, { label }), off: !on }));
 	const quiet = pref("notify.quiet", false);
 	const quietRows = [
-		optRow({ label: "Keep quiet at set hours", hint: quietSummary(), bind: { pref: "notify.quiet", def: false }, control: ctlToggle({ pref: "notify.quiet", def: false }, { label: "Keep quiet at set hours" }) }),
+		optRow({ label: "Pause notifications", hint: quietSummary(), bind: { pref: "notify.quiet", def: false }, control: ctlToggle({ pref: "notify.quiet", def: false }, { label: "Pause notifications" }) }),
 		optRow({ label: "From", bind: { pref: "notify.quiet-from", def: "22:00" }, control: ctlTime({ pref: "notify.quiet-from", def: "22:00" }, { label: "Quiet hours from" }), off: !quiet }),
-		optRow({ label: "Until", hint: "When it's earlier than the start, it's the next morning.", bind: { pref: "notify.quiet-to", def: "08:00" }, control: ctlTime({ pref: "notify.quiet-to", def: "08:00" }, { label: "Quiet hours until" }), off: !quiet }),
-		optRow({ label: "All weekend too", hint: "Saturday and Sunday, all day.", bind: { pref: "notify.quiet-weekend", def: false }, control: ctlToggle({ pref: "notify.quiet-weekend", def: false }, { label: "All weekend too" }), off: !quiet }),
+		optRow({ label: "Until", hint: "An earlier end time means quiet hours continue past midnight.", bind: { pref: "notify.quiet-to", def: "08:00" }, control: ctlTime({ pref: "notify.quiet-to", def: "08:00" }, { label: "Quiet hours until" }), off: !quiet }),
+		optRow({ label: "Pause on weekends", hint: "Saturday and Sunday, all day.", bind: { pref: "notify.quiet-weekend", def: false }, control: ctlToggle({ pref: "notify.quiet-weekend", def: false }, { label: "Pause on weekends" }), off: !quiet }),
 	];
 	const test = optRow({
 		label: "Send a test notification",
-		hint: !on ? "Turn notifications on first." : "Shows one now, even with the board in front.",
+		hint: !on ? "Turn notifications on first." : "You’ll see a sample alert even while the board is open.",
 		control: `<button type="button" class="ghost sm" data-notify="test"${on ? "" : " disabled"}>Send a test</button>`,
 	});
 	// Chrome offers to install the board as an app (push.js): with its own icon, and its notifications as an app's.
@@ -71,10 +71,9 @@ function setNotifyRender() {
 		hint: "On your home screen and in your apps, in its own window.",
 		control: `<button type="button" class="ghost sm" data-notify="install">Install</button>`,
 	}) : "";
-	return `<p class="set-intro">${app ? "This app has its own setting, apart from your browsers." : "Each browser has its own: turn them on wherever you want them."}</p>
-		${optGroup("Notifications", [master, test, install].filter(Boolean))}
-		${optGroup("What to tell you about", [presets, ...kinds], on ? "" : "Saved now, used once notifications are on.")}
-		${optGroup("Quiet hours", quietRows, "When they end, one notification sums up what happened meanwhile.")}`;
+	return `${optGroup("Delivery", [master, test, install].filter(Boolean))}
+		${optGroup("Activity", [presets, ...kinds], on ? "" : "Your choices apply when you turn notifications on.")}
+		${optGroup("Quiet hours", quietRows, "After quiet hours, you’ll get one summary of what you missed.")}`;
 }
 let notifyPermWatch = false;
 async function setNotifyLoad() {

@@ -225,7 +225,7 @@ function ibToolsHtml() {
 	const keys = [["J</b> <b>K", "move"], ["1–9", "pick"], ["Enter", "accept routine choices"], ["D", "later"], ["G", "give back"], ["X", "drop"], ["F", "one at a time"]]
 		.map(([k, what], n, all) => `<span><b>${k}</b> ${what}${n < all.length - 1 ? " ·" : ""}</span>`).join(" ");
 	const hint = localGet("inbox.hint") === "off" || ibPhone() ? "" : `<div class="ib-hint"><span class="ib-keys">${keys}</span>
-		<button type="button" class="icon-btn" data-ib-hint-off title="Hide the keys (Settings → About → Look lists them all)" aria-label="Hide the keys"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></g></svg></button></div>`;
+		<button type="button" class="icon-btn" data-ib-hint-off title="Hide the keys (Settings → Appearance lists them all)" aria-label="Hide the keys"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></g></svg></button></div>`;
 	return accept || hint ? `${accept}${hint}` : "";
 }
 // A day ahead, short: "today", "tomorrow", "on Thu" (this week), "on 3 Dec".

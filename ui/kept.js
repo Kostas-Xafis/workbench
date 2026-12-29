@@ -242,11 +242,11 @@ function boardHeard(path) {
 	if (!keep.off) keep.timer ||= setTimeout(keptIdle, keptDelay());
 }
 
-/** Settings → About: that it's kept, and Forget it. */
+/** Settings → Appearance. */
 const keptRow = () => optRow({
-	label: `Opens with what it showed last<span class="scope browser" title="${SCOPE.browser[1]}">${SCOPE.browser[0]}</span>`,
+	label: `Reopen the last board view<span class="scope browser" title="${SCOPE.browser[1]}">${SCOPE.browser[0]}</span>`,
 	hint: keep.off ? "Forgotten. It's kept again from the next time you open the board."
-		: `The board is kept here for up to ${KEEP_DAYS} days, so it opens at once and then asks what changed. Never the vault, usage or data sources. It goes when this device is removed from the board.`,
+		: `This device keeps a copy for up to ${KEEP_DAYS} days for faster startup. It excludes the vault, usage and data sources. Removing the device clears the copy.`,
 	control: `<button type="button" class="ghost sm" data-kept-forget${keep.off ? " disabled" : ""}>Forget it</button>`,
 });
 document.addEventListener("click", (e) => {

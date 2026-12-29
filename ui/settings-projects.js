@@ -50,8 +50,8 @@ async function openProjectDlg(p) {
 	$("#proj-icon-field").hidden = isNew;
 	projPlaces(p);
 	$("#proj-hint").textContent = isNew
-		? "The slug names the project in commands (wb ls --project my-app) and can't change later. Items you add from inside the folder belong to it."
-		: "The slug stays as it is: items, reports and links point at it. For the logo, give a file in the repo, or leave it empty to have one found.";
+		? "The slug is the permanent project ID used in commands like wb ls --project my-app. Items created in this folder belong to this project."
+		: "The project ID stays the same so existing links work. Choose a logo file in the repository or leave the field blank for automatic detection.";
 	$("#proj-archive").hidden = isNew;
 	$("#proj-archive").textContent = p?.archived_at ? "Unarchive" : "Archive";
 	$("#proj-remove").hidden = isNew || Object.values(p.usage).some(Boolean);
@@ -79,7 +79,7 @@ function projPlaces(p) {
 	const computers = p ? projComputers() : [];
 	box.hidden = !computers.length;
 	if (box.hidden) return (box.innerHTML = "");
-	box.innerHTML = `<div class="hint">Where it is on ${CLOUD ? "each computer" : "this computer"}, when that isn't the folder above. Left empty, ${CLOUD ? "each computer finds" : "it finds"} its own: the folder above, the same path under its home folder, or a repository in ~/Projects with the same git remote.</div>` +
+	box.innerHTML = `<div class="hint">If the folder differs on ${CLOUD ? "another computer" : "this computer"}, enter its path below. Leave it blank to let Workbench find the repository automatically.</div>` +
 		computers.map((c) => {
 			const all = (p.folders ?? []).filter((f) => f.device === c.device);
 			const set = all.find((f) => f.how === "set");
@@ -173,7 +173,7 @@ $("#settings-view").addEventListener("click", (e) => {
 	if (b.dataset.tracker) return openTracker(Number(b.dataset.tracker));
 	const slug = b.closest("[data-slug]")?.dataset.slug;
 	const p = settings.projects?.find((x) => x.slug === slug);
-	if (b.dataset.act === "board") goHome();
+	if (b.dataset.act === "board") go(settings.back);
 	else if (b.dataset.act === "add") openProjectDlg(null);
 	else if (b.dataset.act === "edit" && p) openProjectDlg(p);
 	else if (b.dataset.act === "check") checkHealth();

@@ -4,8 +4,8 @@
 const YOU_KIND_HINT = {
 	decision: "A question only you can answer",
 	setup: "Accounts, consoles, stores",
-	check: "Trying something on a device",
-	review: "Reading a wording or a design",
+	check: "Try something on a device",
+	review: "Review text or a design",
 	notice: "What changed, for you to see",
 	bug: "Something broken",
 	task: "Code work",
@@ -31,15 +31,15 @@ function setYouRender() {
 	return optGroup("You", [
 		optRow({
 			label: "Your name",
-			hint: "What agents and the <code>wb</code> command call you. In commands you stay <code>--owner kostas</code>.",
+			hint: "The name agents and the <code>wb</code> command use for you.",
 			bind: { setting: "name" },
 			control: ctlText({ setting: "name" }, { placeholder: "Konstantinos", maxlength: 40, label: "Your name" }),
 		}),
 		optRow({
-			label: "A work day starts at",
+			label: "Start of workday",
 			hint: `Daily agent run and spending limits reset at this hour.<span class="you-today" aria-live="polite">${esc(youToday(hour))}</span>`,
 			bind: { setting: "day.start" },
-			control: ctlSelect({ setting: "day.start" }, hours, { label: "A work day starts at" }),
+			control: ctlSelect({ setting: "day.start" }, hours, { label: "Start of workday" }),
 		}),
 	]);
 }
@@ -53,27 +53,27 @@ function setAsksRender() {
 		bind: { setting: `owner.${kind}` },
 		control: `<span class="you-owner">${ctlRadios({ setting: `owner.${kind}` }, [["kostas", name], ["agent", "An agent"]], { label: `Who gets a new ${kind}` })}</span>`,
 	}));
-	return `<div class="you-tab">${optGroup("What agents may ask of you", [
+	return `<div class="you-tab">${optGroup("Requests from agents", [
 		optRow({
-			label: "Open asks per project",
-			hint: "Decisions, reviews, checks and setup steps from agents. Past it, they bundle questions or decide with a default. Your own items and P1s always go on. 0: no limit.",
+			label: "Open requests per project",
+			hint: "Limit how many decisions, reviews, checks and setup requests agents can leave open. Your own items and urgent (P1) requests are exempt. Use 0 for no limit.",
 			bind: { setting: "asks.cap" },
-			control: ctlNumber({ setting: "asks.cap" }, { min: 0, max: 500, unit: "asks", label: "Open asks from agents per project, at most (0 for no limit)" }),
+			control: ctlNumber({ setting: "asks.cap" }, { min: 0, max: 500, unit: "requests", label: "Open requests per project (0 for no limit)" }),
 		}),
 		optRow({
-			label: "A default goes ahead after",
-			hint: "When an ask has a default and no date, it goes ahead as if you had picked it; a notice closes as seen. 0: only on a date the agent gives.",
+			label: "Apply defaults after",
+			hint: "If an agent sets no deadline, wait this long before applying a default or marking a notice as seen. Use 0 to wait indefinitely. Decisions that need your approval always wait for you.",
 			bind: { setting: "asks.days" },
-			control: ctlNumber({ setting: "asks.days" }, { min: 0, max: 60, unit: "days", label: "A default goes ahead after this many days (0 to 60)" }),
+			control: ctlNumber({ setting: "asks.days" }, { min: 0, max: 60, unit: "days", label: "Apply defaults after this many days (0 to 60)" }),
 		}),
 		optRow({
 			label: "Agents may ask for secrets",
-			hint: "A window on this computer asks for the vault password each time. Off: every request is refused.",
+			hint: "Each request needs your vault password. Turn this off to refuse all requests.",
 			bind: { setting: "vault.agents" },
 			control: ctlToggle({ setting: "vault.agents" }, { label: "Agents may ask for secrets" }),
 		}),
 	])}
-	${optFold("Who gets new items", owners, { key: "set-agents-owners", note: "When nobody says who acts: the New button, agents and <code>wb add</code>. Items already on the board stay with whoever has them." })}</div>`;
+	${optFold("Who gets new items", owners, { key: "set-agents-owners", note: "These defaults apply to new items without an assigned owner." })}</div>`;
 }
 // The Agents tab: those, then the board starting agents (dispatch.js).
 function setAgentsRender() {

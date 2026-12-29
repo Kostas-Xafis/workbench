@@ -669,10 +669,10 @@ function startsWithGroup(off) {
 	const cant = splits ? "" : " <b>Your command has more than one plain command in it, so the board can't put these in it: set them in the command itself.</b>";
 	return optGroup("Agents start with", [
 		optRow({ label: "Model", hint: "Fable, Opus, Sonnet or Haiku, as Claude Code names them. An item can have its own, in its agent box.", bind: { setting: "agents.model" }, control: ctlSelect({ setting: "agents.model" }, opts("model", "Claude Code's default"), { label: "Model agents start with" }), off }),
-		optRow({ label: "Effort", hint: "How hard it thinks: more is slower and uses more of your plan.", bind: { setting: "agents.effort" }, control: ctlSelect({ setting: "agents.effort" }, opts("effort", "Claude Code's default"), { label: "Effort agents start with" }), off }),
+		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: "agents.effort" }, control: ctlSelect({ setting: "agents.effort" }, opts("effort", "Claude Code's default"), { label: "Effort agents start with" }), off }),
 		optRow({
 			label: "Mode",
-			hint: `What it may do while nobody watches. <b>Auto</b>: edits files and runs commands; Claude Code's own checks refuse what looks risky. <b>Accept edits</b>: edits files; runs only the commands your Claude Code settings allow. <b>Plan only</b>: reads and plans, changes nothing. <b>Don't ask</b>: only what your Claude Code settings allow. <b>Bypass permissions</b>: anything at all, with no checks${CLOUD ? "; the computer that runs it asks you first" : ""}. There's no Manual: nobody is there to answer.${cant}`,
+			hint: `<b>Auto</b> lets Claude Code check actions for risk. <b>Accept edits</b> allows file edits and preapproved commands. <b>Plan only</b> allows reading and planning. <b>Don't ask</b> permits only preapproved actions. <b>Bypass permissions</b> disables permission checks.${CLOUD ? " The computer running the agent asks you before enabling bypass." : ""}${cant}`,
 			bind: { setting: "agents.mode" },
 			control: ctlSelect({ setting: "agents.mode" }, opts("mode", "As the command says"), { label: "Mode agents start in" }),
 			off,
@@ -684,48 +684,50 @@ function runsSettings() {
 	if (!info || !Object.keys(state.settingDefs).length) return `<div class="set-empty">Loading…</div>`;
 	const t = runs.test;
 	const testOut = runs.testing ? `<small>Checking…</small>`
-		: t ? `<small class="${t.ok ? "run-ok" : "run-bad"}">${t.ok ? `Found ${esc(t.path)}: ${esc(t.version)}. Every flag is one it knows.` : esc(t.problem)}${!t.ok && t.version ? ` (${esc(t.version)})` : ""}</small>` : "";
+		: t ? `<small class="${t.ok ? "run-ok" : "run-bad"}">${t.ok ? `Found ${esc(t.path)}: ${esc(t.version)}. All options are supported.` : esc(t.problem)}${!t.ok && t.version ? ` (${esc(t.version)})` : ""}</small>` : "";
 	const spent = info.cap ? `$${info.spent.toFixed(2)} of $${info.cap} so far today` : info.spent ? `$${info.spent.toFixed(2)} so far today` : "";
 	const off = !setting("agents.on");
 	const dsh = info.kind === "dsh";
 	const intro = dsh
-		? `The board can start a DeepSeek Harness (<code>dsh</code>) agent on an item: <b>Run</b> on an agent's to-do, <b>Answer &amp; send</b> on a decision (and <b>Object &amp; send</b> on a review or notice). It runs headless in the project's folder, with the DeepSeek account saved in DSH and DSH's own model and limits, and nobody watches it while it works: it reads the item, does it, then finishes it or files what it needs from you and waits. DeepSeek runs don't report a dollar cost, so the day's usage cap counts Claude Code runs only. Permission prompts on the board and messages that reach a running agent at once are Claude Code features: a message to a running DSH run waits for it to end, then continues its session. Off until you turn it on.`
-		: `The board can start a Claude Code agent on an item: <b>Run</b> on an agent's to-do, <b>Answer &amp; send</b> on a decision (and <b>Object &amp; send</b> on a review or notice). It runs headless in the project's folder, with your Claude account, so it uses your plan's limits (or API credits) as any session does, and nobody watches it while it works: it reads the item, does it, then finishes it or files what it needs from you and waits. Off until you turn it on.`;
+		? "DeepSeek Harness runs unattended in the project folder using your saved account, model and limits. It reports no cost, so the daily spending cap only covers Claude Code. DSH cannot ask for permissions on the board and receives messages after its run ends."
+		: "Claude Code runs unattended in the project folder using your account, plan limits or API credits.";
 	const cmdKey = dsh ? "agents.dsh-command" : "agents.command";
 	const cmdValue = setting(cmdKey);
 	const cmdChanged = JSON.stringify(cmdValue) !== JSON.stringify(state.settingDefs[cmdKey]?.default);
-	const cmdHint = dsh
-		? `Runs with bash in the project's folder, with your shell's PATH, and gets <code>$WB_PROMPT</code> (what the agent is told, below), <code>$WB_ITEM</code> (wb-xxxx), <code>$WB_TITLE</code>, <code>$WB_PROJECT</code> and <code>$WB_SESSION</code>. <code>wb dsh</code> starts <code>dsh --profile headless</code> with your prompt, the board's MCP server and the DeepSeek account saved in DSH; the board records the session DSH reports, so Continue resumes it (the <code>--session-id new</code> in the command only makes that Continue command). Test the command only asks for the program's version and its flags: no agent starts.`
-		: `Runs with bash in the project's folder, with your shell's PATH, and gets <code>$WB_PROMPT</code> (what the agent is told, below), <code>$WB_ITEM</code> (wb-xxxx), <code>$WB_TITLE</code>, <code>$WB_PROJECT</code> and <code>$WB_SESSION</code> (a new session id, so you can carry on with <code>claude --resume</code>). Test the command only asks the program its version and its flags: no agent starts.`;
+	const cmdHint = `Workbench runs this command in Bash from the project folder. It uses your shell’s PATH and provides
+		<code>$WB_PROMPT</code>, <code>$WB_ITEM</code>, <code>$WB_TITLE</code>, <code>$WB_PROJECT</code> and <code>$WB_SESSION</code>.
+		${dsh ? "Continue uses the session ID returned by DeepSeek Harness." : "Use the session ID with <code>claude --resume</code> to continue in a terminal."}`;
 	const cmdUnattended = dsh
-		? `<b>What it may do unattended.</b> <code>wb dsh</code> runs <code>dsh --profile headless</code> in DSH's workspace-write sandbox: it may change files under the folder it runs in, and calls that need your approval can't be answered in a run. <code>-w</code>: it works in a git worktree of its own, on a new branch, so your checkout isn't touched. The board grants DSH's sandbox the repository's git folder so it can commit, and (for a merge run) the main checkout too. It has the board's tools as <code>mcp__wb</code>. <code>--permission-mode danger-full-access</code> lifts the sandbox; <code>--approval-policy never</code> makes calls that need approval fail at once instead of waiting.`
-		: `<b>What it may do unattended.</b> <code>--permission-mode auto</code>: it edits files and runs commands, and Claude Code's own checks refuse what looks risky, since nobody is there to ask. The board's tools are always allowed (<code>--allowedTools mcp__wb</code>). <code>-w</code>: it works in a git worktree of its own, on a new branch, so your checkout isn't touched; the branch stays until it's merged. To let it do less, use <code>--permission-mode dontAsk</code> in place of <code>auto</code>: then only what your Claude Code settings already allow (<code>permissions.allow</code> in <code>~/.claude/settings.json</code> and the project's <code>.claude/settings.json</code>) runs, and the rest is refused. A run whose tools were refused says so on its card. <code>--max-budget-usd 5</code> caps one run's cost.`;
-	const cmdNote = dsh
-		? "The default is DeepSeek Harness' headless mode through <code>wb dsh</code>, so the board can show what the agent does as it goes."
-		: "The default is Claude Code's print mode with streaming output, so the board can show what the agent does as it goes.";
+		? `<code>wb dsh</code> runs DeepSeek Harness in a sandbox with access to the project folder and Workbench tools. It cannot answer approval prompts.
+			With <code>-w</code>, it works on a separate branch. It can write to the Git directory to commit changes and to the main checkout during merges.
+			<code>--permission-mode danger-full-access</code> removes the sandbox. <code>--approval-policy never</code> rejects actions that require approval.`
+		: `The default command gives Claude Code access to Workbench tools. It uses <code>-w</code> to work on a separate branch.
+			With <code>--permission-mode auto</code>, Claude Code checks edits and commands for risk. Choose <code>dontAsk</code> to allow only actions approved in your Claude Code settings.
+			Add <code>--max-budget-usd 5</code> to cap each run at $5.`;
+	const cmdNote = "Use <b>Test the command</b> to check the program version and supported options without starting an agent.";
 	const cmdTextarea = `<textarea data-setting="${cmdKey}" data-type="string" rows="3" spellcheck="false" aria-label="The command that starts an agent">${esc(cmdValue)}</textarea>`;
-	return `<div class="agents-tab"><p class="set-intro">${intro}</p>
+	return `<div class="agents-tab">
 		${optGroup("Starting agents", [
-			optRow({ label: "Agent the board starts", hint: "Claude Code, or DeepSeek Harness (<code>wb dsh</code>). Run, Answer &amp; send, Explain this, Merge it, autopilot and Continue all use it.", bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Agent the board starts" }) }),
-			optRow({ label: "Let the board start agents", hint: "Off: Run and Answer &amp; send don't show, and nothing starts by itself.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
-			optRow({ label: "From a paired phone too", hint: "On: a paired phone starts, stops and talks to agents as this computer does. Off: a phone can answer, but only this computer starts agents.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
-			optRow({ label: "Ask me on the board when an agent needs a permission", hint: `A tool call its mode would refuse asks you instead: in its agent box, at the top of the Inbox, and as a notification, with Allow, Allow for this run and Deny. Nobody answering within ${PERM_MIN} minutes is a no, as it would have been without this, and that run's later asks are a no at once. From the next run on.${dsh ? " <b>Claude Code runs only</b>: a DSH run has no way to ask the board, so its own sandbox refuses what it can't do." : ""}`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask me on the board when an agent needs a permission" }), off }),
-			optRow({ label: "When an agent's work is unblocked", hint: "Work that waited on your answer, or on another item, can carry on. <b>Tell me</b>: a notification (Notifications → An agent can carry on), and Run on its row in the project's page. <b>Send it</b>: the board starts the agent on it by itself, within the limits below.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Tell me"], ["send", "Send it"]], { label: "When an agent's work is unblocked" }), off }),
+			optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
+			optRow({ label: "Let the board start agents", hint: "Enables Run, Answer &amp; send and automatic starts.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
+			optRow({ label: "Control agents from paired phones", hint: "Allow paired phones to start, stop and message agents. You can always answer from a phone.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
+			optRow({ label: "Ask for permission on the board", hint: `Starting with the next run, review blocked actions in the Inbox or agent panel. Allow once, allow for the run or deny. After ${PERM_MIN} minutes without a reply, the board denies this and all later requests for that run.${dsh ? " This option only applies to Claude Code." : ""}`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask for permission on the board" }), off }),
+			optRow({ label: "When an agent can resume", hint: "Get a notification and start the agent yourself, or let the board start it within the limits below.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Notify me"], ["send", "Resume automatically"]], { label: "When an agent can resume" }), off }),
 		])}
 		${startsWithGroup(off)}
 		${optGroup("Limits", [
-			optRow({ label: "At once, at most", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),
-			optRow({ label: "Per day, at most", hint: `${info.today} started today. A day starts at ${String(setting("day.start")).padStart(2, "0")}:00 (Settings → About → You).`, bind: { setting: "agents.per-day" }, control: ctlNumber({ setting: "agents.per-day" }, { min: 1, max: 200, unit: "agents", label: "Agents started per day, at most" }), off }),
-			optRow({ label: "A day's usage, at most", hint: `No new agent once the ones started today come to this much at Claude API list prices, as <a href="/usage">Usage</a> counts their sessions (or what they reported, if more). On a subscription you don't pay it: it's a measure of how much of your plan's limits they take. A run already going isn't stopped. 0: no cap.${dsh ? " <b>DeepSeek Harness runs aren't counted</b>: they report no cost." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
+			optRow({ label: "Maximum simultaneous runs", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),
+			optRow({ label: "Daily run limit", hint: `${info.today} started today. A day starts at ${String(setting("day.start")).padStart(2, "0")}:00 (Settings → About → You).`, bind: { setting: "agents.per-day" }, control: ctlNumber({ setting: "agents.per-day" }, { min: 1, max: 200, unit: "agents", label: "Agents started per day, at most" }), off }),
+			optRow({ label: "Daily usage limit", hint: `Pause new runs when today’s <a href="/usage">usage</a> reaches this amount. Active runs can finish. On a subscription, API prices estimate usage without adding a charge. Use 0 for no limit.${dsh ? " DeepSeek Harness runs do not count toward this limit." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
 			...(typeof autopilotRows === "function" ? autopilotRows(off) : []),
 		])}
-		${optGroup("The command", [`<div class="so-wide run-cmd">
+		${optFold("Launch command", [`<div class="so-wide run-cmd">
 			${cmdTextarea}
 			<div class="row"><button type="button" class="ghost sm" data-run-test${runs.testing ? " disabled" : ""}>Test the command</button>${cmdChanged ? `<button type="button" class="ghost sm" data-reset="setting:${cmdKey}">Back to the default</button>` : ""}${testOut}</div>
 			<p class="hint">${cmdHint}</p>
 			<p class="hint">${cmdUnattended}</p>
-			<details class="fold run-prompt" data-key="run-prompt"${isOpen("run-prompt")}><summary>What the agent is told</summary><pre>${esc(info.prompt)}</pre></details></div>`],
-			cmdNote)}
+			<details class="fold run-prompt" data-key="run-prompt"${isOpen("run-prompt")}><summary>Agent instructions</summary><pre>${esc(info.prompt)}</pre></details></div>`],
+			{ key: "set-agents-command", note: cmdNote })}
 		${optGroup("Recent runs", info.runs.length ? info.runs.map(runRow) : [`<div class="so-wide set-empty">No agent has been started yet.</div>`])}
 	</div>`;
 }

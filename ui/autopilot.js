@@ -80,10 +80,10 @@ function autopilotRows(off) {
 	const h = setting("agents.autopilot-hours") ?? "";
 	const hours = AP_HOURS.some(([v]) => v === h) ? AP_HOURS : [...AP_HOURS, [h, h.replace("-", "–")]];
 	const on = (state.allProjects ?? []).filter((p) => p.autopilot && !p.archived_at).map((p) => p.name);
-	const which = on.length ? ` On for ${esc(on.join(", "))}.` : " It's off for every project: turn it on in a project's header.";
+	const which = on.length ? ` On for ${esc(on.join(", "))}.` : " Turn it on at the top of a project page.";
 	return [
-		optRow({ label: "Autopilot starts agents", hint: `A project's <b>Autopilot</b> switch starts the first item of its Next up when a slot is free, one at a time, within the limits above.${which}`, bind: { setting: "agents.autopilot-hours" }, control: ctlSelect({ setting: "agents.autopilot-hours" }, hours, { label: "When autopilot starts agents" }), off }),
-		optRow({ label: "Autopilot pauses when a tracker is", hint: "A tracker of the project, or one for the whole board, such as your plan's usage. A tracker that couldn't read doesn't count.", bind: { setting: "agents.autopilot-trackers" }, control: ctlSelect({ setting: "agents.autopilot-trackers" }, [["bad", "Bad (red)"], ["warn", "Warn or bad"], ["off", "Never: trackers don't pause it"]], { label: "Autopilot pauses when a tracker is at" }), off }),
+		optRow({ label: "Autopilot hours", hint: `When a slot opens, Autopilot starts the first task in a project’s Next up list. It runs one task per project at a time.${which}`, bind: { setting: "agents.autopilot-hours" }, control: ctlSelect({ setting: "agents.autopilot-hours" }, hours, { label: "When autopilot starts agents" }), off }),
+		optRow({ label: "Pause Autopilot on tracker alerts", hint: "Applies to project and board trackers. Missing readings do not pause Autopilot.", bind: { setting: "agents.autopilot-trackers" }, control: ctlSelect({ setting: "agents.autopilot-trackers" }, [["bad", "Bad (red)"], ["warn", "Warn or bad"], ["off", "Never: trackers don't pause it"]], { label: "Pause Autopilot on tracker alerts at" }), off }),
 	];
 }
 // Hours are at this device's clock: its time zone goes with them, so the cloud board counts them the same way.

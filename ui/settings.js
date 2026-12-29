@@ -1,11 +1,11 @@
 /* ---------- Settings ---------- */
 
-// The whole workbench's settings (#settings/<tab>). Two kinds of setting, and each row says which:
+// The whole workbench's settings (#settings/<tab>). Navigation groups settings by where they are saved.
 // - board: kept in the workbench's database (settings.ts), the same in every browser and for the CLI and agents.
-//   Read with setting(key), changed with saveSetting(key, value); they change only from this computer.
+//   Read with setting(key), changed with saveSetting(key, value); only the board owner can change them.
 // - browser: kept in this browser (localStorage), so a phone and a laptop can differ. pref(key, default), setPref.
-// Tabs marked `local` need the board on this computer (localhost); the others work from the phone too.
-// q: what the search box at the top holds; while it has words, the page shows every tab's matching rows instead of one tab.
+// Tabs marked `local` require owner access on localhost or a paired cloud device.
+// q: the current settings search; while it has words, the page shows every tab's matching rows instead of one tab.
 const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false, agentsBusy: new Set() };
 state.settings = {};
 state.settingDefs = {};
@@ -44,7 +44,7 @@ async function saveSetting(key, value) {
 }
 // The next renderSettings() draws even when its HTML is the same (a field must show the saved value again).
 function setRedraw() {
-	const shell = $("#settings-view .set-body");
+	const shell = $("#settings-view .set-panel");
 	if (shell) shell._html = null;
 }
 function setPref(key, value) {
@@ -55,10 +55,10 @@ function setPref(key, value) {
 }
 
 // Option rows. `bind` is { setting: key } or { pref: key, def }; it names what the control saves, labels the row
-// "This board" or "This browser", and offers "Default" when the value isn't the default.
+// "This board" or "This browser", and offers "Reset" when the value isn't the default.
 const SCOPE = {
-	board: ["This board", "Saved in the workbench: the same in every browser, and for the CLI and agents"],
-	browser: app ? ["This app", "Saved in this app only, apart from your browsers and your phone"] : ["This browser", "Saved in this browser only, so your phone and laptop can differ"],
+	board: ["This board", "Applies to everyone on the board, including agents and the command line"],
+	browser: app ? ["This app", "Applies only to this app"] : ["This browser", "Saved in this browser only, so your phone and laptop can differ"],
 };
 const bindAttr = (b) => (b.setting ? `data-setting="${esc(b.setting)}"` : `data-pref="${esc(b.pref)}"`);
 const bindValue = (b) => (b.setting ? setting(b.setting) : pref(b.pref, b.def));
@@ -66,7 +66,7 @@ const bindDefault = (b) => (b.setting ? state.settingDefs[b.setting]?.default : 
 function optRow({ label, hint = "", bind, control, off = false, id = "" }) {
 	const scope = bind?.setting ? "board" : "browser";
 	const changed = bind && JSON.stringify(bindValue(bind)) !== JSON.stringify(bindDefault(bind)) && bindDefault(bind) !== undefined;
-	const reset = changed ? `<button type="button" class="reset-btn" data-reset="${bind.setting ? `setting:${esc(bind.setting)}` : `pref:${esc(bind.pref)}`}" title="Back to the default">Default</button>` : "";
+	const reset = changed ? `<button type="button" class="reset-btn" data-reset="${bind.setting ? `setting:${esc(bind.setting)}` : `pref:${esc(bind.pref)}`}" title="Back to the default">Reset</button>` : "";
 	return `<div class="so${off ? " off" : ""}"${id ? ` id="${esc(id)}"` : ""}><div class="so-main"><div class="so-label">${label}${bind ? `<span class="scope ${scope}" title="${SCOPE[scope][1]}">${SCOPE[scope][0]}</span>` : ""}${reset}</div>${hint ? `<small>${hint}</small>` : ""}</div><div class="so-ctl">${control}</div></div>`;
 }
 const optGroup = (title, rows, note = "") => `<section class="so-group"><h3>${title}</h3>${note ? `<p class="hint">${note}</p>` : ""}<div class="so-list">${rows.join("")}</div></section>`;
@@ -110,6 +110,7 @@ function readControl(el) {
 const canChangeBoard = () => OWNER;
 
 const TAB_IC = {
+	look: '<path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c1.65 0 2.1-1.1 1.4-2.2-.8-1.25.05-2.3 1.35-2.3h1.1c1.45 0 2.4-.9 2.4-2.5 0-3.1-2.85-5.5-6.25-5.5Z"/><path stroke-linecap="round" stroke-width="2" d="M5 6.4v.01M8 4.9v.01M11 6.4v.01M5 9.6v.01"/>',
 	projects: '<path d="M2 4.25a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
 	notify: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0"/>',
 	data: '<ellipse cx="8" cy="3.75" rx="5.25" ry="2"/><path d="M2.75 3.75v8.5c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2v-8.5M2.75 8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2"/>',
@@ -119,19 +120,20 @@ const TAB_IC = {
 // local: only for the owner (this computer, or the cloud board). A tab whose code is in a later file (settings-*.js,
 // setup.js, updates.js, dispatch.js) is called through an arrow: that file hasn't run yet when this list is made.
 const SET_TABS = [
-	{ key: "projects", label: "Projects", local: true, scope: "board", says: () => CLOUD ? "For everyone on the board. A project's folder is each computer's own: the field for that computer." : "The board's: wb and agents see the same.", render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
-	{ key: "agents", label: "Agents", local: true, scope: "board", says: () => `How and when agents start, and the limits for yours.${CLOUD ? " A member's own limits are on them, in People." : ""}`, render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
-	{ key: "notify", label: "Notifications", local: false, scope: "device", says: () => "Only this device: each phone, browser and app chooses its own.", render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
-	{ key: "data", label: "Data", local: true, scope: "board", says: () => `The board's data: backups, export, the vault, data sources.${CLOUD ? "" : " Shared board is about this computer."}`, render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
-	{ key: "about", label: "About", local: false, scope: "mixed", says: () => `${OWNER ? "Your name is the board's. " : ""}The look is this device's own${app ? "; updates are this app's" : ""}.`, render: () => aboutRender(), load: () => aboutLoad(), poll: () => aboutPoll() },
+	{ key: "projects", label: "Projects", local: true, scope: "board", says: () => CLOUD ? "Set the sidebar order and choose a folder on each computer." : "Change project folders, update agent rules or reorder the sidebar.", action: () => `<button type="button" class="primary" data-act="add">+ Add project</button>`, render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
+	{ key: "agents", label: "Agents", local: true, scope: "board", says: "Set permissions and daily limits for agents on this board.", render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
+	{ key: "data", label: "Data", local: true, scope: "board", says: "Manage backups, storage, sharing and vault access.", render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
+	{ key: "look", label: "Appearance", scope: "device", says: () => app ? "Choose a theme and adjust how this app opens." : "Customize Workbench in this browser.", render: () => setLookRender(), load: () => setLookLoad() },
+	{ key: "notify", label: "Notifications", scope: "device", says: "Choose which alerts you receive on this device and when.", render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
+	{ key: "about", label: "About", local: true, scope: "mixed", says: () => CLOUD ? "Manage your profile, workday and updates." : "Manage your profile and updates, or check how the board is running.", render: aboutRender, load: aboutLoad, poll: aboutPoll },
 ];
 // A member's device has no tab it can't use: no wall saying so either.
 const setTabs = () => SET_TABS.filter((t, i) => SET_TABS.findIndex((x) => x.key === t.key) === i && !(MEMBER && t.local));
 // Tabs that were folded into others: an old address (#settings/health) opens the tab that holds it now.
-const TAB_ALIAS = { start: "about", health: "about", you: "about", look: "about", updates: "about", privacy: "data" };
+const TAB_ALIAS = { start: "about", health: "about", you: "about", appearance: "look", updates: "about", privacy: "data" };
 const currentTab = () => setTabs().find((t) => t.key === settings.tab) ?? setTabs()[0];
 const localOnlyCard = (what) => `<div class="vault-card" style="margin-top:0"><div class="vault-ic">${svg16(SLIDERS)}</div><h2>${esc(what)} opens on this computer</h2>
-	<p>It changes the board for every device, so it opens only where the board runs, at <a href="http://localhost:${esc(location.port)}/#settings/${esc(settings.tab)}">localhost</a>. Notifications and About work here.</p></div>`;
+	<p>It changes the board for every device, so it opens only where the board runs, at <a href="http://localhost:${esc(location.port)}/#settings/${esc(settings.tab)}">localhost</a>. Appearance and Notifications work here.</p></div>`;
 const projDlg = $("#proj-dlg");
 const projForm = $("#proj-form");
 let currentProj = null;
@@ -147,8 +149,16 @@ function runningFor(ms) {
 	return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
 }
 
-async function openSettings(tab) {
-	const known = setTabs().find((t) => t.key === (TAB_ALIAS[tab] ?? tab));
+async function openSettings(tab, { from, fromHash }) {
+	if (from !== "settings") settings.back = fromHash;
+	const target = TAB_ALIAS[tab] ?? tab;
+	settings.q = "";
+	const box = $("#settings-view .set-find input");
+	if (box) {
+		box.value = "";
+		$("#settings-view .set-search-toggle").setAttribute("aria-expanded", "false");
+	}
+	const known = setTabs().find((t) => t.key === (!OWNER && target === "about" ? "look" : target));
 	// On the phone, start on a tab that works there.
 	settings.tab = known ? known.key : OWNER ? "projects" : "notify";
 	if (tab !== undefined && tab !== settings.tab) history.replaceState(null, "", `#settings/${settings.tab}`);
@@ -156,7 +166,7 @@ async function openSettings(tab) {
 	renderSettings();
 	const t = currentTab();
 	if (t.local && !OWNER) return;
-	await Promise.all([loadSettings(), OWNER ? loadSettingsProjects() : null, t.load?.()]);
+	await Promise.all([loadSettings(), t.load?.()]);
 	renderSettings();
 }
 async function loadSettingsProjects() {
@@ -180,17 +190,17 @@ async function checkHealth() {
 }
 
 function projectRow(p, i, list) {
-	const where = !p.path ? "no folder" : !p.folder.exists ? "folder is gone" : !p.folder.git ? "not a git repository" : "";
+	const where = !p.path ? "" : !p.folder.exists ? "folder is gone" : !p.folder.git ? "not a git repository" : "";
 	const n = p.usage.reports;
-	const meta = p.archived_at ? `archived ${ago(p.archived_at)}` : [p.open ? `${p.open} open` : "nothing open", n ? `${n} report${n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
-	const order = p.archived_at ? "<span></span>" : `<div class="ord">
+	const meta = p.archived_at ? `Archived ${ago(p.archived_at)}` : [p.open ? `${p.open} open` : "", n ? `${n} report${n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+	const order = p.archived_at ? "" : `<div class="ord">
 		<button type="button" class="icon-btn" data-act="up" title="Move up" aria-label="Move ${esc(p.name)} up"${i ? "" : " disabled"}>${svg16('<path d="m4.5 10 3.5-3.5 3.5 3.5"/>')}</button>
 		<button type="button" class="icon-btn" data-act="down" title="Move down" aria-label="Move ${esc(p.name)} down"${i < list.length - 1 ? "" : " disabled"}>${svg16('<path d="m4.5 6 3.5 3.5 3.5-3.5"/>')}</button></div>`;
-	return `<div class="set-row${p.archived_at ? " archived" : ""}" data-slug="${esc(p.slug)}">${order}${logo(p)}
+	return `<div class="set-row set-project${p.archived_at ? " archived" : ""}" data-slug="${esc(p.slug)}">${logo(p)}
 		<div class="main"><div class="nm"><b>${esc(p.name)}</b><code>${esc(p.slug)}</code></div><small title="${esc(p.path)}">${esc(p.path || "No folder")}${where ? `<span class="warn">${where}</span>` : ""}</small>${agentLine(p)}</div>
 		<span class="meta">${esc(meta)}</span>
 		<div class="tools">${p.archived_at ? `<button type="button" class="ghost sm" data-act="unarchive">Unarchive</button>` : agentButton(p)}
-			<button type="button" class="icon-btn" data-act="edit" title="Edit" aria-label="Edit ${esc(p.name)}">${icon("edit")}</button></div></div>`;
+			<button type="button" class="icon-btn" data-act="edit" title="Edit" aria-label="Edit ${esc(p.name)}">${icon("edit")}</button></div>${order}</div>`;
 }
 
 /* Whether a project's agents have the workbench rules (wb integrate), and the prompt that sets them up. */
@@ -198,7 +208,7 @@ const AGENT_STATE = {
 	current: ["ok", "Agent rules up to date"],
 	outdated: ["warn", "Agent rules out of date"],
 	manual: ["warn", "Agent rules written by hand"],
-	none: ["off", "No agent rules yet"],
+	none: ["off", "Agent rules missing"],
 };
 function agentLine(p) {
 	const a = p.agents;
@@ -290,12 +300,11 @@ function projectsTab() {
 	const ps = settings.projects;
 	const active = ps ? ps.filter((p) => !p.archived_at) : [];
 	const archived = ps ? ps.filter((p) => p.archived_at) : [];
-	return `<section class="set-sec" aria-labelledby="set-projects-h">
-		<div class="set-sec-head"><h3 id="set-projects-h">Projects</h3><small>Their order down the left edge, names and folders. Archive one when it's finished.</small>
-			<span class="spacer"></span><button type="button" class="primary sm" data-act="add">+ Add project</button></div>
-		${!ps ? `<div class="set-empty">Loading…</div>` : projectGroups(active).filter((g) => g.projects.length).map((g) => (g.key ? `<div class="set-grp-h">${esc(g.name)}</div>` : "") + g.projects.map(projectRow).join("")).join("") || `<div class="set-empty">No projects yet. Add the folder of one you work on.</div>`}
-		${archived.length ? `<details class="set-archived fold" data-key="set-archived"${isOpen("set-archived")}><summary>Archived (${archived.length})</summary>${archived.map(projectRow).join("")}</details>` : ""}
-	</section>`;
+	const groups = projectGroups(active).filter((g) => g.projects.length).map((g) =>
+		`<section class="so-group"><h3>${esc(g.name || "Active projects")} <span class="set-count">${g.projects.length}</span></h3>
+			<div class="so-list">${g.projects.map(projectRow).join("")}</div></section>`);
+	return (!ps ? `<div class="set-empty">Loading…</div>` : groups.join("") || `<div class="set-empty">No active projects. Add a project to get started.</div>`)
+		+ (archived.length ? optFold("Archived", archived.map(projectRow), { key: "set-archived", meta: archived.length }) : "");
 }
 
 const healthProblems = () => (settings.health ? settings.health.checks.filter((c) => c.status === "warn" || c.status === "bad").length : 0);
@@ -314,24 +323,22 @@ function setUpdFold() {
 	return `<details class="so-fold fold" data-key="set-about-updates"${isOpen("set-about-updates")}><summary><span>Updates</span>${o ? `<small>${esc(o.version)} is available</small>` : ""}</summary>${body}</details>`;
 }
 
-// About: you and your day, the look, then the setup guide, updates and health, folded. On a phone: the look only.
+// About is for the board owner. Device preferences live in Appearance.
 function aboutRender() {
 	const computer = OWNER && !CLOUD;
 	return [
-		OWNER ? setYouRender() : "",
-		setLookRender(),
+		setYouRender(),
 		computer ? setStartRender() : "",
-		OWNER ? setUpdFold() : "",
+		setUpdFold(),
 		computer ? healthFold() : "",
-		OWNER || MEMBER ? "" : `<p class="hint">Your name, updates and health open on the computer the board runs on.</p>`,
 	].join("");
 }
 async function aboutLoad() {
 	const computer = OWNER && !CLOUD;
 	await Promise.allSettled([
 		OWNER ? setYouLoad() : null,
-		setLookLoad(),
 		computer ? setupLoad() : null,
+		computer ? loadSettingsProjects() : null, // Health can link directly to the project editor.
 		OWNER ? setUpdLoad() : null,
 		computer && Date.now() - settings.checkedAt > 30e3 ? checkHealth() : null,
 	]);
@@ -343,36 +350,33 @@ async function aboutPoll() {
 }
 
 /* ---------- Searching the settings ---------- */
-// The box sits in the page's head, outside what each redraw paints, so typing keeps its focus. While it has words,
+// The box sits in the navigation, outside what each redraw paints, so typing keeps its focus. While it has words,
 // the panel holds every tab this device can open, each under its name, and setSift() hides what doesn't match.
 const setTabsHere = () => setTabs().filter((t) => !(t.local && !OWNER));
 const setQ = () => settings.q.trim().toLowerCase();
-// What a tab changes, above it: the whole board, only this device, or some of each.
-const SCOPE_WORD = { board: "The whole board", device: "This device only", mixed: "Board and device" };
-const SCOPE_IC = {
-	board: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/>',
-	device: '<rect x="4.5" y="1.75" width="7" height="12.5" rx="1.5"/><path d="M7.25 12h1.5"/>',
-	mixed: '<rect x="1.75" y="3" width="8" height="9" rx="1.25"/><rect x="10.5" y="5.5" width="4" height="7.5" rx="1"/>',
-};
-function scopeLine(t) {
-	if (!t.scope) return "";
-	const says = typeof t.says === "function" ? t.says() : t.says ?? "";
-	return `<p class="set-scope ${t.scope}">${svg16(SCOPE_IC[t.scope], 1.4)}<b>${SCOPE_WORD[t.scope]}</b>${says ? `<span>${esc(says)}</span>` : ""}</p>`;
-}
+const SCOPE_WORD = { board: "Board", device: "This device", mixed: "Workbench" };
 function tabBody(t) {
-	try { return t.local && !OWNER ? localOnlyCard(t.label) : scopeLine(t) + t.render(); }
-	catch (e) { console.error(e); return `<p class="error">This tab couldn't be drawn: ${esc(e.message)}</p>`; }
+	try { return t.local && !OWNER ? localOnlyCard(t.label) : t.render(); }
+	catch (e) { console.error(e); return `<p class="error">This section couldn't be drawn. ${esc(e.message)}</p>`; }
+}
+function sectionHead(t) {
+	const says = typeof t.says === "function" ? t.says() : t.says;
+	return `<div class="set-head"><div><h2>${esc(t.label)}</h2>${says ? `<p>${esc(says)}</p>` : ""}</div>${t.local && !OWNER ? "" : t.action?.() ?? ""}</div>`;
 }
 // What counts as one setting: hidden or shown whole. Everything else is a container, shown when something in it matches.
 const SET_UNIT = ".so, .so-wide, .set-row, .set-card, .set-empty, .set-qr";
-const SET_HEAD = ":scope > h2, :scope > h3, :scope > h4, :scope > summary, :scope > .set-sec-head";
+const SET_HEAD = ":scope > h2, :scope > h3, :scope > h4, :scope > summary";
 const hasQ = (el, q) => el.textContent.toLowerCase().includes(q);
 // Hides what doesn't hold q; returns whether el stays. A heading that matches keeps its whole section, and a fold with
 // a match in it opens.
 function setSieve(el, q) {
 	if (!hasQ(el, q)) { el.classList.add("sf-out"); return false; }
 	if (el.matches(SET_UNIT) || !el.children.length) return true;
-	if (el.tagName === "DETAILS") el.open = true;
+	if (el.tagName === "DETAILS") {
+		// Expanding a search hit must leave the saved fold state alone.
+		el.removeAttribute("data-key");
+		el.open = true;
+	}
 	const head = el.querySelector(SET_HEAD);
 	if (head && hasQ(head, q)) return true;
 	for (const c of el.children) if (c !== head) setSieve(c, q);
@@ -400,61 +404,110 @@ async function setFindLoad() {
 }
 function setFind(q) {
 	settings.q = q;
+	$("#settings-view .set-body").scrollTop = 0;
 	if (q.trim()) setFindLoad();
 	renderSettings();
 }
 
+// The search field and the scrolling panel stay mounted through edits and background refreshes.
+function settingsShell(el) {
+	const magnifier = svg16('<circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3 3"/>');
+	el.innerHTML = `<div class="set-side">
+		<button class="set-back" type="button" data-act="board" aria-label="Back to board" title="Back to board">${svg16('<path d="M13.5 8h-11m5-5-5 5 5 5"/>')}<span>Back to board</span></button>
+		<h1>Settings</h1>
+		<select class="set-picker" aria-label="Settings section"></select>
+		<button class="icon-btn set-search-toggle" type="button" aria-expanded="false" aria-label="Search settings" aria-controls="set-search">${magnifier}</button>
+		<label class="set-find">${magnifier}<input id="set-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label>
+		<nav class="set-tabs" aria-label="Settings sections"></nav>
+	</div>
+	<div class="set-body"><div class="set-panel"></div></div>`;
+	const box = el.querySelector(".set-find input"), toggle = el.querySelector(".set-search-toggle");
+	function expandSearch(open) {
+		toggle.setAttribute("aria-expanded", String(open));
+		if (open) box.focus();
+		else { box.value = ""; setFind(""); toggle.focus(); }
+	}
+	toggle.onclick = () => expandSearch(toggle.getAttribute("aria-expanded") !== "true");
+	box.oninput = () => setFind(box.value);
+	box.onkeydown = (e) => {
+		if (e.key !== "Escape") return;
+		e.stopPropagation();
+		if (box.value) { box.value = ""; setFind(""); }
+		else if (narrow()) expandSearch(false);
+	};
+	el.querySelector(".set-picker").onchange = (e) => go(`#settings/${e.target.value}`);
+}
+function settingsNav(el, current) {
+	const groups = Object.entries(SCOPE_WORD).map(([scope, title]) => ({
+		title, tabs: setTabsHere().filter((t) => (t.scope || "mixed") === scope),
+	})).filter((g) => g.tabs.length);
+	const nav = el.querySelector(".set-tabs");
+	const focused = nav.contains(document.activeElement) && document.activeElement.hash;
+	paint(nav, groups.map(({ title, tabs }) => `<h2>${title}</h2>` + tabs.map((t) => {
+		const n = t.key === "about" ? healthProblems() : 0;
+		return `<a href="#settings/${t.key}"${current === t.key ? ' aria-current="page"' : ""}>${svg16(TAB_IC[t.key] ?? "")}${esc(t.label)}${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
+	}).join("")).join(""));
+	if (focused && !nav.contains(document.activeElement)) nav.querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+	const picker = el.querySelector(".set-picker");
+	paint(picker, (current ? "" : '<option value="" disabled>Search results</option>') + groups.map(({ title, tabs }) =>
+		`<optgroup label="${title}">${tabs.map((t) => `<option value="${t.key}">${esc(t.label)}</option>`).join("")}</optgroup>`).join(""));
+	picker.value = current;
+}
+// Jump directly to a group on long pages. Use the actual headings so unavailable groups stay out of the menu.
+function settingsJump(panel) {
+	const sections = [...panel.querySelectorAll(".so-group > h3, .so-fold > summary")];
+	if (sections.length < 5) return;
+	const jump = document.createElement("select");
+	jump.setAttribute("aria-label", "Jump to a group");
+	jump.add(new Option("Jump to…", ""));
+	sections.forEach((head, i) => jump.add(new Option(head.firstChild.textContent.trim(), String(i))));
+	jump.onchange = () => {
+		if (!jump.value) return;
+		const head = sections[Number(jump.value)];
+		if (head.parentElement.tagName === "DETAILS") head.parentElement.open = true;
+		if (head.tagName !== "SUMMARY") head.tabIndex = -1;
+		head.focus({ preventScroll: true });
+		head.scrollIntoView({ block: "start" });
+		jump.value = "";
+	};
+	panel.querySelector(".set-head").append(jump);
+}
 function renderSettings() {
 	const el = $("#settings-view");
 	if (el.hidden) return;
-	const t = currentTab(), q = setQ();
-	// The head, with the search box, is made once; each redraw paints the rest.
-	if (!el.querySelector(":scope > .set-wrap > .set-body")) {
-		el._html = null;
-		el.innerHTML = `<div class="set-wrap">
-		<div class="vault-head"><button type="button" class="ghost sm" data-act="board">← Inbox</button><div><h2>Settings</h2><small>Each tab says what it changes: the whole board, or only this device</small></div>
-			<label class="set-find"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3 3"/></g></svg>
-			<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label></div>
-		<div class="set-body"></div></div>`;
-		const box = el.querySelector(".set-find input");
-		box.value = settings.q;
-		box.addEventListener("input", () => setFind(box.value));
-		box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.value) { e.stopPropagation(); box.value = ""; setFind(""); } });
-	}
-	const nav = setTabs().map((x) => {
-		const n = x.key === "about" ? healthProblems() : 0;
-		return `<a href="#settings/${x.key}"${!q && x.key === t.key ? ' aria-current="page"' : ""}${x.scope ? ` title="${esc(SCOPE_WORD[x.scope])}"` : ""}>${svg16(TAB_IC[x.key] ?? "", 1.4)}<span>${esc(x.label)}</span>${x.scope === "device" ? `<small class="tab-scope">this device</small>` : ""}${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
-	}).join("");
-	const body = q
-		? setTabsHere().map((x) => `<section class="set-hit" data-tab="${x.key}"><h3 class="set-hit-h"><a href="#settings/${x.key}">${svg16(TAB_IC[x.key] ?? "", 1.4)}${esc(x.label)}</a></h3><div class="set-hit-body">${tabBody(x)}</div></section>`).join("")
-			+ `<p class="set-hit-none" hidden>No settings match “${esc(settings.q.trim())}”.</p>`
-		: tabBody(t);
-	// On a phone the tabs scroll sideways: a redraw keeps where they were, and a newly opened tab comes into view.
-	const shell = el.querySelector(".set-body");
-	// Not while you type in one of its fields: what you typed would go (it's saved only when you leave the field). It
-	// draws when you leave it (setHeld, below).
+	if (!el.querySelector(".set-side")) settingsShell(el);
+	const shell = el.querySelector(".set-body"), panel = shell.querySelector(".set-panel");
+	// Wait for blur so a poll can't discard a draft.
 	if (setTyping(shell)) { settings.held = true; return; }
 	settings.held = false;
-	const scrolled = shell.querySelector(".set-tabs")?.scrollLeft ?? 0;
-	// The words are part of what's drawn: the same HTML with other words must be sifted again.
-	paint(shell, `<div class="set-layout"${q ? ` data-q="${esc(q)}"` : ""}><nav class="set-tabs" aria-label="Settings sections">${nav}</nav>
-		<div class="set-panel">${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}</div></div>`);
-	setSift();
-	const tabs = shell.querySelector(".set-tabs");
-	if (tabs) tabs.scrollLeft = scrolled;
-	if (!q && settings.shownTab !== t.key) {
-		settings.shownTab = t.key;
-		tabs?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	const t = currentTab(), q = setQ();
+	settingsNav(el, q ? "" : t.key);
+	const body = q
+		? `<div class="set-head"><h2>Search results</h2></div>` + setTabsHere().map((x) =>
+			`<section class="set-hit" data-tab="${x.key}" data-scope="${x.scope}"><h3 class="set-hit-h"><a href="#settings/${x.key}">${svg16(TAB_IC[x.key] ?? "")}${esc(x.label)}</a><small>${SCOPE_WORD[x.scope]}</small>${x.action?.() ?? ""}</h3><div class="set-hit-body">${tabBody(x)}</div></section>`).join("")
+			+ `<p class="set-hit-none" role="status" hidden>No settings match “${esc(settings.q.trim())}”.</p>`
+		: sectionHead(t) + tabBody(t);
+	const content = `${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}`;
+	const changedPage = settings.shownTab !== (q ? "search" : t.key);
+	if (changedPage) {
+		settings.shownTab = q ? "search" : t.key;
+		shell.scrollTop = 0;
 	}
+	if (panel._html === content) return;
+	// Native radio groups need focus on the new selection for the next arrow key.
+	const a = document.activeElement;
+	const binding = !changedPage && panel.contains(a) && a.matches("[data-setting], [data-pref]") &&
+		(a.dataset.setting ? `[data-setting="${CSS.escape(a.dataset.setting)}"]` : `[data-pref="${CSS.escape(a.dataset.pref)}"]`);
+	panel.dataset.scope = q ? "" : t.scope;
+	paint(panel, content);
+	if (q) setSift();
+	else if (t.key === "agents" || t.key === "data") settingsJump(panel);
+	if (binding) panel.querySelector(binding + (a.type === "radio" ? ":checked" : ""))?.focus({ preventScroll: true });
 }
-// A field of the panel is being typed in (a select isn't: it saves as it's picked, and what it changes shows at once).
 function setTyping(shell) { const a = document.activeElement; return !!a && shell.contains(a) && rdTyping(a) && !a.matches("select"); }
-// Leaving it: the redraw it held back.
 $("#settings-view").addEventListener("focusout", () => setTimeout(() => { if (settings.held) renderSettings(); }));
-// Picking a tab (in the side list or a result's heading) leaves the search.
+// A result may point to the section that's already in the address, in which case hashchange won't run.
 $("#settings-view").addEventListener("click", (e) => {
-	if (!settings.q || !e.target.closest('.set-tabs a, .set-hit-h a')) return;
-	settings.q = "";
-	const box = $("#settings-view .set-find input");
-	if (box) box.value = "";
+	const link = e.target.closest(".set-tabs a, .set-hit-h a");
+	if (settings.q && link?.hash === location.hash && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); go(link.hash); }
 });

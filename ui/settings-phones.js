@@ -50,7 +50,7 @@ function pvJoin() {
 	else
 		rows.push(optRow({
 			label: "Join a shared board",
-			hint: `On a device that's already on it, open Settings → People → <b>Add a device</b> and copy the link. Paste it here: this computer then uses that board, runs its agents and answers <code>wb</code> for it. The board that's here now stays on this computer, untouched.${join.error ? `<br><span class="error">${esc(join.error)}</span>` : ""}`,
+			hint: `On a device connected to the shared board, copy the link from Settings → People → <b>Add a device</b>. Paste it here to switch this computer, its agents and <code>wb</code> to that board. Your local board stays on this computer.${join.error ? `<br><span class="error">${esc(join.error)}</span>` : ""}`,
 			control: `<span class="row"><input type="text" class="join-link" placeholder="https://…/pair?code=XXXX-XXXX" aria-label="The pairing link" autocomplete="off" spellcheck="false"${join.busy ? " disabled" : ""}><button type="button" class="primary sm" data-phones="join"${join.busy ? " disabled" : ""}>${join.busy ? "Joining…" : "Join"}</button></span>`,
 		}));
 	return optFold("Shared board", rows, { key: "set-data-join", open: !!join.joined || !!join.error, meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
@@ -77,11 +77,11 @@ function askInvite(anchor, { orgs: chosen = [] } = {}) {
 		<label class="org-ask"><span>Their name</span><input type="text" name="name" maxlength="40" required autocomplete="off" placeholder="Maria"></label>
 		<div class="ph-inv-part"><span>What they see</span>
 			<div class="ph-org-ticks">${boxes || "<small>No organizations yet. They'll see nothing until you make one (Settings → Organizations) and give it to them.</small>"}</div>
-			<small class="muted">Only the projects in these. Never your Personal ones.</small></div>
+			<small class="muted">They can see projects in the selected organizations. Personal projects stay private.</small></div>
 		<div class="ph-inv-part"><span>What they can do</span>
 			<label class="ph-role"><input type="radio" name="role" value="member" checked><span><b>Member</b><small>Answers, adds and changes items, runs agents on their own computers</small></span></label>
 			<label class="ph-role"><input type="radio" name="role" value="guest"><span><b>Guest</b><small>Reads and adds notes, nothing else</small></span></label></div>
-		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Make the invite link</button></div></form>`;
+		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Create invite link</button></div></form>`;
 	document.body.append(dlg);
 	return new Promise((resolve) => {
 		let done = false;
@@ -173,7 +173,7 @@ function askLimits(anchor, p) {
 	dlg.className = "k-confirm k-anchored";
 	dlg.innerHTML = `<form method="dialog"><p>${esc(p.name)}'s agents run on their own computers, counted apart from yours.</p>
 		<div class="ph-limits">${field("atOnce", "At once", 1)}${field("perDay", "Per day", 1)}${field("cap", "A day's cost, $", 0.5)}</div>
-		<small class="muted">Empty: the board's (Settings → Agents), which is also the most.</small>
+		<small class="muted">Leave a field blank to use the limit in Settings → Agents. Individual limits can only be lower.</small>
 		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Save</button></div></form>`;
 	document.body.append(dlg);
 	return new Promise((resolve) => {
@@ -223,7 +223,7 @@ function phPerson(info, p) {
 function pvPhones() {
 	const info = phones.info;
 	// People, each with their devices (people.ts). On a computer the devices are phones under --lan; on the cloud board every one.
-	if (!info) return optGroup("People", [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`]);
+	if (!info) return optGroup("Devices", [`<div class="so-wide set-empty">${phones.error ? esc(phones.error) : "Loading…"}</div>`]);
 	const rows = [];
 	const p = info.pairing;
 	const add = CLOUD ? "Add a device" : "Pair a phone";
@@ -231,8 +231,8 @@ function pvPhones() {
 		rows.push(optRow({
 			label: `<span class="sdot off" aria-hidden="true"></span>Phone access is off`,
 			hint: app
-				? "The board answers this computer only. Turn on <b>Phone access (on my network)</b> in the app's tray menu, then pair a phone here."
-				: "The board answers this computer only. Start it with <code>wb serve --lan</code> (Settings → About → Health says how for the service), then pair a phone here.",
+				? "To connect a phone, turn on <b>Phone access (on my network)</b> in the app's tray menu, then pair a phone here."
+				: "Start the board with <code>wb serve --lan</code>, then pair a phone here. For service instructions, see Settings → About → Health.",
 			control: `<button type="button" class="primary sm" disabled>Pair a phone</button>`,
 		}));
 	else if (p)
@@ -262,7 +262,7 @@ function pvPhones() {
 	if (info.you?.owner && info.lan)
 		rows.unshift(optRow({
 			label: "Invite someone",
-			hint: `A link for one person, open for a week, to send by message or email. You pick what they see (organizations) and what they can do (member or guest). They show below from now on.`,
+			hint: `Choose a role and the organizations to share. The invitation link expires in seven days.`,
 			control: `<button type="button" class="primary sm" data-phones="invite"${phones.busy ? " disabled" : ""}>Invite someone</button>`,
 		}));
 	const people = info.people ?? [];
@@ -273,12 +273,12 @@ function pvPhones() {
 	if (info.you?.owner && others.length > 1)
 		rows.push(optRow({
 			label: info.me ? "Remove all other devices" : "Remove all phones",
-			hint: "Everyone's: each has to pair again.",
+			hint: "Everyone will need to pair the removed devices again.",
 			control: `<button type="button" class="ghost sm danger" data-phones="remove-all">${info.me ? "Remove all others" : "Remove all"}</button>`,
 		}));
-	const meta = !info.lan ? "Phone access off" : `${people.length} ${people.length === 1 ? "person" : "people"} · ${list.length} device${list.length === 1 ? "" : "s"}`;
-	const note = MEMBER ? "You and your devices. Only devices added here get in." : CLOUD ? "Everyone on the board, with their devices. Only devices added here get in." : "Everyone on the board, with their phones. Under <code>--lan</code>, only phones paired here get in.";
-	return optGroup(`People <small class="ph-meta">${esc(meta)}</small>`, rows, note);
+	const meta = !info.lan ? "" : `${people.length} ${people.length === 1 ? "person" : "people"} · ${list.length} device${list.length === 1 ? "" : "s"}`;
+	const note = info.lan && !CLOUD ? "Only phones paired here can reach the board over your network." : "";
+	return optGroup(`Access <small class="ph-meta">${esc(meta)}</small>`, rows, note);
 }
 
 $("#settings-view").addEventListener("click", async (e) => {

@@ -28,7 +28,7 @@
 	--shadow: 0 1px 2px rgb(0 0 0 / .05), 0 10px 30px rgb(0 0 0 / .12);
 	color-scheme: light;
 }
-/* Dark follows the system unless Settings → About → Look picks one (data-theme on <html>). */
+/* Dark follows the system unless Settings → Appearance picks one (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
 		--bg: #151514; --card: #1f1f1d; --sunk: #191918; --ink: #ecebe8; --muted: #a29e96; --faint: #75716a; --line: #33322f; --hover: #2a2a27;
@@ -118,7 +118,7 @@ summary::-webkit-details-marker { display: none; }
 .hint { font-size: var(--fs-12); color: var(--muted); }
 .spacer { flex: 1; }
 /* Key hints: the keys on buttons and in hint lines (Done M, the Inbox's J K line, Ctrl K in the search box). Hidden
-   unless Settings → About → Look shows them (html.no-keys, set in index.html's <head> before the first paint), and
+   unless Settings → Appearance shows them (html.no-keys, set in index.html's <head> before the first paint), and
    always on a phone. The shortcuts work either way, and Look's list of them always shows. A choice keeps its number. */
 html.no-keys :is(.search-wrap kbd, kbd.ib-k, .ib-hint, kbd.pj-k, .key-hint, kbd.rd-k:not(.rd-choice > kbd), .rd-keyhint, .rd-muted:has(> kbd.rd-k)) { display: none; }
 html.no-keys #search { padding-right: 10px; }

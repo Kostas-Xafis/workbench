@@ -1,4 +1,4 @@
-/* ---------- Settings → Data → Vault, Sharing, Who can reach what, Data sources ---------- */
+/* ---------- Settings → Data → Vault, Sharing, Board access, Data sources ---------- */
 // What's exposed and how secrets behave: the vault's timers and password, share links (their lengths and every live
 // one), who can reach the board, and every project's data sources. /api/settings/privacy never carries a secret.
 const privacy = {
@@ -48,23 +48,23 @@ function pvVault(info) {
 	const rows = [
 		status,
 		optRow({
-			label: "Lock after",
-			hint: `Locks after ${pvMin(lock)} without a click or key press in the vault. Leaving the vault always locks it.`,
+			label: "Lock the vault after",
+			hint: `The vault locks after ${pvMin(lock)} of inactivity or as soon as you leave it.`,
 			bind: { setting: "vault.lock-minutes" },
 			control: ctlNumber({ setting: "vault.lock-minutes" }, { min: 1, max: 60, unit: "idle minutes", label: "Lock the vault after this many idle minutes (1 to 60)" }),
 		}),
 		optRow({
-			label: "Hide a shown value after",
-			hint: `A value you show stays on screen ${show} seconds, then hides again.`,
+			label: "Hide revealed secrets after",
+			hint: `When you reveal a secret, it stays visible for ${show} seconds.`,
 			bind: { setting: "vault.show-seconds" },
-			control: ctlNumber({ setting: "vault.show-seconds" }, { min: 5, max: 120, unit: "seconds", label: "Hide a shown value after this many seconds (5 to 120)" }),
+			control: ctlNumber({ setting: "vault.show-seconds" }, { min: 5, max: 120, unit: "seconds", label: "Hide revealed secrets after this many seconds (5 to 120)" }),
 		}),
 	];
 	if (v)
 		rows.push(`<div class="so-wide pv-reset"><div class="so-label">Forgot the password?</div>
-			<p class="caution">Nobody can recover the secrets: not the board, not this computer. This command deletes the vault and <b>every secret in it</b>, for good, so you can set it up again.</p>
+			<p class="caution">If you lose your password, you cannot recover your secrets. This command permanently deletes <b>the vault and every secret in it</b> so you can start over.</p>
 			${cmdRow("wb vault reset --yes")}</div>`);
-	return optFold("Vault", rows, { key: "set-data-vault", meta: v ? `${v.secrets} secret${v.secrets === 1 ? "" : "s"}` : info ? "Not set up" : "", note: "Encrypted in your browser with your password; the board keeps only the encrypted text." });
+	return optFold("Vault", rows, { key: "set-data-vault", meta: v ? `${v.secrets} secret${v.secrets === 1 ? "" : "s"}` : info ? "Not set up" : "", note: "Your browser encrypts secrets with your password before saving them to the board." });
 }
 
 function pvShareRow(s) {
@@ -94,14 +94,14 @@ function pvSharing() {
 	const running = live ? live.filter((s) => s.status !== "failed").length : 0;
 	const rows = [
 		optRow({
-			label: "Longest a link can run",
-			hint: "Counting extensions. Lowering it doesn't cut a running link short; it just can't be extended past it.",
+			label: "Maximum link duration",
+			hint: "Includes extensions. Existing links keep their expiry time if you lower the limit.",
 			bind: { setting: "share.max-hours" },
 			control: ctlSelect({ setting: "share.max-hours" }, SHARE_LENGTHS.map((h) => [h, hoursText(h)]), { label: "Longest a share link can run" }),
 		}),
 		optRow({
-			label: "New links start at",
-			hint: "What the share dialog picks first; you can change it there before starting.",
+			label: "Default link duration",
+			hint: "You can choose a different duration when you share a report.",
 			bind: { setting: "share.default-hours" },
 			control: ctlSelect({ setting: "share.default-hours" }, lengths, { label: "Length a new share link starts at" }),
 		}),
@@ -116,27 +116,35 @@ function pvSharing() {
 				? live.map(pvShareRow)
 				: [`<div class="so-wide set-empty">Nothing is shared right now.</div>`]),
 	];
-	return optFold("Sharing", rows, { key: "set-data-sharing", meta: running ? `${running} live` : "", note: `A report's Share opens a temporary public link to a read-only copy, for up to ${hoursText(max)}.` });
+	return optFold("Sharing", rows, { key: "set-data-sharing", meta: running ? `${running} live` : "", note: `Anyone with the link can read the shared report for up to ${hoursText(max)}.` });
 }
 
 function pvReach(info) {
+	if (CLOUD) {
+		const rows = [
+			pvFact("ok", "Paired devices", "Shared board", "Manage people, devices and invitations in Settings → People."),
+			pvFact("ok", "Members and guests", "Projects", "Each person sees only the organizations you give them. Guests can read items and add notes."),
+			pvFact("ok", "Owner only", "Board settings", "Only the owner can manage projects, the vault and data sources."),
+		];
+		return optFold("Board access", [`<div class="so-wide pv-facts">${rows.join("")}</div>`], { key: "set-data-reach", meta: "Cloud board" });
+	}
 	const live = (privacy.shares ?? []).filter((s) => s.status !== "failed").length;
 	const facts = [
 		!info
 			? pvFact("off", "", "The board", "Loading…")
 			: info.lan
-				? pvFact("warn", "Paired phones", "The board: items, reports, links, trackers", `Listens on your network (<code>wb serve --lan</code>): phones paired under Phones above open and change it; anything else gets only the pairing page. Over plain http, so only on a network you trust.`)
+				? pvFact("warn", "Paired phones", "The board: items, reports, links, trackers", `Phones paired in Settings → People can view and edit this board. Other devices see the pairing page. Use this only on a trusted network because HTTP traffic is unencrypted.`)
 				: pvFact("ok", "This computer", "The board: items, reports, links, trackers", `Listens on this computer only (localhost:${esc(info.port)}). <code>wb serve --lan</code> would open it to phones you pair.`),
-		pvFact("ok", "This computer", "Vault", "Answers only this computer, and only with the password. Nothing in it is readable without the password, not even by the board."),
-		pvFact("ok", "This computer", "Data sources", "Called only by the board's own page on this computer: not from the phone, other websites or share links."),
+		pvFact("ok", "This computer", "Vault", "You need your password to unlock secrets on this computer."),
+		pvFact("ok", "This computer", "Data sources", "Only the board on this computer can use these connections."),
 		pvFact("ok", "This computer", "Settings and starting shares", "Changing settings, projects and tracker commands, and starting or stopping a share, work only on this computer."),
 		pvFact("ok", "Sandboxed", "Reports", "Each runs in a sandbox: it reads the board only through <code>wb</code>, can't reach the vault, and changes nothing on the board but its own saved state."),
-		pvFact("ok", "Blocked", "Other websites", "Every change to the board must be sent as JSON, which a browser won't do from another site, so no other page can change the board."),
+		pvFact("ok", "Blocked", "Other websites", "The board rejects changes from other websites."),
 		live
 			? pvFact("warn", `${live} public link${live === 1 ? "" : "s"}`, "Share links", "Each shows one report, read-only, to anyone with the link, until it ends. See Sharing above.")
 			: pvFact("off", "None", "Share links", "Nothing is shared. A link shows one report, read-only, to anyone who has it, and nothing else."),
 	];
-	return optFold("Who can reach what", [`<div class="so-wide pv-facts">${facts.join("")}</div>`], { key: "set-data-reach", meta: info?.lan ? "On your network" : "This computer only" });
+	return optFold("Board access", [`<div class="so-wide pv-facts">${facts.join("")}</div>`], { key: "set-data-reach", meta: info?.lan ? "On your network" : "This computer only" });
 }
 
 function pvSources(info) {
@@ -144,11 +152,11 @@ function pvSources(info) {
 	const list = info.sources, key = info.sourcesKey;
 	const keyRow = key.cloud ? optRow({
 		label: `<span class="sdot ok" aria-hidden="true"></span>Key`,
-		hint: "Kept as a secret of the cloud board's Worker, outside its database. Sources a computer added are sealed again with it by wb sync sources.",
+		hint: "The cloud board stores the key separately from the database. Run <code>wb sync sources</code> to encrypt local sources with this key.",
 		control: `<span class="st ok">In the cloud</span>`,
 	}) : optRow({
 		label: `<span class="sdot ${key.exists ? "ok" : list.length ? "bad" : "off"}" aria-hidden="true"></span>Key file`,
-		hint: `<code class="pv-path">${esc(key.path)}</code> ·${key.exists ? "Seals their headers. Anyone who can read your home folder can use the sources." : list.length ? "Missing: the sources below can't be opened. Add them again with wb source add." : "Made by the first wb source add."}`,
+		hint: `<code class="pv-path">${esc(key.path)}</code> ·${key.exists ? "Encrypts the headers. Anyone who can read your home folder can use the sources." : list.length ? "Missing: the sources below can't be opened. Add them again with wb source add." : "Made by the first wb source add."}`,
 		control: `<span class="st ${key.exists ? "ok" : list.length ? "bad" : ""}">${key.exists ? "Present" : "Missing"}</span>`,
 	});
 	const row = (s) => {
@@ -159,15 +167,15 @@ function pvSources(info) {
 			<code class="pv-base">${esc(s.base_url)}</code>
 			<small>${s.header_names.length ? `Sends ${s.header_names.map((h) => `<code>${esc(h)}</code>`).join(", ")} (values hidden)` : "No headers"}</small></div>
 			<button type="button" class="ghost sm" data-privacy="unsource" data-src="${esc(id)}" aria-expanded="${open}">Remove…</button>
-			${open ? `<div class="pv-src-rm"><span class="muted">Remove it in a terminal (its sealed headers go with it; reports that call it get an error):</span>${cmdRow(`wb unsource ${s.name} --project ${s.project}`)}</div>` : ""}</div>`;
+			${open ? `<div class="pv-src-rm"><span class="muted">Run this command in a terminal to remove the source and its credentials. Reports that use it will stop receiving data.</span>${cmdRow(`wb unsource ${s.name} --project ${s.project}`)}</div>` : ""}</div>`;
 	};
 	const rows = [
 		keyRow,
 		...(list.length
 			? list.map(row)
-			: [`<div class="so-wide set-empty">No data sources. A report can call an API that needs a secret through one, added with <code>wb source add</code> (<code>wb help</code> shows how).</div>`]),
+			: [`<div class="so-wide set-empty">No data sources yet. Run <code>wb source add</code> to connect an API.</div>`]),
 	];
-	return optFold("Data sources", rows, { key: "set-data-sources", meta: list.length ? String(list.length) : "", note: "APIs that reports call through the board, which adds the secret headers itself. A page never sees them." });
+	return optFold("Data sources", rows, { key: "set-data-sources", meta: list.length ? String(list.length) : "", note: "Workbench adds credentials when a report requests data from an API. The report never sees those credentials." });
 }
 
 function setPrivacyRender() {
@@ -231,4 +239,4 @@ $("#settings-view").addEventListener("click", async (e) => {
 	await setPrivacyLoad();
 	if (state.report) refreshShares();
 });
-/* ---------- end: Data → Vault, Sharing, Who can reach what, Data sources ---------- */
+/* ---------- end: Data → Vault, Sharing, Board access, Data sources ---------- */

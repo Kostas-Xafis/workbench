@@ -25,7 +25,7 @@ function zoomStep(e) {
 	if (e.key === "0" || e.code === "Numpad0" || e.code === "Digit0") return 0;
 	return null;
 }
-// The app's zoom level as last seen (null until asked, or outside the app), shown in Settings → About → Look.
+// The app's zoom level as last seen (null until asked, or outside the app), shown in Settings → Appearance.
 let zoomLevel = null;
 function appZoom(step) {
 	if (!app?.core || ![1, -1, 0].includes(step)) return;
@@ -58,12 +58,12 @@ if (app?.core) {
 
 // Kinds of event, each a switch in Settings → Notifications, on by default: [key, label, hint].
 const NOTIFY_KINDS = [
-	["needs", "Something new needs you", "An item handed to you: a decision, a check, a review or a setup step"],
-	["done", "An agent finished", "Work an agent marked done"],
-	["stuck", "An agent got stuck", "An agent is waiting on something"],
-	["resumed", "An agent can carry on", "Work that waited on an answer or another item is unblocked"],
-	["reports", "Reports", "A new report, or a new version of one"],
-	["trackers", "Status trackers", "One starts to warn, turns bad or stops reading"],
+	["needs", "New requests", "Someone assigns you a decision, check, review or setup step."],
+	["done", "Completed work", "An agent marks an item as done."],
+	["stuck", "Blocked work", "An agent needs an answer or another task to finish first."],
+	["resumed", "Work ready to resume", "An answer arrives or a blocking task is complete."],
+	["reports", "Reports", "Someone publishes or updates a report."],
+	["trackers", "Status trackers", "A tracker reports a warning or error, or stops updating."],
 ];
 const notifyWants = (kind) => pref(`notify.${kind}`, true) !== false;
 const notifyOn = () => notify.on && (appNotify || window.Notification?.permission === "granted");
