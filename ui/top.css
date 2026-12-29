@@ -7,7 +7,11 @@ header.top .here .plogo { width: 24px; height: 24px; border-radius: var(--r-sm);
 header.top .here b { font-size: var(--fs-16); font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* retitle keeps this node through refreshes. Leave the contents of the view in place. */
 @media (prefers-reduced-motion: no-preference) {
-	.here b { --rise: var(--sp-1); animation: rise-in .16s var(--ease-out); }
+	.here b { --rise: var(--sp-3); animation: rise-in .19s var(--ease-out); }
+	.here .plogo { animation: stamp-in .26s var(--spring); }
+	.search-wrap > svg { transition: transform .32s var(--spring); }
+	.search-wrap:focus-within > svg { transform: rotate(-18deg) scale(1.16); color: var(--accent); }
+	@keyframes stamp-in { from { transform: scale(.55) rotate(-18deg); } }
 }
 /* The report view says its title in the top bar; its own bar keeps the version and the project. */
 body:not(.solo) #r-title { display: none; }

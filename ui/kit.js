@@ -1,9 +1,64 @@
 /* ---------- The kit: what every view draws with (kit.css; docs/development.md, "The board's page") ---------- */
 
 // Animate an actual change, never a render. The DOM already has its final state, even if motion is skipped.
-function playMotion(el, frames, duration = 160) {
-	if (!el?.animate || document.hidden || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
-	el.animate(frames, { duration, easing: "cubic-bezier(.2, .75, .25, 1)" });
+function playMotion(el, frames, duration = 160, delay = 0, easing = "cubic-bezier(.2, .75, .25, 1)") {
+	if (!el?.animate || !motionAllowed()) return;
+	return el.animate(frames, { duration, delay, easing, fill: "backwards" });
+}
+function motionAllowed() {
+	return !document.hidden && matchMedia("(prefers-reduced-motion: no-preference)").matches;
+}
+
+// Only the first few entries take part, even in a list of hundreds.
+function cascade(root, selector, x, y, delay = 0) {
+	if (!motionAllowed()) return;
+	const entries = root.querySelectorAll(selector);
+	for (let i = 0; i < Math.min(entries.length, 5); i++) {
+		playMotion(entries[i], [
+			{ opacity: .18, transform: `translate(${x}px, ${y}px)` },
+			{ opacity: 1, transform: "none" },
+		], 165, delay + i * 22);
+	}
+}
+
+// Read the old selection before the view replaces it. The marker stretches towards the destination,
+// then its trailing edge catches up. The actual controls stay under the pointer throughout.
+function markerRect(el) {
+	if (!el || !motionAllowed()) return;
+	const rect = el.getBoundingClientRect();
+	if (rect.width && rect.height) return rect;
+}
+function slideMarker(before, el, vertical = false) {
+	if (!before) return;
+	const after = markerRect(el);
+	if (!after) return;
+	const axis = vertical ? "Y" : "X", size = vertical ? "height" : "width";
+	// A keyboard jump or an Undo can cross hundreds of rows.
+	const distance = vertical ? Math.max(-180, Math.min(180, before.top - after.top)) : before.left - after.left;
+	const scale = before[size] / after[size];
+	if (!distance && scale === 1) return;
+	const stretch = Math.min(Math.abs(distance) * .48, after[size] * .8);
+	const frame = (pos, length, offset) => ({
+		offset, transformOrigin: "0 0", transform: `translate${axis}(${pos}px) scale${axis}(${length})`,
+	});
+	return playMotion(el, [
+		frame(distance, scale, 0),
+		frame(distance * .46 - stretch / 2, 1 + stretch / after[size], .42),
+		frame(-Math.sign(distance) * 1.5, 1, .8),
+		frame(0, 1, 1),
+	], 260, 0, "cubic-bezier(.32, .03, .32, 1)");
+}
+
+// A temporary layer for a highlight normally painted by the row itself.
+function moveHighlight(before, row) {
+	if (!before || !row) return;
+	const mark = document.createElement("span");
+	mark.className = "k-marker";
+	mark.setAttribute("aria-hidden", "true");
+	row.append(mark);
+	const motion = slideMarker(before, mark, true);
+	if (motion) motion.onfinish = motion.oncancel = () => mark.remove();
+	else mark.remove();
 }
 
 // A redraw replaces a progress bar, so CSS transitions on it never see the previous value.

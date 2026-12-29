@@ -1006,10 +1006,18 @@ async function closeSheet({ nav = true } = {}) {
 	sheetPushed = false;
 	hookRun(hooks.readerClosed);
 }
-// Follow the direction of a deliberate step. Keep the document, scroll position and action targets still.
+// The heading leads, then the prompt and the numbered shortcuts follow. The choice targets stay still.
 function rdStepIn(host, dir) {
-	const from = { transform: `translateY(${dir * 6}px)`, opacity: .4 };
-	for (const part of ["ctx", "title"]) playMotion($(`[data-part="${part}"]`, host), [from, { transform: "none", opacity: 1 }], 140);
+	if (!motionAllowed()) return;
+	for (const [part, distance, delay] of [["ctx", 10, 0], ["title", 18, 12], ["focus", 14, 35]]) {
+		const el = $(`[data-part="${part}"]`, host);
+		if (!el?.firstElementChild) continue;
+		playMotion(el, [
+			{ transform: `translateY(${dir * distance}px)`, opacity: .2 },
+			{ transform: "none", opacity: 1 },
+		], 195, delay);
+	}
+	cascade(host, ".rd-choice .rd-k", -12, 0, 35);
 }
 // J and K: the next or previous item in the order the reader was opened from; nothing when it wasn't from a list.
 function sheetNav(dir) {

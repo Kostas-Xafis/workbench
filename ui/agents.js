@@ -504,6 +504,7 @@ defineView({
 		else for (const el of agEl.querySelectorAll(".ag-list")) if (!el.children.length) el.innerHTML = `<p class="ag-loading">Loading…</p>`;
 		agLoad();
 		agWatch();
+		if (from !== "agents") cascade(agEl, ".ag-card .ag-title", 15, 0);
 	},
 	hide() {
 		clearTimeout(ag.timer);

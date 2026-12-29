@@ -92,6 +92,6 @@ const act = {
 let askReopened = null;
 /** Says a decision was answered, with Undo: picking an option is one click, so it must be just as easy to take back. */
 function toastAnswered(id, said) {
-	toast(said, { action: "Undo", run: () => act.reopen(id).then(() => toast("Answer taken back: pick again")).catch((e) => toast(e.message)) });
+	toast(said, { confirmed: true, action: "Undo", run: () => act.reopen(id).then(() => toast("Answer taken back: pick again")).catch((e) => toast(e.message)) });
 }
 /* ---------- end: Answering ---------- */

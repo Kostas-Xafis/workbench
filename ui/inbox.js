@@ -39,7 +39,7 @@ const ib = {
 	// The selected item, and where it was in the list: when it leaves, the one that takes its place is selected.
 	sel: null, selAt: 0,
 	// What shows now, in order (J and K, the sheet's list), and what was settled from here this visit (focus mode).
-	shown: [], cleared: 0,
+	shown: [], cleared: new Set(),
 	// "Accept N recommendations" is on its way: the list waits until it's done.
 	accepting: false,
 };
@@ -325,7 +325,11 @@ function inboxRender() {
 	inboxEl.classList.toggle("ib-focus", ib.focus);
 	const lines = ibLines();
 	ib.shown = lines.filter((l) => l.item).map((l) => l.item);
+	const prior = ib.sel;
 	ibKeepSelection();
+	// A local answer can reach us through the live update before the request returns.
+	const cleared = prior && prior !== ib.sel && localChanges.has(prior) && !ib.q?.items.some((i) => i.id === prior);
+	const leaving = cleared && ibWide() && !ib.focus && ibDeparture();
 	ibPaintHead();
 	paint($(".ib-tabs", inboxEl), ibTabsHtml());
 	paint($(".ib-tools", inboxEl), ibToolsHtml());
@@ -333,6 +337,46 @@ function inboxRender() {
 	keyedList(ibListEl, lines, (l) => l.key, ibRowHtml);
 	if (hadFocus) ibListFocus();
 	ibRenderPane();
+	if (leaving) leaving();
+	if (cleared) {
+		if (ib.sel && ibPaneShows()) rdStepIn(ibPaneEl, 1);
+		playMotion($('.ib-tab[aria-selected="true"] i', inboxEl), [
+			{ transform: "translateY(-8px)", opacity: 0 }, { transform: "none", opacity: .75 },
+		], 270, 70, "cubic-bezier(.22, 1.65, .34, 1)");
+	}
+}
+
+// The old row becomes inert outside the list. Selection and keyboard focus update immediately.
+function ibDeparture() {
+	const old = $(".k-row.is-sel", ibListEl);
+	const box = markerRect(old);
+	if (!box) return;
+	const list = ibListEl.getBoundingClientRect();
+	if (box.top < list.top - 1 || box.bottom > list.bottom + 1) return;
+	return () => {
+		const ghost = document.createElement("div");
+		ghost.className = "ib-departure";
+		ghost.inert = true;
+		ghost.setAttribute("aria-hidden", "true");
+		ghost.style.top = `${box.top - ibListEl.parentElement.getBoundingClientRect().top}px`;
+		ghost.style.height = `${box.height}px`;
+		ghost.append(old);
+		ibListEl.parentElement.append(ghost);
+		const exit = playMotion(old, [
+			{ transform: "none", opacity: 1 },
+			{ transform: "translateX(6px) scale(.98)", opacity: 1, offset: .24 },
+			{ transform: "translateX(-75%) rotate(-5deg) scale(.86)", opacity: 0 },
+		], 205, 0, "cubic-bezier(.5, 0, .35, 1)");
+		if (exit) exit.onfinish = exit.oncancel = () => ghost.remove();
+		else ghost.remove();
+		const next = $(".k-row.is-sel", ibListEl);
+		if (!next || next.getBoundingClientRect().top < box.top - 1) return;
+		// Move only the handful of rows below the gap, never the entire queue.
+		let row = next;
+		for (let n = 0; row && n < 8; n++, row = row.nextElementSibling) {
+			playMotion(row, [{ transform: `translateY(${box.height}px)` }, { transform: "none" }], 255, 138);
+		}
+	};
 }
 // The selection stays on its item; when that item has gone (answered here or elsewhere), the one that took its place.
 function ibKeepSelection() {
@@ -346,18 +390,19 @@ function ibKeepSelection() {
 function ibRenderPane() {
 	const i = ib.shown.find((x) => x.id === ib.sel);
 	const empty = $(".ib-pane-empty", inboxEl);
+	const cleared = ib.cleared.size;
 	ibPaneEl.hidden = !i;
 	empty.hidden = !!i;
 	if (!i) {
 		const { title, text, go } = ibFoldedText() ?? ibEmptyText();
-		paint(empty, ib.shown.length ? "" : `<div class="ib-calm">${glyph("check")}</div>${emptyState(ib.cleared ? `${ib.cleared} cleared. ${title}.` : title, text, go)}`);
+		paint(empty, ib.shown.length ? "" : `<div class="ib-calm">${glyph("check")}</div>${emptyState(cleared ? `${cleared} cleared. ${title}.` : title, text, go)}`);
 	}
-	const left = ib.shown.length, all = left + ib.cleared;
+	const left = ib.shown.length, all = left + cleared;
 	const head = $(".ib-focus-head", inboxEl), before = $(".ib-bar i", head);
 	paint(head, !ib.focus ? "" : `<div class="ib-fh">
-		<b>${ib.sweep ? "Over a month" : esc(IB_TABS.find(([k]) => k === ib.tab)[1])}</b><span class="ib-fh-n" aria-live="polite">${ib.cleared} cleared · ${left} to go</span><span class="spacer"></span>
+		<b>${ib.sweep ? "Over a month" : esc(IB_TABS.find(([k]) => k === ib.tab)[1])}</b><span class="ib-fh-n" aria-live="polite">${cleared} cleared · ${left} to go</span><span class="spacer"></span>
 		<button type="button" class="ghost sm" data-ib-focus title="Show the list again (F)">Show the list ${ibKey("F")}</button></div>
-		<div class="ib-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${ib.cleared}"><i style="transform:scaleX(${all ? ib.cleared / all : 0})"></i></div>`);
+		<div class="ib-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${cleared}"><i style="transform:scaleX(${all ? cleared / all : 0})"></i></div>`);
 	if (ib.focus) advanceBar(before, $(".ib-bar i", head));
 	if (!i) return;
 	// The reader shows the selected item: from the board's list at once (with its brief), then all of it.
@@ -372,12 +417,14 @@ function ibRenderPane() {
 function ibSelect(id, { open = false, scroll = true } = {}) {
 	if (id == null) return;
 	const previous = ib.selAt;
+	const before = ibWide() && !ib.focus && id !== ib.sel && markerRect($(".k-row.is-sel", ibListEl));
 	ib.sel = id;
 	ib.selAt = Math.max(0, ib.shown.findIndex((i) => i.id === id));
 	inboxRender();
 	if (ibPaneShows() && ib.selAt !== previous) rdStepIn(ibPaneEl, Math.sign(ib.selAt - previous));
 	const el = ibListEl.querySelector(`[data-id="${id}"]`);
 	if (scroll) el?.scrollIntoView({ block: "nearest" });
+	moveHighlight(before, el);
 	if (open && !ibPaneShows()) ibOpenSheet(id);
 }
 function ibMove(dir) {
@@ -400,11 +447,21 @@ hooks.settled.push((item) => {
 	if (!item || ib.accepting) return;
 	const was = ib.shown.some((i) => i.id === item.id);
 	const stays = OPEN.includes(item.status) && item.owner === "kostas" && !(item.deferred_until && parseTime(item.deferred_until) > Date.now());
-	if (was && !stays) ib.cleared++;
+	if (was && !stays) ib.cleared.add(item.id);
 	const back = askReopened === item.id && stays;
-	if (back) askReopened = null;
+	if (back) {
+		// Undo reverses the progress bar only if the answer counted towards this visit.
+		ib.cleared.delete(item.id);
+		askReopened = null;
+	}
 	inboxLoad().then(() => {
-		if (back && ib.shown.some((i) => i.id === item.id)) ibSelect(item.id, { open: true });
+		if (back && ibOn() && ib.shown.some((i) => i.id === item.id)) {
+			ibSelect(item.id, { open: true });
+			if (ibWide() && !ib.focus) playMotion($(".k-row.is-sel", ibListEl), [
+				{ transform: "translateX(-52px) rotate(-2deg)", opacity: .2 },
+				{ transform: "none", opacity: 1 },
+			], 340, 0, "cubic-bezier(.22, 1.35, .34, 1)");
+		}
 		// The sheet, opened from here on a narrow window, goes on to the next one too (and closes after the last).
 		if (!ibOn() || stays || !readerOpen() || sheet.item?.id !== item.id || ibPaneShows()) return;
 		if (ib.sel != null && ib.sel !== item.id) ibOpenSheet(ib.sel);
@@ -460,7 +517,7 @@ async function ibAcceptAll(btn) {
 	try {
 		for (const i of list) {
 			toast(`Answering ${done + 1} of ${list.length}…`);
-			try { await act.answer(i.id, what(i), { shortcut: true }); done++; ib.cleared++; } catch (e) { failed.push(`wb-${i.ref}: ${e.message}`); }
+			try { await act.answer(i.id, what(i), { shortcut: true }); done++; ib.cleared.add(i.id); } catch (e) { failed.push(`wb-${i.ref}: ${e.message}`); }
 		}
 	} finally { ib.accepting = false; }
 	toast(failed.length ? `Answered ${done}; ${failed.length} didn't go: ${failed[0]}` : `Answered ${done} with the recommendation`);
@@ -470,11 +527,18 @@ async function ibAcceptAll(btn) {
 
 function ibSetTab(tab) {
 	if (!IB_TABS.some(([k]) => k === tab) || tab === ib.tab) return;
+	const index = (name) => IB_TABS.findIndex(([key]) => key === name);
+	const dir = index(tab) > index(ib.tab) ? 1 : -1;
 	ib.tab = tab;
 	ib.sweep = false;
 	ib.sel = null;
 	ib.selAt = 0;
 	inboxRender();
+	playMotion($('.ib-tab[aria-selected="true"]', inboxEl), [
+		{ transform: `translateX(${-dir * 12}px) scale(.86)` },
+		{ transform: "none" },
+	], 300, 0, "cubic-bezier(.22, 1.65, .34, 1)");
+	cascade(ibListEl, ".k-row .k-main", dir * 20, 0);
 }
 // Mine or everyone's: the queue is asked for again with the other scope.
 function ibSetWho(who) {
@@ -511,7 +575,8 @@ inboxEl.addEventListener("click", (e) => {
 		return inboxRender();
 	}
 	if (t.closest("[data-ib-sweep]")) {
-		Object.assign(ib, { sweep: true, sel: null, selAt: 0, cleared: 0 });
+		ib.cleared.clear();
+		Object.assign(ib, { sweep: true, sel: null, selAt: 0 });
 		return go(ibHash(true));
 	}
 	const acc = t.closest("[data-ib-accept]");
@@ -660,7 +725,7 @@ defineView({
 			p = { focus: false, project: "" };
 		}
 		const entering = from !== "inbox" || p.focus !== ib.focus;
-		if (from !== "inbox") ib.cleared = 0;
+		if (from !== "inbox") ib.cleared.clear();
 		ib.project = p.project;
 		localSet("inbox.project", ib.project);
 		ib.focus = p.focus;

@@ -1,7 +1,7 @@
 /* The Inbox (ui/inbox.js): a list column beside the reader; the list alone below 1101 px; focus mode, the reader
    alone. Tokens only (base.css). */
 #inbox-view { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
-.ib-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--card); border-right: 1px solid var(--line); }
+.ib-col { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--card); border-right: 1px solid var(--line); }
 
 /* The head: Catch up (catchup.css), what's ready to start (plan.css), the projects. */
 .ib-head { padding: var(--sp-3) var(--sp-4) var(--sp-2); }
@@ -19,7 +19,7 @@
 .ib-tabs { display: flex; gap: var(--sp-1); padding: var(--sp-1) var(--sp-3) var(--sp-2); border-bottom: 1px solid var(--line); }
 .ib-tab { border: 0; background: transparent; border-radius: var(--r-lg); padding: var(--sp-1) 10px; font-size: var(--fs-13); color: var(--muted); }
 .ib-tab:hover { background: var(--hover); color: var(--ink); }
-.ib-tab i { font-style: normal; font-size: var(--fs-11); opacity: .75; margin-left: var(--sp-1); font-variant-numeric: tabular-nums; }
+.ib-tab i { display: inline-block; font-style: normal; font-size: var(--fs-11); opacity: .75; margin-left: var(--sp-1); font-variant-numeric: tabular-nums; }
 .ib-tab[aria-selected="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
 .ib-tab:focus-visible, .ib-chip:focus-visible, .ib-accept:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 
@@ -41,12 +41,15 @@
 .ib-list .k-row { position: relative; z-index: 1; background: var(--card); touch-action: pan-y; }
 .ib-list .k-row:hover { background: var(--hover); }
 .ib-list .k-row.is-sel { background: var(--accent-bg); }
+.ib-list .k-row.is-sel:has(> .k-marker) { z-index: 2; border-left-color: transparent; }
+.ib-list .k-marker { position: absolute; inset: 0 auto 0 -2px; width: 3px; background: var(--accent); pointer-events: none; }
+.ib-departure { position: absolute; inset-inline: 0; z-index: 3; overflow: hidden; pointer-events: none; }
 /* The swipe handler disables this while dragging. Only the return to rest is eased. */
 @media (prefers-reduced-motion: no-preference) and (pointer: coarse) {
 	.ib-list .k-row { transition: translate .16s var(--ease-out); }
 }
 /* The meta line may take two lines here: what it recommends and when it goes ahead both matter. */
-.ib-list .k-meta { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+:is(.ib-list, .ib-departure) .k-meta { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .ib-grp { font-size: var(--fs-11); font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); padding: var(--sp-4) var(--sp-4) 6px; }
 .ib-grp + .k-row { border-top: 0; }
 /* The Do tab's groups fold: the whole heading is the button. */
@@ -124,16 +127,16 @@ dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }
 		border-top: 1px solid var(--line); box-shadow: 0 -8px 16px -12px rgb(0 0 0 / .25); }
 }
 
-.ib-list .k-title { font-weight: 550; font-size: var(--fs-14); }
-.ib-list .k-meta { margin-top: var(--sp-1); }
-.ib-list .k-meta strong { color: var(--ink); font-weight: 550; }
-.ib-list .k-right { flex-direction: column-reverse; gap: var(--sp-1); align-items: end; color: var(--muted); }
+:is(.ib-list, .ib-departure) .k-title { font-weight: 550; font-size: var(--fs-14); }
+:is(.ib-list, .ib-departure) .k-meta { margin-top: var(--sp-1); }
+:is(.ib-list, .ib-departure) .k-meta strong { color: var(--ink); font-weight: 550; }
+:is(.ib-list, .ib-departure) .k-right { flex-direction: column-reverse; gap: var(--sp-1); align-items: end; color: var(--muted); }
 .ib-images { display: inline-flex; gap: var(--sp-1); align-items: center; font-variant-numeric: tabular-nums; }
 
 .ib-resume { display: block; margin-top: var(--sp-1); color: var(--accent); font-weight: 550; }
-.ib-list .k-row:has(.ib-resume) .k-meta { -webkit-line-clamp: 4; line-clamp: 4; }
-.ib-list .k-row:has(.ib-resume) { padding-block: var(--sp-4); }
-.ib-list .k-row:has(.ib-resume) .k-title { white-space: normal; font-size: var(--fs-15, 15px); line-height: 1.35; }
+:is(.ib-list, .ib-departure) .k-row:has(.ib-resume) .k-meta { -webkit-line-clamp: 4; line-clamp: 4; }
+:is(.ib-list, .ib-departure) .k-row:has(.ib-resume) { padding-block: var(--sp-4); }
+:is(.ib-list, .ib-departure) .k-row:has(.ib-resume) .k-title { white-space: normal; font-size: var(--fs-15, 15px); line-height: 1.35; }
 .ib-tabs { justify-content: space-between; }
 .ib-tab { min-width: 0; }
 @media (max-width: 380px) { .ib-tab { padding-inline: var(--sp-1); } }

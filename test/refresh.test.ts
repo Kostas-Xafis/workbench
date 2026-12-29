@@ -93,6 +93,46 @@ test("progress moves only between known, changed readings on a visible board wit
 	expect(moves).toEqual([[{ transform: "scaleX(0)" }, { transform: "scaleX(0.75)" }]]);
 });
 
+test("selection markers follow the old bounds, clean up on interruption and skip reduced motion", () => {
+	let reduced = false, reads = 0, removed = 0;
+	const motion = { frames: [] as unknown[], oncancel() {} };
+	const marker = {
+		setAttribute() {},
+		remove() { removed++; },
+		getBoundingClientRect() { reads++; return { top: 100, left: 80, height: 20, width: 40 }; },
+		animate: (frames: unknown[]) => Object.assign(motion, { frames }),
+	};
+	const { slideMarker, moveHighlight } = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return { slideMarker, moveHighlight };`)({ createElement: () => marker }, () => ({ matches: !reduced }));
+	const old = { top: 40, left: 20, height: 40, width: 30 };
+	expect(slideMarker(old, marker).frames[0].transform).toBe("translateX(-60px) scaleX(0.75)");
+	expect(slideMarker(old, marker, true).frames[0].transform).toBe("translateY(-60px) scaleY(2)");
+	expect(slideMarker(marker.getBoundingClientRect(), marker)).toBeUndefined();
+	moveHighlight(old, { append() {} });
+	motion.oncancel();
+	expect(removed).toBe(1);
+	reduced = true;
+	reads = 0;
+	expect(slideMarker(old, marker)).toBeUndefined();
+	expect(reads).toBe(0);
+});
+
+test("entering a long list staggers at most five entries and a hidden view does no work", () => {
+	const page = { hidden: true };
+	const cascade = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return cascade;`)(page, () => ({ matches: true }));
+	const delays: number[] = [];
+	const row = { animate: (_: unknown, opts: { delay: number }) => delays.push(opts.delay) };
+	cascade(null, ".row", 0, 10);
+	page.hidden = false;
+	cascade({ querySelectorAll: () => Array(500).fill(row) }, ".row", 0, 10);
+	expect(delays).toHaveLength(5);
+	expect(delays[0]).toBe(0);
+	expect(delays.every((delay, i) => !i || delay > delays[i - 1])).toBe(true);
+});
+
 test("linked jobs include failed checks and preserve the board-wide count", () => {
 	const { jobs, link, jbView, jbGhView, jobsRunning, match } = new Function(`
 		let match;

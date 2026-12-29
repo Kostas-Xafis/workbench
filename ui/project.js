@@ -388,12 +388,13 @@ function projectDraw() {
 function pjSetTab(tab) {
 	if (pv.tab === tab) return;
 	const index = (name) => PJ_TABS.findIndex(([key]) => key === name);
-	const transformOrigin = index(tab) > index(pv.tab) ? "left" : "right";
+	const dir = index(tab) > index(pv.tab) ? 1 : -1;
+	const before = markerRect($(".pj-underline"));
 	pv.tab = tab;
 	localSet("project.tab", tab);
 	projectDraw();
-	// Only a tab switch draws in the underline. Counts can change on any refresh.
-	playMotion($(".pj-underline"), [{ transformOrigin, transform: "scaleX(0)" }, { transformOrigin, transform: "none" }], 180);
+	slideMarker(before, $(".pj-underline"));
+	cascade($(`#pj-pane-${tab}`), ".pj-h h2, .k-empty b, .pj-none, .k-row .k-title", dir * 16, 0);
 	if (tab === "done") loadProjectDone();
 	if (tab === "rulings") loadRulings();
 }

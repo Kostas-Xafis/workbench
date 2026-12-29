@@ -83,6 +83,11 @@ function jbProgress(progress, note) {
 }
 function jbAdvance(before, after) {
 	advanceBar($(".jb-bar span", before), $(".jb-bar span", after));
+	const old = $(".jb-pct", before), next = $(".jb-pct", after);
+	if (old && next && old.textContent !== next.textContent) {
+		const dir = parseInt(next.textContent, 10) > parseInt(old.textContent, 10) ? 1 : -1;
+		playMotion(next, [{ transform: `translateY(${dir * 8}px)`, opacity: .15 }, { transform: "none", opacity: 1 }], 200, 45);
+	}
 }
 function jbRunning(j) {
 	const quiet = j.lost ? chip(`no word for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
@@ -214,7 +219,12 @@ defineView({
 	name: "jobs",
 	el: jobsEl,
 	match: (h) => { const m = h.match(/^#jobs(?:\/item\/([a-z0-9]+))?$/i); return m ? { ref: m[1]?.toLowerCase() || "" } : null; },
-	show: ({ ref }) => { jobs.ref = ref; jobsRender(); jobsLoad(); },
+	show({ ref }, { from }) {
+		jobs.ref = ref;
+		jobsRender();
+		jobsLoad();
+		if (from !== "jobs") cascade(jbSec, ".jb-run .jb-title", 15, 0);
+	},
 	title: "Jobs",
 	nav: "jobs",
 });

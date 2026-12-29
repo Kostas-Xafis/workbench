@@ -76,8 +76,14 @@ document.addEventListener("click", (e) => {
 	openTracker(Number(b.dataset.tracker));
 });
 
+let navSelected;
 function renderNav() {
 	const on = currentNav();
+	const moved = navSelected && on && on !== navSelected;
+	const previous = moved && $('#nav .nav-row[aria-current="page"]');
+	const before = previous && markerRect(previous);
+	const group = previous && previous.closest(".nav-scroll, .nav-foot");
+	navSelected = on;
 	paint($("#nav-entries"), navEntries().map((v) => navEntryRow(v, on)).join(""));
 	// In groups when the board has organizations, narrowed to the switch's pick (orgs.js).
 	paint($("#nav-scope"), scopeSwitch());
@@ -102,6 +108,16 @@ function renderNav() {
 	paint($("#tabbar"), navEntries().map((v) => tab(`href="${esc(entryHref(v))}"`, navSvg(v.entry.icon ?? ""), v.entry.label, on === v.name, navN(navCounts.get(v.name)))).join("")
 		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", !page && on?.startsWith("project:"))
 		+ tab('data-sheet="more"', navSvg(NAV_IC.more), "More", foot || page, navN(navCounts.get("jobs"))));
+	if (moved) {
+		const row = $('#nav .nav-row[aria-current="page"]');
+		if (group && group.contains(row)) moveHighlight(before, row);
+		const icon = before ? row?.querySelector(".nav-ic") : $('#tabbar [aria-current="page"] .nav-ic');
+		playMotion(icon, [
+			{ transform: "translateY(2px) scale(.8) rotate(-8deg)" },
+			{ transform: "translateY(-3px) scale(1.14) rotate(5deg)", offset: .45 },
+			{ transform: "none" },
+		], 230);
+	}
 	if (navSheet.open) navSheetFill(navSheet.dataset.what);
 }
 // The older name, from when the projects were a strip.
