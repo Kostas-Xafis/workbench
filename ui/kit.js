@@ -9,6 +9,30 @@ function motionAllowed() {
 	return !document.hidden && matchMedia("(prefers-reduced-motion: no-preference)").matches;
 }
 
+// Reveal all series along the same time axis, leaving the grid, labels and hit area in place.
+function traceTrend(plot, duration, delay = 0) {
+	playMotion(plot, [{ clipPath: "inset(-2px 100% -2px -2px)" }, { clipPath: "inset(-2px)" }],
+		duration, delay, "cubic-bezier(.24, .45, .32, 1)");
+}
+
+// The two dashboards have four or eight totals. Leave the labels and cards still.
+function revealTotals(box) {
+	box.querySelectorAll(".us-v").forEach((value, i) => playMotion(value, [
+		{ transform: "translateY(12px)", opacity: .1 }, { transform: "none", opacity: 1 },
+	], 190, i * 18));
+}
+
+// Inspecting a point takes priority over the entrance, even during the first frame.
+function inspectChart(chart, tip) {
+	if (tip.style.display === "block") return;
+	for (const animation of chart.getAnimations?.({ subtree: true }) ?? []) animation.finish();
+	tip.style.display = "block";
+	playMotion(tip, [
+		{ transform: "translateY(6px) scale(.96)", opacity: 0 },
+		{ transform: "none", opacity: 1 },
+	], 155);
+}
+
 // Only the first few entries take part, even in a list of hundreds.
 function cascade(root, selector, x, y, delay = 0) {
 	if (!motionAllowed()) return;
