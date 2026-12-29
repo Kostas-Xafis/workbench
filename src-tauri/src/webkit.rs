@@ -1,23 +1,21 @@
-//! Keeps WebKitGTK's GPU renderer on without letting its leaked GPU fences freeze the window.
+//! Keep GPU compositing and prevent leaked GPU fences from freezing the window.
 //!
-//! WebKitGTK's DMA-BUF renderer (the GPU path: compositing, scrolling on its own thread, GPU drawing) leaks a GPU
-//! fence (an `anon_inode:sync_file` descriptor) on many of the frames it paints, at least with NVIDIA's driver
-//! (580) on Wayland: about 4 a minute while the window is in use (WebKitGTK 2.52.6, driver 580.196, Dec 2026).
+//! With WebKitGTK 2.52.6 and NVIDIA 580, Skia GPU painting leaves behind GPU fences
+//! (`anon_inode:sync_file` descriptors) on both Wayland and X11, especially when switching views.
 //! With the old limit of 1024 open files, the web process ran out after about a day: the driver could no longer
 //! make a fence (the kernel logged "Attempt to wait on invalid sync FD: -24", EMFILE) and busy-waited on the
 //! missing one forever, and the window froze with a core at 100%.
 //!
-//! Turning the renderer off (`WEBKIT_DISABLE_DMABUF_RENDERER=1`, from 23 Nov to 10 Dec 2026) stopped the leak but
-//! made the window sluggish: every frame, scrolling included, was then painted on the CPU on the page's main thread.
-//! So the renderer stays on, and instead:
-//! - [`prepare`] raises the soft limit on open files to the hard limit (524288 on Ubuntu), which the web process
-//!   inherits: weeks of leaking instead of a day.
+//! Turning off DMA-BUF altogether stopped the leak but made scrolling sluggish.
+//!
+//! - [`prepare`] switches only Skia painting to the CPU on the affected combination. WebKit still
+//!   composites on the GPU. Keep both safeguards for other drivers, explicit settings and future releases.
+//! - [`prepare`] raises the soft limit on open files to the hard limit, which the web process inherits.
 //! - [`guard`] counts the web process's fences every minute. Past [`QUIET`], it restarts the web process (WebKit
 //!   starts a fresh one and the page reloads) at a moment the window isn't in use: hidden, minimized or out of
 //!   focus for a full minute. Past [`MUST`] of its limit, it restarts it anyway.
 //!
-//! `WEBKIT_DISABLE_DMABUF_RENDERER=1 workbench-app` still turns the renderer off, for a test or a machine where it
-//! misbehaves; the guard then finds no fences and does nothing.
+//! `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 workbench-app` opts back into GPU painting.
 
 use tauri::{AppHandle, Runtime};
 
@@ -26,10 +24,59 @@ const QUIET: usize = 4096;
 /// The share of the web process's open-files limit past which it is restarted even while in use.
 const MUST: f64 = 0.75;
 
-/// Raises the soft limit on open files to the hard limit. First in `run()`, before WebKit or any other thread
-/// starts: the limit is inherited by the web and network processes that WebKit starts later.
+#[cfg(target_os = "linux")]
+pub(super) fn version() -> (u32, u32) {
+    use webkit2gtk::ffi;
+    // SAFETY: These library version queries have no preconditions.
+    unsafe { (ffi::webkit_get_major_version(), ffi::webkit_get_minor_version()) }
+}
+
+#[cfg(target_os = "linux")]
+const CPU_PAINTING: &str = "WEBKIT_SKIA_ENABLE_CPU_RENDERING";
+
+/// Only remove a variable we set ourselves when launching the server or an external browser.
+pub(super) static APP_ONLY_SETTING: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn needs_cpu_painting(webkit: (u32, u32), nvidia: &std::path::Path, is_set: impl Fn(&str) -> bool) -> bool {
+    use std::fs;
+
+    // Even an explicit "0" is a choice. Leave custom renderer configurations alone.
+    let overrides = [
+        CPU_PAINTING,
+        "WEBKIT_SKIA_CPU_PAINTING_THREADS",
+        "WEBKIT_SKIA_GPU_PAINTING_THREADS",
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "WEBKIT_FORCE_DMABUF_RENDERER",
+        "WEBKIT_DISABLE_COMPOSITING_MODE",
+        "WEBKIT_FORCE_COMPOSITING_MODE",
+        "DRI_PRIME",
+    ];
+    if webkit != (2, 52) || overrides.into_iter().any(is_set) {
+        return false;
+    }
+    let Ok(driver) = fs::read_to_string(nvidia.join("module/version")) else { return false };
+    let Some(release) = driver.trim().strip_prefix("580.") else { return false };
+    if !release.split('.').all(|part| part.parse::<u32>().is_ok()) {
+        return false;
+    }
+    // A loaded NVIDIA module alone would also match laptops running on integrated graphics.
+    // Only opt in if a PCI device bound to this driver is the boot display adapter.
+    let Ok(devices) = fs::read_dir(nvidia) else { return false };
+    devices.flatten().any(|dev| {
+        fs::read_to_string(dev.path().join("boot_vga")).is_ok_and(|v| v.trim() == "1")
+    })
+}
+
+/// First in `run()`, before GTK or any threads start. WebKit's children inherit both settings.
 #[cfg(target_os = "linux")]
 pub fn prepare() {
+    let nvidia = std::path::Path::new("/sys/bus/pci/drivers/nvidia");
+    if needs_cpu_painting(version(), nvidia, |key| std::env::var_os(key).is_some()) {
+        std::env::set_var(CPU_PAINTING, "1");
+        let _ = APP_ONLY_SETTING.set(CPU_PAINTING);
+    }
+
     let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: getrlimit/setrlimit only read and write the struct passed to them.
     unsafe {
@@ -139,6 +186,37 @@ fn soft_open_files(limits: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn limits_cpu_painting_to_the_affected_stack_without_overrides() {
+        use std::fs;
+
+        let driver = std::env::temp_dir().join(format!("wb-nvidia-{}", std::process::id()));
+        fs::create_dir(&driver).unwrap();
+        let enabled = || needs_cpu_painting((2, 52), &driver, |_| false);
+        assert!(!enabled());
+        fs::create_dir(driver.join("module")).unwrap();
+        let version = driver.join("module/version");
+        fs::write(&version, "580.196.07\n").unwrap();
+        let device = driver.join("0000:01:00.0");
+        fs::create_dir(&device).unwrap();
+        fs::write(device.join("boot_vga"), "0\n").unwrap();
+        assert!(!enabled()); // Secondary GPU.
+        fs::write(device.join("boot_vga"), "1\n").unwrap();
+        assert!(enabled());
+        for webkit in [(2, 50), (2, 54), (3, 52)] {
+            assert!(!needs_cpu_painting(webkit, &driver, |_| false));
+        }
+        for key in [CPU_PAINTING, "WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_SKIA_GPU_PAINTING_THREADS", "DRI_PRIME"] {
+            assert!(!needs_cpu_painting((2, 52), &driver, |k| k == key));
+        }
+        for other in ["575.57.08", "590.44.01", "5800.1", "580.unknown"] {
+            fs::write(&version, other).unwrap();
+            assert!(!enabled());
+        }
+        fs::remove_dir_all(driver).unwrap();
+    }
 
     #[test]
     fn finds_the_web_process_of_this_app() {

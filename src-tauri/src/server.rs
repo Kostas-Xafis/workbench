@@ -986,8 +986,8 @@ fn db_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 /// own files, and the server passes its environment on to what it runs for Kostas (trackers' commands, git,
 /// cloudflared): python3 doesn't even start with that PYTHONHOME. So the server gets the desktop's
 /// environment back: every variable loses the parts inside the image (`$APPDIR`), and goes if nothing is left.
-/// Empty outside an AppImage. [`host_env`] applies it to a command; web.rs uses it for the browser too.
-pub(crate) fn without_appimage_env() -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+/// Empty outside an AppImage.
+fn without_appimage_env() -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
     #[cfg(unix)]
     {
         use std::ffi::OsString;
@@ -1013,9 +1013,17 @@ pub(crate) fn without_appimage_env() -> Vec<(std::ffi::OsString, Option<std::ffi
     Vec::new()
 }
 
-/// Gives `cmd` the desktop's environment instead of the AppImage's (see [`without_appimage_env`]).
+/// Undo the desktop app's environment changes for the server, its commands and external links.
+pub(crate) fn host_env_changes() -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let mut changes = without_appimage_env();
+    if let Some(&key) = crate::webkit::APP_ONLY_SETTING.get() {
+        changes.push((key.into(), None));
+    }
+    changes
+}
+
 pub(crate) fn host_env(cmd: &mut Command) {
-    for (key, value) in without_appimage_env() {
+    for (key, value) in host_env_changes() {
         match value {
             Some(v) => cmd.env(key, v),
             None => cmd.env_remove(key),

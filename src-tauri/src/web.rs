@@ -2,8 +2,8 @@
 //!
 //! Owner: the "system" agent. Everything is attached to the main window's builder in [`attach`]:
 //! - Navigation guard (`on_navigation`): the main frame stays on the board's origin (or the app's own
-//!   fallback page). Any other http(s) URL opens in the default browser instead, through
-//!   tauri-plugin-opener's Rust function. The plugin itself is not registered, so the page can't call it.
+//!   fallback page). Other http(s) URLs open in the default browser with the desktop's environment.
+//!   The opener plugin itself is not registered, so the page can't call it.
 //! - New windows (`on_new_window`: `target="_blank"`, `window.open`): never a second app window; the URL
 //!   goes to the default browser. That includes the report's "New tab ↗" (a plain localhost URL).
 //! - Both go through [`open_external`], which acts like a popup blocker: 3 opens, then 1 every 5 s, no repeat
@@ -109,9 +109,8 @@ fn open_external<R: Runtime>(app: &AppHandle<R>, url: &Url) {
         eprintln!("web: not opening {url}: {why}");
         return;
     }
-    // In an AppImage the browser would start with the image's LD_LIBRARY_PATH, GTK_PATH, PYTHONHOME...: open it
-    // the way the opener would (xdg-open, else gio open), with the desktop's environment (server.rs).
-    if !crate::server::without_appimage_env().is_empty() {
+    // Keep AppImage paths and the app's WebKit workaround out of the browser's environment.
+    if !crate::server::host_env_changes().is_empty() {
         return open_with_host_env(url);
     }
     if let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>) {
