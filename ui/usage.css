@@ -33,10 +33,11 @@
 	padding: var(--sp-3) 0; background: var(--bg); border-bottom: 1px solid var(--line); }
 /* The dropdowns are the kit's (select.k-pick, kit.css), a little taller here, where they lead the page. */
 select.us-pick { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-2); max-width: 260px; }
-.us-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); }
-.us-seg button { border: 0; background: transparent; padding: 3px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+.us-seg { isolation: isolate; display: inline-flex; gap: 2px; padding: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); }
+.us-seg button { position: relative; border: 0; background: transparent; padding: 3px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .us-seg button:hover { color: var(--ink); }
-.us-seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.us-seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+.us-seg button i { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--card); border-radius: inherit; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .us-spin svg { animation: us-spin .9s linear 3; }
 @keyframes us-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .us-spin svg { animation: none; } }
@@ -94,13 +95,15 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .us-mix { display: grid; gap: var(--sp-5); }
 .us-mix-lab { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-12); }
 .us-stack { display: flex; gap: 2px; height: 12px; }
+.us-stack, .us-sbar i { transform-origin: left center; }
 .us-stack div { min-width: 3px; border-radius: 3px; }
 .us-mix-legend { display: flex; flex-wrap: wrap; gap: 6px var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-13); }
 .us-mix-legend > span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .us-mix-legend b { color: var(--ink); font-weight: 600; }
 
 /* When you work: weekday × hour. */
-.us-heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 3px; max-width: 900px; }
+.us-heat { display: grid; gap: 3px; max-width: 900px; }
+.us-heat > div { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 3px; }
 .us-hl { display: flex; align-items: center; color: var(--faint); font-size: var(--fs-11); }
 .us-hx { text-align: center; color: var(--faint); font-size: var(--fs-11); }
 .us-c { aspect-ratio: 1.25; border-radius: var(--r-sm); }

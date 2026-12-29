@@ -133,6 +133,59 @@ test("entering a long list staggers at most five entries and a hidden view does 
 	expect(delays.every((delay, i) => !i || delay > delays[i - 1])).toBe(true);
 });
 
+test("chart inspection finishes the reveal immediately and moving between points keeps the same tip", () => {
+	let reduced = false, finishes = 0, entrances = 0;
+	const { traceTrend, inspectChart } = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return { traceTrend, inspectChart };`)({}, () => ({ matches: !reduced }));
+	const chart = { getAnimations: () => [{ finish() { finishes++; } }] };
+	const tip = { style: { display: "" }, animate() { entrances++; } };
+	inspectChart(chart, tip);
+	inspectChart(chart, tip);
+	expect(tip.style.display).toBe("block");
+	expect(finishes).toBe(1);
+	expect(entrances).toBe(1);
+	reduced = true;
+	tip.style.display = "none";
+	traceTrend(tip, 300);
+	inspectChart({}, tip);
+	expect(tip.style.display).toBe("block");
+	expect(entrances).toBe(1);
+});
+
+test("Analytics keeps whole stacks together and caps the wave at twelve groups", () => {
+	const drawChart = new Function(`
+		const labels = {}, dateLabel = String, esc = String, $ = () => ({});
+		function paint(box, html) { box.html = html; }
+		${ui("analytics", "function drawChart(", "async function load(")}
+		return drawChart;`)();
+	for (const days of [7, 30, 90]) {
+		const now = Array.from({ length: days }, (_, i) =>
+			({ date: i, value: i === 3 ? null : 4, parts: [1, 3] }));
+		const box = { clientWidth: 570, html: "" };
+		drawChart(box, now, now, String, "Visits", ["One", "Two"]);
+		const bands = [...box.html.matchAll(/<g class="an-band">(.*?)<\/g>/g)];
+		expect(bands.length).toBeLessThanOrEqual(12);
+		expect(bands.flatMap(band => band[1].match(/<rect /g) ?? [])).toHaveLength(2 * (days - 1));
+		for (const band of bands) expect((band[1].match(/<rect /g) ?? []).length % 2).toBe(0);
+	}
+});
+
+test("Usage limits the breakdown to eight animated shares and skips hidden reports", () => {
+	const page = { hidden: true };
+	const reveal = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		${ui("usage", "function revealBars(", "const sections =")}
+		return revealBars;`)(page, (query: string) => ({ matches: query === "(prefers-reduced-motion: no-preference)" }));
+	reveal(null);
+	page.hidden = false;
+	const delays: number[] = [];
+	const bar = { animate: (_: unknown, opts: { delay: number }) => delays.push(opts.delay) };
+	reveal({ dataset: { us: "table" }, querySelectorAll: () => Array(250).fill(bar) });
+	expect(delays).toHaveLength(8);
+	expect(delays[7]).toBeGreaterThan(delays[0]);
+});
+
 test("linked jobs include failed checks and preserve the board-wide count", () => {
 	const { jobs, link, jbView, jbGhView, jobsRunning, match } = new Function(`
 		let match;

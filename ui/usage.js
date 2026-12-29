@@ -231,16 +231,44 @@ const scopeName = () => {
 // ---------- controls ----------
 // 2–4 fixed choices: a segmented row (Cost / Tokens; the chart's Projects / Models / Apps). More: a dropdown.
 function seg(box, list, key, cur = ui[key]) {
-	paint(box, list.map(([k, l]) => `<button type="button" data-k="${esc(k)}" aria-pressed="${cur === k}">${esc(l)}</button>`).join(""));
-	box.onclick = (e) => { const b = e.target.closest("button[data-k]"); if (b) choose({ [key]: b.dataset.k }); };
+	const selected = 'button[aria-pressed="true"]';
+	const before = $(selected, box);
+	const move = before && before.dataset.k !== cur && markerRect(before);
+	const focused = before?.dataset.k !== cur && box.contains(document.activeElement);
+	paint(box, list.map(([k, l]) => `<button type="button" data-k="${esc(k)}" aria-pressed="${cur === k}">${cur === k ? '<i aria-hidden="true"></i>' : ""}${esc(l)}</button>`).join(""));
+	if (focused) $(selected, box)?.focus({ preventScroll: true });
+	if (move) slideMarker(move, $("i", box));
+	box.onclick = (e) => {
+		const b = e.target.closest("button[data-k]");
+		if (b && b.dataset.k !== cur) choose(key, b.dataset.k);
+	};
 }
 const options = (list, cur) => list.map(([k, l]) => `<option value="${esc(k)}"${cur === k ? " selected" : ""}>${esc(l)}</option>`).join("");
-function choose(patch) {
-	if ("project" in patch && patch.project !== ui.project) view.scrollTop = 0;
-	Object.assign(ui, patch, { tableAll: false });
+function choose(key, value) {
+	if (key === "project") {
+		view.scrollTop = 0;
+		ui.split = ui.table = "";
+	}
+	ui[key] = value;
+	if (key !== "split") ui.tableAll = false;
 	remember();
-	render();
+	// Regrouping a chart or table leaves the rest of the report (and scroll position) alone.
+	if (key !== "split" && key !== "table") return render(key);
+	const { start, rows } = filtered();
+	if (key === "split") {
+		seg(el("split"), splits(), "split");
+		if (!el("hit")) return; // No usage or no prices. Keep the existing explanation.
+		drawChart(rows, start, ui.split);
+		traceTrend(q(".us-trend"), 260);
+	} else {
+		drawTable(rows, sum(rows), globalScope());
+		pending.delete("table");
+		sections.unobserve(el("table"));
+		revealBars(el("table"));
+	}
 }
+const globalScope = () => !ui.project || ui.project === "~other";
+const splits = () => [["project", "Projects"], ["model", "Models"], ["app", "Apps"]].filter(([k]) => k !== "project" || globalScope());
 function fillPicks() {
 	const tot = new Map();
 	for (const r of data.rows) tot.set(r[PROJ], (tot.get(r[PROJ]) ?? 0) + r[COST]);
@@ -261,15 +289,14 @@ function fillPicks() {
 	paint(el("range"), options(RANGES, ui.range));
 	el("range").value = ui.range;
 }
-el("project").onchange = (e) => choose({ project: e.target.value, split: "", table: "" });
-el("app").onchange = (e) => choose({ app: e.target.value });
-el("range").onchange = (e) => choose({ range: e.target.value });
+for (const key of ["project", "app", "range"]) el(key).onchange = e => choose(key, e.target.value);
 el("refresh").onclick = () => load(true);
 seg(el("metric"), METRICS, "metric");
 
 // ---------- render ----------
-function render() {
+function render(change = "") {
 	if (!usOn()) return;
+	sections.disconnect();
 	seg(el("metric"), METRICS, "metric");
 	const main = el("main");
 	if (!data) {
@@ -281,7 +308,7 @@ function render() {
 	const { start, rows } = filtered();
 	const t = sum(rows);
 	const missing = [...new Set(rows.filter((r) => !data.models[r[MODEL]].price).map((r) => data.models[r[MODEL]].id))];
-	const isGlobal = !ui.project || ui.project === "~other";
+	const isGlobal = globalScope();
 	const split = ui.split || (isGlobal ? "project" : "model");
 	const unitWord = ui.metric === "cost" ? "cost" : "processed tokens";
 	main.innerHTML = `
@@ -340,8 +367,7 @@ function render() {
 			<span class="us-meta">${fmtPct(share)} of ${ui.metric === "cost" ? "cost" : "tokens"} · ${ui.metric === "cost" ? fmtTok(g.tokens) + " tokens" : costLabel(g)}</span></li>`;
 	}).join("") + (heroGroups.length > heroShown.length ? `<li><span></span><span class="us-meta us-more-note">and ${heroGroups.length - heroShown.length} more in the breakdown below</span></li>` : "");
 
-	const splits = [["project", "Projects"], ["model", "Models"], ["app", "Apps"]].filter(([k]) => k !== "project" || isGlobal);
-	seg(el("split"), splits, "split", split);
+	seg(el("split"), splits(), "split", split);
 	if (ui.metric === "cost" && noPrice(t)) {
 		el("chart-title").textContent = "Cost";
 		el("chart").innerHTML = emptyState("No prices available", "Select Tokens to see activity over time.");
@@ -351,7 +377,48 @@ function render() {
 	if (ui.metric === "cost" && noPrice(t)) el("heat").closest("section").hidden = true;
 	else drawHeat(rows);
 	drawTable(rows, t, isGlobal);
+	if (!motionAllowed()) return;
+	// A resize or a poll can replace sections before the user reaches them.
+	if (change) {
+		if (change !== "metric") pending.add("mix");
+		pending.add("heat");
+		pending.add("table");
+	}
+	for (const key of pending) sections.observe(el(key));
+	if (!change) return;
+	traceTrend(q(".us-trend"), change === "enter" ? 460 : 260);
+	const direction = change === "metric" && ui.metric === "cost" ? -1 : 1;
+	playMotion(q(".us-big"), [
+		{ transform: `translateY(${direction * 20}px) scale(.93)`, opacity: 0 },
+		{ transform: "none", opacity: 1 },
+	], 280, 0, "cubic-bezier(.22, 1.4, .34, 1)");
+	cascade(el("hero"), ".us-val", direction * 14, 0, 30);
+	if (change !== "metric") revealTotals(el("tiles"));
 }
+
+// Lower charts play once, when reached. Never animate hundreds of cells or table rows.
+const pending = new Set();
+function revealBars(box) {
+	if (!motionAllowed()) return;
+	// Narrow tables omit the share bars. Bring the new labels in instead.
+	if (box.dataset.us === "table" && matchMedia("(max-width: 760px)").matches) return cascade(box, ".us-name-cell", -10, 0);
+	const bars = box.querySelectorAll(".us-stack, .us-sbar i");
+	for (let i = 0; i < Math.min(bars.length, 8); i++) {
+		playMotion(bars[i], [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 310, i * (box.dataset.us === "mix" ? 70 : 18));
+	}
+}
+// Wait until the first bar or row clears the bottom edge of the viewport.
+const sections = new IntersectionObserver(entries => {
+	for (const { target, isIntersecting } of entries) {
+		if (!isIntersecting || !usOn() || !target.isConnected || !pending.delete(target.dataset.us)) continue;
+		sections.unobserve(target);
+		if (target.dataset.us === "heat") {
+			target.querySelectorAll(".us-heat-row").forEach((row, i) => playMotion(row, [
+				{ transform: "translateX(-12px)", opacity: .1 }, { transform: "none", opacity: 1 },
+			], 265, 32 * i));
+		} else revealBars(target);
+	}
+}, { root: view, rootMargin: "0px 0px -72px" });
 
 // A project picked from the list: a step in history, so Back goes to where you were.
 function openProject(key) {
@@ -361,10 +428,10 @@ view.addEventListener("click", (e) => {
 	const p = e.target.closest("[data-project]");
 	if (p) return openProject(p.dataset.project);
 	if (e.target.closest("[data-us-retry]")) return load(true);
-	if (e.target.closest("[data-us-more]")) { ui.tableAll = true; const { rows } = filtered(); drawTable(rows, sum(rows), !ui.project || ui.project === "~other"); }
+	if (e.target.closest("[data-us-more]")) { ui.tableAll = true; const { rows } = filtered(); drawTable(rows, sum(rows), globalScope()); }
 });
 view.addEventListener("change", (e) => {
-	if (e.target.matches('[data-us="table-by"]')) choose({ table: e.target.value });
+	if (e.target.matches('[data-us="table-by"]')) choose("table", e.target.value);
 });
 
 // ---------- chart: a line per series over time, crosshair + tooltip ----------
@@ -414,14 +481,16 @@ function drawChart(rows, start, split) {
 	}
 	// Biggest first, so the smaller lines are drawn over it and stay visible; a light fill under each.
 	const fillOpacity = series.length > 1 ? ".12" : ".22";
+	svg += '<g class="us-trend">';
 	for (const s of series) {
 		let top = "";
 		for (let i = 0; i < n; i++) top += `${i ? "L" : "M"}${x(i).toFixed(1)},${y(s.v[i]).toFixed(1)}`;
 		svg += `<path d="${top}L${x(n - 1).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z" fill="${s.color}" fill-opacity="${fillOpacity}"/>`;
 		svg += `<path d="${top}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
 	}
-	svg += `<line class="base" x1="${ml}" x2="${W - mr}" y1="${y(0)}" y2="${y(0)}"/>`;
-	svg += `<line class="xh" data-us="xh" y1="${mt}" y2="${mt + ih}" visibility="hidden"/>`;
+	svg += `</g><line class="base" x1="${ml}" x2="${W - mr}" y1="${y(0)}" y2="${y(0)}"/>`;
+	svg += `<g data-us="xh" visibility="hidden"><line class="xh" y1="${mt}" y2="${mt + ih}"/>
+		${series.map(s => `<circle r="4" fill="${s.color}" stroke="var(--card)" stroke-width="1.5"/>`).join("")}</g>`;
 	svg += `<rect data-us="hit" x="${ml - 6}" y="0" width="${iw + 12}" height="${Hh}" fill="transparent" tabindex="0" aria-label="Move along the chart for values"/></svg><div class="us-tip" data-us="tip"></div>`;
 	wrap.innerHTML = svg;
 	el("chart-legend").innerHTML = series.length > 1 ? series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") : "";
@@ -429,11 +498,14 @@ function drawChart(rows, start, split) {
 	const tip = el("tip"), xh = el("xh"), hit = el("hit");
 	let cur = -1;
 	const show = (i) => {
+		if (cur === i) return;
+		inspectChart(wrap, tip);
 		cur = i;
-		xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+		xh.setAttribute("transform", `translate(${x(i)} 0)`);
+		xh.setAttribute("visibility", "visible");
+		series.forEach((s, j) => xh.children[j + 1].setAttribute("cy", y(s.v[i])));
 		const lines = series.filter((s) => s.v[i] > 0 || series.length <= 4).map((s) => `<div class="us-tip-r"><i style="background:${s.color}"></i><span>${esc(s.name)}</span><b>${esc(fmtVal(s.v[i]))}</b></div>`).join("");
 		tip.innerHTML = `<div class="us-tip-h">${esc(bucketLabel(list[i], unit))}</div>${lines}${series.length > 1 ? `<div class="us-tip-r us-tip-tot"><span></span><span>Total</span><b>${esc(fmtVal(stackTop[i]))}</b></div>` : ""}`;
-		tip.style.display = "block";
 		const px = (x(i) / W) * wrap.clientWidth;
 		const tw = tip.offsetWidth;
 		tip.style.left = Math.max(0, Math.min(wrap.clientWidth - tw, px + 14 + tw > wrap.clientWidth ? px - tw - 14 : px + 14)) + "px";
@@ -524,11 +596,13 @@ function drawHeat(rows) {
 	for (const row of grid) for (const v of row) max = Math.max(max, v);
 	const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 	const shade = (v) => (v <= 0 ? "var(--sunk)" : `color-mix(in oklab, var(--us-seq) ${Math.round(18 + 82 * Math.sqrt(v / max))}%, var(--card))`);
-	let html = `<div class="us-heat" role="img" aria-label="Usage by weekday and hour"><span></span>`;
+	let html = `<div class="us-heat" role="img" aria-label="Usage by weekday and hour"><div><span></span>`;
 	for (let h = 0; h < 24; h++) html += `<span class="us-hx">${h % 3 === 0 ? h : ""}</span>`;
+	html += "</div>";
 	days.forEach((name, wd) => {
-		html += `<span class="us-hl">${name}</span>`;
+		html += `<div class="us-heat-row"><span class="us-hl">${name}</span>`;
 		for (let h = 0; h < 24; h++) html += `<span class="us-c" style="background:${shade(grid[wd][h])}" title="${name} ${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00 · ${esc(fmtVal(grid[wd][h]))} · ${fmtInt(reqs[wd][h])} requests"></span>`;
+		html += "</div>";
 	});
 	html += `</div><div class="us-heat-scale">Less ${[0.02, 0.15, 0.4, 0.7, 1].map((f) => `<i style="background:${shade(f * max)}"></i>`).join("")} More${max ? ` · busiest hour ${esc(fmtVal(max))}` : ""}</div>`;
 	el("heat").innerHTML = html;
@@ -580,6 +654,7 @@ function drawTable(rows, t, isGlobal) {
 // ---------- loading ----------
 async function load(fresh = false) {
 	if (loading) return;
+	const first = !data;
 	let changed = false;
 	loading = true;
 	// A background poll should leave the chart still, including when a slow scan takes a few seconds.
@@ -601,7 +676,7 @@ async function load(fresh = false) {
 		el("refresh").classList.remove("us-spin");
 		el("main").classList.remove("is-loading");
 	}
-	if (changed) render();
+	if (changed) render(first ? "enter" : "");
 }
 // Every poll asks; it reads again only once a minute, and only while the place shows.
 hooks.refresh.push(() => { if (usOn() && Date.now() - loadedAt > EVERY) load(); });
@@ -613,11 +688,13 @@ defineView({
 	el: view,
 	// A member's device has no usage (the board refuses it): their #usage is the Inbox.
 	match: (h) => (MEMBER ? null : fromHash(h)),
-	show: (p) => {
+	hide: () => { sections.disconnect(); pending.clear(); },
+	show: (p, { from }) => {
 		// Another project (picked from the list, or Back): its usage from the top.
 		if (p.project !== ui.project) view.scrollTop = 0;
+		const change = from !== "usage" ? "enter" : Object.keys(p).find(key => p[key] !== ui[key]);
 		Object.assign(ui, p, { tableAll: false });
-		render();
+		render(change);
 		if (!data || Date.now() - loadedAt > EVERY / 2) load();
 	},
 	title: () => (ui.project ? `Usage · ${scopeName()}` : "Usage"),
