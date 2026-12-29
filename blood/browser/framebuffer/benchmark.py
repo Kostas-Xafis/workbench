@@ -44,7 +44,7 @@ def resources(pid):
 
 def placeholder():
     # A strip inside "Answer in your own words…" disappears when text appears.
-    pix = Gdk.pixbuf_get_from_window(ROOT, 695, 519, 152, 20)
+    pix = Gdk.pixbuf_get_from_window(ROOT, 695, 562, 152, 20)
     return sum(v < 190 for v in pix.get_pixels()[::pix.get_n_channels()]) > 50
 
 
@@ -63,7 +63,7 @@ def trial(mode, run, writer):
             while not placeholder() and clock() < deadline:
                 time.sleep(.02)
             time.sleep(.3)
-            xdo("mousemove", "680", "530", "click", "1")
+            xdo("mousemove", "680", "573", "click", "1")
             time.sleep(.3)
             assert placeholder(), "Missing answer prompt"
             mapped = "memfd:workbench-rgba" in Path(f"/proc/{window.pid}/maps").read_text()

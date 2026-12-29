@@ -187,9 +187,11 @@ describe("add_item's brief checks", () => {
 	});
 	test("routine choices need a recommendation, explicit choices get a warning, options imply a decision", async () => {
 		const body = "We need a colour for the button. Red is loud and blue is calm; pick one.";
+		const before = (await call("list_items")).data.total;
 		const refused = await call("add_item", { title: "Which colour", approval: "routine", options: ["Red", "Blue"], body });
 		expect(refused.error).toBe(true);
-		expect(refused.text).toMatch(/routine decision needs recommended.*Nothing was filed/s);
+		expect(refused.text).toMatch(/routine decision needs recommended.*explicit approval/s);
+		expect((await call("list_items")).data.total).toBe(before);
 		const r = await call("add_item", { title: "Which colour", options: ["Red", "Blue"], body, priority: 1 });
 		expect(r.data.item.kind).toBe("decision");
 		expect(r.data.item.default).toBeFalsy();

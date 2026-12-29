@@ -68,8 +68,8 @@ with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
             root = Gdk.get_default_root_window()
             image = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
             image.savev(screenshot, "png", [], [])
-        xdo("mousemove", "680", "530", "click", "1", "type", "--delay", "25", "After breakfast")
-        xdo("mousemove", "1144", "577", "click", "1")
+        xdo("mousemove", "680", "573", "click", "1", "type", "--delay", "25", "After breakfast")
+        xdo("mousemove", "1144", "620", "click", "1")
         for _ in range(50):
             if item(port)["answer"] == "After breakfast":
                 break
@@ -161,8 +161,8 @@ def paired_window(home, port):
             # Let focused capture idle, then make sure the first input wakes it.
             time.sleep(6.3)
             # The incoming title edit adds a history entry above the answer box.
-            xdo("mousemove", "680", "610", "click", "1", "type", "--delay", "25", "Nine")
-            xdo("mousemove", "1144", "654", "click", "1")
+            xdo("mousemove", "680", "653", "click", "1", "type", "--delay", "25", "Nine")
+            xdo("mousemove", "1144", "697", "click", "1")
             for _ in range(40):
                 if item(port)["answer"] == "Nine":
                     break

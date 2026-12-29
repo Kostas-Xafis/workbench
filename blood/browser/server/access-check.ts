@@ -139,10 +139,13 @@ try {
     const added=(await call("add_item",{title:"MCP fixture",kind:"task"})).structuredContent.item;
     assert.equal(added.project,"team");
     const ref=added.ref;
-    assert.equal((await call("start_item",{ref,branch:"test"})).structuredContent.item.status,"doing");
+    const started=(await call("start_item",{ref,branch:"test"})).structuredContent;
+    assert.equal(started.item.status,"doing");
+    assert(started.attempt);
     assert.equal((await call("add_note",{ref,text:"Test",branch:"other"})).isError,true);
     assert.equal((await call("add_note",{ref,text:"Progress"})).structuredContent.item.branch,"test");
-    const complete=(await call("finish_item",{ref,note:"Done"})).structuredContent.item;
+    assert.equal((await call("finish_item",{ref,note:"Another client"})).isError,true);
+    const complete=(await call("finish_item",{ref,attempt:started.attempt,note:"Done"})).structuredContent.item;
     assert.equal(complete.status,"done");
     const read=(await call("get_item",{ref})).structuredContent.item;
     assert(read.notes.some((n:{text:string,author:string})=>n.text==="Done" && n.author==="agent"));
