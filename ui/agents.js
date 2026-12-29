@@ -23,7 +23,7 @@ agEl.innerHTML = `<div class="ag-wrap">
 	<div class="ag-error" role="status" hidden></div>
 	<div class="ag-limits" hidden></div>
 	<div class="ag-lanes">
-		<section class="ag-lane" data-lane="running" aria-label="Activity"><h2><span class="ag-dot" aria-hidden="true"></span>Activity <i></i></h2>
+		<section class="ag-lane" data-lane="running" aria-label="Activity"><h2><span class="ag-dot idle" aria-hidden="true"></span>Activity <i></i></h2>
 			<div class="ag-list" role="listbox" aria-label="Running now"></div>
 			<div data-lane="recent" hidden><div class="ag-list" role="listbox" aria-label="Recent activity"></div></div>
 			<div data-lane="quiet" hidden><div class="ag-list" role="listbox" aria-label="Quiet assignments"></div></div></section>
@@ -294,7 +294,7 @@ function agRender() {
 	const lim = agEl.querySelector(".ag-limits");
 	lim.hidden = !d.limits.length;
 	paint(lim, d.limits.map((l) => `<p>${esc(l)}</p>`).join(""));
-	// The running dot pulses only while something runs.
+	// Only the heading signals the change from idle to running.
 	agEl.querySelector('[data-lane="running"] h2 .ag-dot').classList.toggle("idle", !v.running.length);
 	for (const [lane, list] of Object.entries({ running: activity, ready: [...v.ready, ...v.lost], attention })) {
 		const h = agEl.querySelector(`[data-lane="${lane}"] h2 i`);
@@ -504,6 +504,7 @@ defineView({
 		else for (const el of agEl.querySelectorAll(".ag-list")) if (!el.children.length) el.innerHTML = `<p class="ag-loading">Loading…</p>`;
 		agLoad();
 		agWatch();
+		if (from !== "agents") cascade(agEl, ".ag-card .ag-title", 15, 0);
 	},
 	hide() {
 		clearTimeout(ag.timer);

@@ -80,7 +80,7 @@ function total(groups, k) {
 	return { value, previous, count: reporting.length, full };
 }
 
-function render() {
+function render(change = "") {
 	if (view.hidden) return;
 	const list = projects();
 	const selected = list.filter(p => !ui.slug || ui.slug === p.slug);
@@ -151,6 +151,9 @@ function render() {
 			<div class="an-chart"></div></div>
 		${paidShare(groups)}</div>`;
 	const empty = emptyState("No readings in this period", "Add daily figures, connect a source or try a longer range.", '<button class="primary sm" data-entry>Add data</button>');
+	const entering = change === "enter";
+	const before = !entering && el(".an-ring .ring-fill")?.getAttribute("stroke-dasharray");
+	const metricFocused = document.activeElement === el("[data-metric]");
 	paint(main, details + (available.length ? `<div class="us-tiles">${["users", "paying", "visits", "revenue"].map(tile).join("")}</div>${chart}` : empty) +
 		(table ? `<div class="an-line"><h2>${ui.slug ? "Daily readings" : "Projects"}</h2><span>${esc(source || (ui.slug ? "Imported" : "Ranked by " + labels[metric].toLowerCase()))}</span></div>
 		<div class="us-card us-table"><table><thead><tr><th>${ui.slug ? "Date" : "Project"}</th>${columns.map(k => `<th class="r">${labels[k]}</th>`).join("")}</tr></thead><tbody>${table}</tbody></table></div>` : "") +
@@ -159,6 +162,7 @@ function render() {
 		${selected.some(p => feedNames(p).includes("Users report")) ? "The Users report counts signups among current accounts. Trials and grants are excluded from paying users." : ""}</p>`);
 	if (!available.length) return;
 	el("[data-metric]").onchange = e => pick({ metric: e.target.value });
+	if (metricFocused && document.activeElement !== el("[data-metric]")) el("[data-metric]").focus({ preventScroll: true });
 	// The largest projects have their own series. Remaining projects share the final colour.
 	const ranked = groups.filter(g => g.now[metric].value != null);
 	const names = ranked.slice(0, 4).map(g => g.p.name);
@@ -174,6 +178,23 @@ function render() {
 	}
 	const series = [...daily.values()];
 	drawChart(el(".an-chart"), series.slice(ui.range), series.slice(0, ui.range), n => fmt(metric, n), labels[metric], names);
+	if (!change || !motionAllowed()) return;
+	// Each band contains complete stacks. The comparison line follows the wave across the dates.
+	const bands = main.querySelectorAll(".an-band");
+	bands.forEach((band, i) => playMotion(band, [
+		{ transform: "scaleY(.04)" }, { transform: "scaleY(1)" },
+	], entering ? 320 : 210, i * (entering ? 18 : 10)));
+	traceTrend(el(".an-comparison"), entering ? 440 : 260, entering ? 95 : 55);
+	playMotion(el(".an-headline"), [{ transform: "translateY(10px)", opacity: .15 }, { transform: "none", opacity: 1 }], 230);
+	if (change === "metric") return;
+	revealTotals(main);
+	const ring = el(".an-ring .ring-fill");
+	const after = ring?.getAttribute("stroke-dasharray");
+	if (after && after !== before) {
+		playMotion(ring, [{ strokeDasharray: before || "0 100" }, { strokeDasharray: after }], entering ? 470 : 305);
+		playMotion(el(".an-ring b"), [{ transform: "scale(.65)", opacity: 0 }, { transform: "none", opacity: 1 }],
+			340, 85, "cubic-bezier(.22, 1.55, .34, 1)");
+	}
 }
 
 function paidShare(groups) {
@@ -205,7 +226,7 @@ function drawChart(box, now, prior, fmt, label, names) {
 	const ticks = Array.from({ length: count }, (_, i) => Math.round(i * (now.length - 1) / (count - 1)));
 	const lines = Array.from({ length: 5 }, (_, i) => `<path class="grid" d="M${left} ${y(tick * i)}H${width}"/><text x="${left - 7}" y="${y(tick * i) + 4}" text-anchor="end">${compact.format(i * tick)}</text>`).join("");
 	const previous = prior.some(r => r.value != null);
-	const bars = now.map(({ value, parts }, i) => {
+	const stacks = now.map(({ value, parts }, i) => {
 		if (value == null) return "";
 		const rect = (j, top, height) => `<rect fill="var(--an-${j})" x="${x(i) - step * .36}" y="${top}" width="${step * .72}" height="${height}" rx="${Math.min(2, step * .12, height / 3)}"/>`;
 		if (!value) return rect(0, bottom - 2, 2);
@@ -216,20 +237,31 @@ function drawChart(box, now, prior, fmt, label, names) {
 			total += v;
 			return rect(j, y(total), start - y(total));
 		}).join("");
-	}).join("");
+	});
+	// Bound the number of animated groups even at 90 days. Missing days keep their place.
+	const stride = Math.ceil(now.length / 12);
+	let bars = "";
+	for (let i = 0; i < stacks.length; i += stride) {
+		const band = stacks.slice(i, i + stride).join("");
+		if (band) bars += `<g class="an-band">${band}</g>`;
+	}
 	const legend = names.map((name, j) => `<span><i style="background:var(--an-${j})"></i>${esc(name)}</span>`).join("");
 	const path = prior.map(({ value }, i) => value == null ? "" : `${prior[i - 1]?.value != null ? "L" : "M"}${x(i)} ${y(value)}`).join("");
 	const points = prior.map(({ value }, i) => value != null && prior[i - 1]?.value == null && prior[i + 1]?.value == null ?
 		`<circle cx="${x(i)}" cy="${y(value)}" r="2" fill="var(--muted)"/>` : "").join("");
 	paint(box, `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Daily ${label.toLowerCase()}">
-		${lines}${bars}${previous ? `<path class="prior" d="${path}"/>${points}` : ""}
+		${lines}${bars}${previous ? `<g class="an-comparison"><path class="prior" d="${path}"/>${points}</g>` : ""}
 		${ticks.map((i, j) => `<text x="${x(i)}" y="179" text-anchor="${j === count - 1 ? "end" : "middle"}">${esc(dateLabel(now[i].date).replace(/,? \d{4}$/, ""))}</text>`).join("")}
 		<path class="cursor" visibility="hidden"/></svg>
 		<input type="range" min="0" max="${now.length - 1}" value="${now.length - 1}" aria-label="Inspect daily ${label.toLowerCase()}">
 		<div class="us-tip"></div><div class="an-legend">${legend}${previous ? '<span class="an-previous">Previous period</span>' : ""}</div>`);
 	const tip = $(".us-tip", box), cursor = $(".cursor", box), slider = $("input", box);
+	let current = -1;
 	const describe = r => `${dateLabel(r.date)} · ${fmt(r.value)}${!ui.slug && r.count ? " · " + r.count + (r.count === 1 ? " project" : " projects") : ""}`;
 	const show = i => {
+		if (i === current) return;
+		current = i;
+		inspectChart(box, tip);
 		slider.value = i;
 		const parts = names.length > 1 ? now[i].parts.flatMap((v, j) => v == null ? [] : [`${names[j]} · ${fmt(v)}`]) : [];
 		const lines = [describe(now[i]), ...parts, ...(previous ? [describe(prior[i])] : [])];
@@ -237,25 +269,26 @@ function drawChart(box, now, prior, fmt, label, names) {
 		cursor.setAttribute("d", `M${x(i)} 6V${bottom}`);
 		cursor.removeAttribute("visibility");
 		tip.innerHTML = lines.map(esc).join("<br>");
-		tip.style.display = "block";
 		tip.style.left = Math.max(0, Math.min(box.clientWidth - tip.offsetWidth, x(i) + (i > now.length / 2 ? -tip.offsetWidth - 8 : 8))) + "px";
 	};
-	const hide = () => { cursor.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
+	const hide = () => { current = -1; cursor.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
 	slider.onfocus = slider.oninput = () => show(Number(slider.value));
 	slider.onblur = slider.onpointerleave = hide;
 	slider.onpointermove = e => { if (e.pointerType === "mouse") show(Math.min(now.length - 1, Math.max(0, Math.floor(e.offsetX / step)))); };
 }
 
-async function load(fresh) {
+async function load(fresh, change = "") {
 	if (loading) return;
 	loading = true;
 	failure = "";
-	render();
+	render(change);
+	let arrival = !data ? "enter" : "";
 	try {
 		data = await api("/api/analytics");
 		if (!data.feeds.length) sourceErrors = [];
 		if (data.feeds.length && fresh) {
-			render();
+			render(arrival);
+			arrival = "";
 			data = await api("/api/analytics/refresh", { method: "POST", body: "{}" });
 			sourceErrors = data.errors;
 		}
@@ -264,7 +297,7 @@ async function load(fresh) {
 	} finally {
 		loaded = Date.now();
 		loading = false;
-		render();
+		render(arrival);
 	}
 }
 
@@ -384,7 +417,7 @@ hooks.redraw.push(() => {
 onScope(() => {
 	if (view.hidden) return;
 	if (ui.slug && !inGroup(ui.slug)) pick({ slug: "" });
-	else render();
+	else render("scope");
 });
 new ResizeObserver(() => { if (!view.hidden && data) render(); }).observe(view);
 defineView({
@@ -399,11 +432,12 @@ defineView({
 			metric: keys.includes(q.get("metric")) ? q.get("metric") : "", currency: q.get("currency") || "" };
 	},
 	title: ({ slug }) => slug ? `Analytics · ${projectName(slug)}` : "Analytics",
-	show: p => {
+	show: (p, { from }) => {
 		if (ui?.slug !== p.slug) view.scrollTop = 0;
+		const change = from !== "analytics" ? "enter" : ["slug", "range", "currency", "metric"].find(k => ui[k] !== p[k]);
 		ui = p;
-		if (!loading && Date.now() - loaded > 60000) load(true);
-		else render();
+		if (!loading && Date.now() - loaded > 60000) load(true, change);
+		else render(change);
 	},
 });
 })();

@@ -1,5 +1,97 @@
 /* ---------- The kit: what every view draws with (kit.css; docs/development.md, "The board's page") ---------- */
 
+// Animate an actual change, never a render. The DOM already has its final state, even if motion is skipped.
+function playMotion(el, frames, duration = 160, delay = 0, easing = "cubic-bezier(.2, .75, .25, 1)") {
+	if (!el?.animate || !motionAllowed()) return;
+	return el.animate(frames, { duration, delay, easing, fill: "backwards" });
+}
+function motionAllowed() {
+	return !document.hidden && matchMedia("(prefers-reduced-motion: no-preference)").matches;
+}
+
+// Reveal all series along the same time axis, leaving the grid, labels and hit area in place.
+function traceTrend(plot, duration, delay = 0) {
+	playMotion(plot, [{ clipPath: "inset(-2px 100% -2px -2px)" }, { clipPath: "inset(-2px)" }],
+		duration, delay, "cubic-bezier(.24, .45, .32, 1)");
+}
+
+// The two dashboards have four or eight totals. Leave the labels and cards still.
+function revealTotals(box) {
+	box.querySelectorAll(".us-v").forEach((value, i) => playMotion(value, [
+		{ transform: "translateY(12px)", opacity: .1 }, { transform: "none", opacity: 1 },
+	], 190, i * 18));
+}
+
+// Inspecting a point takes priority over the entrance, even during the first frame.
+function inspectChart(chart, tip) {
+	if (tip.style.display === "block") return;
+	for (const animation of chart.getAnimations?.({ subtree: true }) ?? []) animation.finish();
+	tip.style.display = "block";
+	playMotion(tip, [
+		{ transform: "translateY(6px) scale(.96)", opacity: 0 },
+		{ transform: "none", opacity: 1 },
+	], 155);
+}
+
+// Only the first few entries take part, even in a list of hundreds.
+function cascade(root, selector, x, y, delay = 0) {
+	if (!motionAllowed()) return;
+	const entries = root.querySelectorAll(selector);
+	for (let i = 0; i < Math.min(entries.length, 5); i++) {
+		playMotion(entries[i], [
+			{ opacity: .18, transform: `translate(${x}px, ${y}px)` },
+			{ opacity: 1, transform: "none" },
+		], 165, delay + i * 22);
+	}
+}
+
+// Read the old selection before the view replaces it. The marker stretches towards the destination,
+// then its trailing edge catches up. The actual controls stay under the pointer throughout.
+function markerRect(el) {
+	if (!el || !motionAllowed()) return;
+	const rect = el.getBoundingClientRect();
+	if (rect.width && rect.height) return rect;
+}
+function slideMarker(before, el, vertical = false) {
+	if (!before) return;
+	const after = markerRect(el);
+	if (!after) return;
+	const axis = vertical ? "Y" : "X", size = vertical ? "height" : "width";
+	// A keyboard jump or an Undo can cross hundreds of rows.
+	const distance = vertical ? Math.max(-180, Math.min(180, before.top - after.top)) : before.left - after.left;
+	const scale = before[size] / after[size];
+	if (!distance && scale === 1) return;
+	const stretch = Math.min(Math.abs(distance) * .48, after[size] * .8);
+	const frame = (pos, length, offset) => ({
+		offset, transformOrigin: "0 0", transform: `translate${axis}(${pos}px) scale${axis}(${length})`,
+	});
+	return playMotion(el, [
+		frame(distance, scale, 0),
+		frame(distance * .46 - stretch / 2, 1 + stretch / after[size], .42),
+		frame(-Math.sign(distance) * 1.5, 1, .8),
+		frame(0, 1, 1),
+	], 260, 0, "cubic-bezier(.32, .03, .32, 1)");
+}
+
+// A temporary layer for a highlight normally painted by the row itself.
+function moveHighlight(before, row) {
+	if (!before || !row) return;
+	const mark = document.createElement("span");
+	mark.className = "k-marker";
+	mark.setAttribute("aria-hidden", "true");
+	row.append(mark);
+	const motion = slideMarker(before, mark, true);
+	if (motion) motion.onfinish = motion.oncancel = () => mark.remove();
+	else mark.remove();
+}
+
+// A redraw replaces a progress bar, so CSS transitions on it never see the previous value.
+// Read the inline scales, without measuring either element or laying out each intermediate width.
+function advanceBar(before, after) {
+	const from = before?.style.transform, to = after?.style.transform;
+	if (from && to && from !== to) playMotion(after, [{ transform: from }, { transform: to }], 240);
+}
+
 // A kind is a small neutral glyph, never a colour: colour is kept for state (--st-*, base.css).
 const KIND_GLYPH = {
 	decision: '<path d="M8 14.25V8.75L4 4.25M8 8.75l4-4.5M3.75 7.25V4h3.25M12.25 7.25V4H9"/>',
@@ -65,9 +157,10 @@ function row(i, { meta, right = "", selected = false } = {}) {
  * drawn by renderFn(item) → HTML for exactly one element. A child whose HTML is the same as last time is left as it
  * is, so focus, a text selection and the scroll position stay; one whose HTML changed is replaced (and gets the focus
  * back if it had it); children are moved only when the order changed, and the ones whose item went are removed.
- * Headers and other lines go in as items of their own, with their own keys. Returns `el`.
+ * Headers and other lines go in as items of their own, with their own keys. onReplace(old, fresh) sees only
+ * replacements with the same key, never initial rows or moves. Returns `el`.
  */
-function keyedList(el, items, keyFn, renderFn) {
+function keyedList(el, items, keyFn, renderFn, onReplace) {
 	const old = new Map();
 	for (const c of [...el.children]) {
 		if (c.dataset.key !== undefined) old.set(c.dataset.key, c);
@@ -90,6 +183,7 @@ function keyedList(el, items, keyFn, renderFn) {
 			if (node) {
 				const hadFocus = node.contains(document.activeElement);
 				node.replaceWith(fresh);
+				onReplace?.(node, fresh);
 				if (hadFocus) (fresh.matches("[tabindex], a, button, input, textarea, select") ? fresh : fresh.querySelector("[tabindex], a, button, input, textarea, select") ?? fresh).focus({ preventScroll: true });
 				if (at === node) at = fresh;
 			}

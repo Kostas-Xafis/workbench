@@ -100,7 +100,8 @@ function updProgress() {
 	const label = a.busy === "download" ? `Downloading… ${a.total ? `${fmtBytes(a.done)} of ${fmtBytes(a.total)}` : fmtBytes(Math.max(a.done, 1))}`
 		: a.busy === "install" ? (a.kind === "deb" ? "Installing… the system asks for your password in its own window." : "Installing…")
 		: "Restarting the app…";
-	return `<div class="upd-bar${pct == null ? " wait" : ""}" role="progressbar" aria-label="${esc(label)}"${pct != null ? ` aria-valuenow="${pct}"` : ""}><i style="width:${pct ?? 30}%"></i></div><small class="upd-sub">${esc(label)}</small>`;
+	const fill = pct == null ? "<i></i>" : `<i style="transform:scaleX(${pct / 100})"></i>`;
+	return `<div class="upd-bar${pct == null ? " wait" : ""}" role="progressbar" aria-label="${esc(label)}"${pct != null ? ` aria-valuenow="${pct}"` : ""}>${fill}</div><small class="upd-sub">${esc(label)}</small>`;
 }
 // How to get the new version from here, when Update now can't do it.
 function updHowServer() {
@@ -168,7 +169,9 @@ function renderUpdDlg() {
 			act = `${skip}<span class="spacer"></span><button type="button" class="ghost" data-upd="later" title="Hide it from the board bar for a day">Later</button>${main}`;
 		}
 	}
+	const before = $(".upd-bar i", body);
 	paint(body, b);
+	if (busy) advanceBar(before, $(".upd-bar i", body));
 	paint(actions, act);
 }
 function renderUpdNote() {

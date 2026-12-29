@@ -24,13 +24,8 @@ struct Features {
         unsafe extern "C" fn(settings: *mut ffi::WebKitSettings, feature: *mut c_void) -> i32,
 }
 
-fn affected() -> bool {
-    // SAFETY: These library version queries have no preconditions.
-    unsafe { ffi::webkit_get_major_version() == 2 && ffi::webkit_get_minor_version() == 52 }
-}
-
 pub fn apply(settings: &Settings) {
-    if affected() && !disable_async_overflow(settings) {
+    if crate::webkit::version() == (2, 52) && !disable_async_overflow(settings) {
         eprintln!("WebKit scrolling workaround unavailable");
     }
 }
@@ -66,7 +61,7 @@ fn prevents_scroll_seams_without_disabling_smooth_scrolling_or_gpu_composition()
         return;
     }
     use webkit2gtk::SettingsExt;
-    if !affected() {
+    if crate::webkit::version() != (2, 52) {
         return;
     }
     let settings = Settings::new();

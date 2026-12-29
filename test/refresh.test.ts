@@ -67,6 +67,125 @@ test("Jobs keeps both counts fresh off screen without touching its rows", async 
 	expect(draws).toBeGreaterThan(0);
 });
 
+test("progress moves only between known, changed readings on a visible board with motion enabled", () => {
+	const page = { hidden: false };
+	let reduced = false;
+	const advance = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return advanceBar;`)(page, (query: string) => ({ matches: query === "(prefers-reduced-motion: no-preference)" && !reduced }));
+	const moves: unknown[] = [];
+	const bar = (scale: number) => ({
+		style: { transform: `scaleX(${scale})` },
+		animate: (frames: unknown) => moves.push(frames),
+	});
+	advance(null, bar(.4));
+	advance(bar(.4), null);
+	advance(bar(.4), bar(.4));
+	advance(bar(.4), { style: { transform: "scaleX(1)" } }); // no Web Animations API
+	page.hidden = true;
+	advance(bar(.4), bar(.5));
+	page.hidden = false;
+	reduced = true;
+	advance(bar(.5), bar(.6));
+	expect(moves).toEqual([]);
+	reduced = false;
+	advance(bar(0), bar(.75));
+	expect(moves).toEqual([[{ transform: "scaleX(0)" }, { transform: "scaleX(0.75)" }]]);
+});
+
+test("selection markers follow the old bounds, clean up on interruption and skip reduced motion", () => {
+	let reduced = false, reads = 0, removed = 0;
+	const motion = { frames: [] as unknown[], oncancel() {} };
+	const marker = {
+		setAttribute() {},
+		remove() { removed++; },
+		getBoundingClientRect() { reads++; return { top: 100, left: 80, height: 20, width: 40 }; },
+		animate: (frames: unknown[]) => Object.assign(motion, { frames }),
+	};
+	const { slideMarker, moveHighlight } = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return { slideMarker, moveHighlight };`)({ createElement: () => marker }, () => ({ matches: !reduced }));
+	const old = { top: 40, left: 20, height: 40, width: 30 };
+	expect(slideMarker(old, marker).frames[0].transform).toBe("translateX(-60px) scaleX(0.75)");
+	expect(slideMarker(old, marker, true).frames[0].transform).toBe("translateY(-60px) scaleY(2)");
+	expect(slideMarker(marker.getBoundingClientRect(), marker)).toBeUndefined();
+	moveHighlight(old, { append() {} });
+	motion.oncancel();
+	expect(removed).toBe(1);
+	reduced = true;
+	reads = 0;
+	expect(slideMarker(old, marker)).toBeUndefined();
+	expect(reads).toBe(0);
+});
+
+test("entering a long list staggers at most five entries and a hidden view does no work", () => {
+	const page = { hidden: true };
+	const cascade = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return cascade;`)(page, () => ({ matches: true }));
+	const delays: number[] = [];
+	const row = { animate: (_: unknown, opts: { delay: number }) => delays.push(opts.delay) };
+	cascade(null, ".row", 0, 10);
+	page.hidden = false;
+	cascade({ querySelectorAll: () => Array(500).fill(row) }, ".row", 0, 10);
+	expect(delays).toHaveLength(5);
+	expect(delays[0]).toBe(0);
+	expect(delays.every((delay, i) => !i || delay > delays[i - 1])).toBe(true);
+});
+
+test("chart inspection finishes the reveal immediately and moving between points keeps the same tip", () => {
+	let reduced = false, finishes = 0, entrances = 0;
+	const { traceTrend, inspectChart } = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return { traceTrend, inspectChart };`)({}, () => ({ matches: !reduced }));
+	const chart = { getAnimations: () => [{ finish() { finishes++; } }] };
+	const tip = { style: { display: "" }, animate() { entrances++; } };
+	inspectChart(chart, tip);
+	inspectChart(chart, tip);
+	expect(tip.style.display).toBe("block");
+	expect(finishes).toBe(1);
+	expect(entrances).toBe(1);
+	reduced = true;
+	tip.style.display = "none";
+	traceTrend(tip, 300);
+	inspectChart({}, tip);
+	expect(tip.style.display).toBe("block");
+	expect(entrances).toBe(1);
+});
+
+test("Analytics keeps whole stacks together and caps the wave at twelve groups", () => {
+	const drawChart = new Function(`
+		const labels = {}, dateLabel = String, esc = String, $ = () => ({});
+		function paint(box, html) { box.html = html; }
+		${ui("analytics", "function drawChart(", "async function load(")}
+		return drawChart;`)();
+	for (const days of [7, 30, 90]) {
+		const now = Array.from({ length: days }, (_, i) =>
+			({ date: i, value: i === 3 ? null : 4, parts: [1, 3] }));
+		const box = { clientWidth: 570, html: "" };
+		drawChart(box, now, now, String, "Visits", ["One", "Two"]);
+		const bands = [...box.html.matchAll(/<g class="an-band">(.*?)<\/g>/g)];
+		expect(bands.length).toBeLessThanOrEqual(12);
+		expect(bands.flatMap(band => band[1].match(/<rect /g) ?? [])).toHaveLength(2 * (days - 1));
+		for (const band of bands) expect((band[1].match(/<rect /g) ?? []).length % 2).toBe(0);
+	}
+});
+
+test("Usage limits the breakdown to eight animated shares and skips hidden reports", () => {
+	const page = { hidden: true };
+	const reveal = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		${ui("usage", "function revealBars(", "const sections =")}
+		return revealBars;`)(page, (query: string) => ({ matches: query === "(prefers-reduced-motion: no-preference)" }));
+	reveal(null);
+	page.hidden = false;
+	const delays: number[] = [];
+	const bar = { animate: (_: unknown, opts: { delay: number }) => delays.push(opts.delay) };
+	reveal({ dataset: { us: "table" }, querySelectorAll: () => Array(250).fill(bar) });
+	expect(delays).toHaveLength(8);
+	expect(delays[7]).toBeGreaterThan(delays[0]);
+});
+
 test("linked jobs include failed checks and preserve the board-wide count", () => {
 	const { jobs, link, jbView, jbGhView, jobsRunning, match } = new Function(`
 		let match;

@@ -147,7 +147,8 @@ function pjCounts() {
 }
 function pjTabs() {
 	const n = pjCounts();
-	return PJ_TABS.map(([k, label]) => `<button type="button" role="tab" id="pj-tab-${k}" data-tab="${k}" aria-selected="${pv.tab === k}" aria-controls="pj-pane-${k}" tabindex="${pv.tab === k ? 0 : -1}">${label}${n[k] ? ` <span class="pj-n">${n[k]}</span>` : ""}</button>`).join("");
+	return PJ_TABS.map(([k, label]) => `<button type="button" role="tab" id="pj-tab-${k}" data-tab="${k}" aria-selected="${pv.tab === k}" aria-controls="pj-pane-${k}" tabindex="${pv.tab === k ? 0 : -1}">
+		${label}${n[k] ? ` <span class="pj-n">${n[k]}</span>` : ""}${pv.tab === k ? '<span class="pj-underline"></span>' : ""}</button>`).join("");
 }
 
 /* ---------- Work ---------- */
@@ -388,9 +389,14 @@ function projectDraw() {
 
 function pjSetTab(tab) {
 	if (pv.tab === tab) return;
+	const index = (name) => PJ_TABS.findIndex(([key]) => key === name);
+	const dir = index(tab) > index(pv.tab) ? 1 : -1;
+	const before = markerRect($(".pj-underline"));
 	pv.tab = tab;
 	localSet("project.tab", tab);
 	projectDraw();
+	slideMarker(before, $(".pj-underline"));
+	cascade($(`#pj-pane-${tab}`), ".pj-h h2, .k-empty b, .pj-none, .k-row .k-title", dir * 16, 0);
 	if (tab === "done") loadProjectDone();
 	if (tab === "rulings") loadRulings();
 }

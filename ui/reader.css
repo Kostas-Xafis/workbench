@@ -99,6 +99,12 @@
 .rd-q input[type=date] { border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font-size: var(--fs-12); padding: 1px 4px; }
 /* The words before the days sit as far in as the buttons' labels, so a wrapped line starts on the same edge. */
 .rd-later .rd-muted { font-size: var(--fs-13); padding: 4px 8px; }
+@media (prefers-reduced-motion: no-preference) {
+	.rd-later { transform-origin: left top; animation: unfold .24s var(--ease-out); }
+	.rd-choice .rd-k { transition: transform .24s var(--spring); }
+	.rd-choice:is(:hover, :focus-visible) .rd-k { transform: translateY(-2px) rotate(-7deg) scale(1.12); }
+	.rd-choice:active .rd-k { transform: scale(.85); }
+}
 .rd-create { gap: 14px; border-top: 0; }
 .rd-create .rd-muted { font-size: var(--fs-12); }
 
@@ -166,9 +172,10 @@ textarea.rd-val { resize: none; field-sizing: content; line-height: 1.45; }
 /* The sheet: from the right, the board dimmed behind it. */
 dialog.rd-sheet { margin: 0 0 0 auto; padding: 0; width: min(1080px, 94vw); max-width: none; height: 100dvh; max-height: none; border: 0; border-left: 1px solid var(--line);
 	border-radius: 14px 0 0 14px; box-shadow: var(--shadow); overflow: hidden; }
-dialog.rd-sheet[open] { animation: rd-in .16s ease-out; }
+dialog.rd-sheet[open] { animation: rd-in .24s cubic-bezier(.16, .86, .24, 1); }
 dialog.rd-sheet::backdrop { background: rgb(0 0 0 / .28); }
-@keyframes rd-in { from { transform: translateX(28px); } }
+/* Keep this full-height layer opaque while it travels. */
+@keyframes rd-in { from { transform: translateX(min(32vw, 144px)); } }
 @media (prefers-reduced-motion: reduce) { dialog.rd-sheet[open] { animation: none; } }
 
 /* Leave room around the text in the pane beside the Inbox. */

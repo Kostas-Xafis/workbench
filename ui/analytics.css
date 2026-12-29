@@ -21,6 +21,7 @@
 	--an-0: var(--accent); --an-1: var(--st-running); --an-2: var(--p1); --an-3: var(--decision); --an-4: var(--faint);
 }
 .an-chart rect { opacity: .86; }
+.an-band { transform-box: fill-box; transform-origin: center bottom; }
 .an-chart .prior { fill: none; stroke: var(--ink); stroke-width: 1.75; stroke-dasharray: 4 3; }
 .an-chart .cursor { stroke: var(--ink); }
 .an-chart input { position: absolute; inset: 0 12px auto 44px; margin: 0; width: calc(100% - 56px); height: 85%; opacity: 0; cursor: crosshair; }

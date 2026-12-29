@@ -28,8 +28,10 @@ async function runSearch() {
 	html += hookHtml(hooks.searchResults, data, q);
 	results.innerHTML = (html || `<div class="res-none">Nothing matches “${esc(q)}”.</div>`) +
 		`<div class="res-foot">${on ? `In ${esc(projectName(on))} · elsewhere it searches every project` : "In all projects"} · ↑↓ to move, Enter to open</div>`;
+	const opening = results.hidden;
 	results.hidden = false;
 	select(0);
+	if (opening) cascade(results, ".res .rt", 14, 0, 30);
 }
 function select(n) {
 	const all = [...results.querySelectorAll(".res")];

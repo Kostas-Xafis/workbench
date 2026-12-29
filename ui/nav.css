@@ -10,6 +10,10 @@
 	background: transparent; color: var(--ink); text-decoration: none; font-size: var(--fs-13); text-align: left; }
 .nav-row:hover { background: var(--hover); }
 .nav-row[aria-current="page"] { background: var(--card); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
+#nav { isolation: isolate; }
+.nav-row[aria-current]:has(> .k-marker) { background: transparent; box-shadow: none; }
+.nav-row .k-marker { position: absolute; inset: 0; pointer-events: none; z-index: -1; border-radius: inherit; }
+.nav-row[aria-current] .k-marker { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 .nav-row:focus-visible, .nav-brand:focus-visible, .nav-warn:focus-visible, .tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -2px; }
 .nav-ic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: var(--muted); }
 .nav-ic svg { width: 16px; height: 16px; }
@@ -51,6 +55,27 @@ select.nav-scope { width: 100%; margin: 0 0 var(--sp-1); font-size: var(--fs-12)
 #nav-tools summary { cursor: pointer; list-style: none; }
 #nav-tools summary::-webkit-details-marker { display: none; }
 #nav-tools[open] summary .nav-n { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+	#nav-tools summary::after { transition: transform .16s var(--ease-out); }
+	#nav-tools[open] .nav-list { transform-origin: left top; animation: unfold .24s var(--ease-out); }
+}
+/* One short gesture per hover. The three dots pass the motion along to each other. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+	@keyframes nav-hop { 40% { transform: translateY(-3px); } 75% { transform: translateY(1px); } }
+	@keyframes ring-bell {
+		22% { transform: rotate(20deg); } 46% { transform: rotate(-15deg); }
+		68% { transform: rotate(8deg); } 86% { transform: rotate(-4deg); }
+	}
+	#nav-tools summary:hover circle { animation: nav-hop .32s ease-in-out; }
+	#nav-tools summary:hover circle:nth-child(2) { animation-delay: .065s; }
+	#nav-tools summary:hover circle:nth-child(3) { animation-delay: .13s; }
+	#notify:hover .nav-ic { transform-origin: center top; animation: ring-bell .48s ease-in-out; }
+	#nav [data-nav="inbox"] path:first-child, #vault-btn path, #nav [data-nav="agents"] path,
+	.nav-brand img, #nav-projects .nav-ic { transition: transform .3s var(--spring); }
+	#nav [data-nav="inbox"]:hover path:first-child, #vault-btn:hover path { transform: translateY(-1.5px); }
+	#nav [data-nav="agents"]:hover path { transform: translateX(1.5px); }
+	.nav-brand:hover img, #nav-projects a:hover .nav-ic { transform: rotate(-7deg) scale(1.13); }
+}
 @media (min-width: 1101px) {
 	#nav-tools summary::after { content: ""; height: 6px; width: 6px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 4px; }
 	#nav-tools[open] summary::after { transform: rotate(225deg); }
