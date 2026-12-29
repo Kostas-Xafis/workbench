@@ -229,6 +229,9 @@ static gboolean ed_form(json_object *item) {
     p = ed_page(tabs, "Decisions & reviews");
     GtkWidget *pick = ed_choice(p, "Decision", strfield(item,"pick"), (const char *[]){
         "one","Choose one","many","Choose several",NULL});
+    GtkWidget *approval = ed_choice(p, "Approval", strfield(item,"approval"), (const char *[]){
+        "explicit","Explicit answer","routine","Routine choice · timer allowed",NULL});
+    gtk_widget_set_sensitive(approval,!intfield(board_data,"member"));
     g_autofree char *options = ed_lines(item,"options"), *rec = ed_lines(item,"recommended");
     ed_line(p, "Choices · one per line", "reference");
     GtkWidget *choices = ed_text(p, options, 80);
@@ -249,12 +252,13 @@ static gboolean ed_form(json_object *item) {
         struct {const char *key; GtkWidget *widget;} fields[] = {
             {"project",project},{"title",title},{"body",body},{"kind",kind},{"owner",owner},
             {"area",area},{"branch",branch},{"session",session},{"default_answer",fallback},
-            {"decide_by",due},{"pick",pick},{"for_person",person}
+            {"decide_by",due},{"pick",pick},{"approval",approval},{"for_person",person}
         };
         for (size_t i = 0; i < G_N_ELEMENTS(fields); ++i) {
             const char *key = fields[i].key;
             g_autofree char *v = ed_value(fields[i].widget);
-            if (!strcmp(key,"pick") && strcmp(type,"decision")) continue;
+            if ((!strcmp(key,"pick") || !strcmp(key,"approval")) && strcmp(type,"decision")) continue;
+            if (!strcmp(key,"approval") && intfield(board_data,"member")) continue;
             if (id ? !ed_is(item,key,v) : *v != 0) ed_set(patch,key,v);
         }
         int level = gtk_combo_box_get_active(GTK_COMBO_BOX(priority)) + 1;
@@ -634,6 +638,7 @@ static void ed_render(void) {
     gboolean review = ed_is(i,"kind","review"), notice_item = ed_is(i,"kind","notice");
     gboolean ask = active && person && (review || notice_item || decision);
     gboolean answered = decision && *strfield(i,"answer");
+    gboolean explicit_answer = ask && decision && !ed_is(i,"approval","routine");
     json_object *run = ed_at(ed_runs,0);
     gboolean running = run && !*strfield(run,"ended_at");
     GtkWidget *row = group(ed_box,"actions",GTK_ORIENTATION_HORIZONTAL,6,FALSE);
@@ -655,7 +660,7 @@ static void ed_render(void) {
     if (ask && !decision) ed_menu(menu,"Object…","object");
     if (active) {
         if (person) {
-            ed_menu(menu,"Hand back to agent…","give-back");
+            if (!explicit_answer) ed_menu(menu,"Hand back to agent…","give-back");
             ed_menu(menu,"Defer…","later");
             if (*strfield(i,"deferred_until")) ed_menu(menu,"Bring back now","now");
         }
@@ -666,7 +671,7 @@ static void ed_render(void) {
         if (!ed_is(i,"status","todo")) ed_menu(menu,"Move to to-do","todo");
         if (!ed_is(i,"status","doing")) ed_menu(menu,"Mark in progress","doing");
         if (!ed_is(i,"status","waiting")) ed_menu(menu,"Mark waiting","waiting");
-        if (check || ask || running) ed_menu(menu,"Mark done","done");
+        if (!explicit_answer && (check || ask || running)) ed_menu(menu,"Mark done","done");
         ed_menu(menu,"Drop item…","dropped");
         ed_menu(menu,NULL,NULL);
     }
@@ -686,9 +691,11 @@ static void ed_render(void) {
     }
     gtk_widget_show_all(menu);
     gtk_menu_button_set_popup(GTK_MENU_BUTTON(more),menu);
-    const char *meta[][2] = {{"taken_name","Taken by"},{"branch","Branch"},{"answer","Answer"},
+    if (explicit_answer) ed_line(ed_box,"This decision needs your answer.","reference");
+    const char *meta[][2] = {{"taken_name","Taken by"},{"branch","Branch"},{"answer","Answer"},{"answer_source","Answer source"},
         {"deferred_until","Deferred until"},{"default_answer","Default"},{"decide_by","Deadline"}};
     for (size_t j = 0; j < G_N_ELEMENTS(meta); ++j) {
+        if (explicit_answer && (!strcmp(meta[j][0],"default_answer") || !strcmp(meta[j][0],"decide_by"))) continue;
         const char *v = strfield(i,meta[j][0]);
         if (*v) {
             g_autofree char *s = g_strdup_printf("%s · %s",meta[j][1],v);

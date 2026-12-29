@@ -86,6 +86,39 @@ native("queue, goal, decision, undo, failed check with photo and automatic unblo
     } finally { await close(); }
 },12000);
 
+native("explicit decisions reject shortcuts, close once and restore the same dependency on undo",async()=>{
+    const {api,path,close}=await fixture();
+    const db=new Database(path);
+    try {
+        const {id}=await api("items",{project:"notes",title:"Publish to Google Play?",kind:"decision",approval:"routine",
+            options:["Yes","No"],recommended:"Yes",default_answer:"Yes",decide_by:"1h"},"POST",201);
+        const item="items/"+id;
+        expect(await api(item)).toMatchObject({approval:"explicit",decide_by:null,default_answer:""});
+        const task=await api("items",{project:"notes",title:"Prepare the release",status:"waiting"},"POST",201);
+        db.run("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)",[task.id,id]);
+        await api(item+"/answer",{answer:"Yes",shortcut:true},"POST",400);
+        await api(item,{answer:"Yes",answer_source:"human"},"PATCH",400);
+        await api(item,{status:"done"},"PATCH",400);
+        expect((await api("items/"+task.id)).status).toBe("waiting");
+        expect(await api(item+"/answer",{answer:"No"})).toMatchObject({status:"done",answer_source:"human"});
+        await api(item+"/answer",{answer:"Yes"},"POST",400);
+        expect((await api("items/"+task.id)).status).toBe("todo");
+        const requests=()=>db.query("SELECT state,auto FROM resume_requests WHERE item_id=? ORDER BY id").all(task.id);
+        expect(requests()).toEqual([{state:"pending",auto:0}]);
+        expect(await api(item+"/reopen",{})).toMatchObject({answer:"",answer_source:""});
+        expect((await api("items/"+task.id)).waits_on[0].id).toBe(id);
+        expect(requests()).toEqual([{state:"cancelled",auto:0}]);
+        await api(item+"/answer",{answer:"Yes"});
+        db.run("UPDATE items SET status='doing' WHERE id=?",[task.id]);
+        await api(item+"/reopen",{});
+        expect(await api("items/"+task.id)).toMatchObject({needs_review:1,status:"doing",waiting_on:1});
+        await api("items/"+task.id,{status:"done"},"PATCH",400);
+        expect((await api(item+"/answer",{answer:"No"})).status).toBe("done");
+        expect(await api("items/"+task.id)).toMatchObject({needs_review:0,status:"doing",waiting_on:0});
+        expect(requests()).toHaveLength(2);
+    } finally {db.close(); await close();}
+},8000);
+
 native("manual trackers calculate levels and retain distinct readings across updates",async()=>{
     const {api,close}=await fixture();
     try {
@@ -212,7 +245,7 @@ native("check Markdown and run summaries match the shared parser, including nest
 
 import { addItem, addProject, open, updateItem } from "../../../src/db";
 
-native("a removed squash branch settles its contemporaries, with no transfer to later work or another project",async()=>{
+native("a removed branch requires a verified revision for each item",async()=>{
     const home=mkdtempSync(join(tmpdir(),"landing-"));
     const path=join(home,"board.db");
     const db=open(path);
@@ -238,6 +271,8 @@ native("a removed squash branch settles its contemporaries, with no transfer to 
         db.query("UPDATE items SET done_at=datetime('now','+2 hours') WHERE id=?").run(c);
         const {ref}=db.query("SELECT ref FROM items WHERE id=?").get(a) as {ref:string};
         git("commit","--allow-empty","-m","Combined change [wb-"+ref+"]");
+        const revision=Bun.spawnSync(["git","rev-parse","HEAD"],{cwd:home}).stdout.toString().trim();
+        db.query("UPDATE items SET revision=? WHERE id=?").run(revision,b);
         const app=spawn(join(dist!,"local-server"),["--server"],{
             cwd:home,env:{HOME:home,WB_DB:path,WB_PORT:port,LANG:"C.UTF-8",XDG_RUNTIME_DIR:home,PATH:"/usr/bin:/bin",
                 WB_RUNS_SCOPE:"0",WB_HELPER_ASK:"0"},stdio:["pipe","ignore","inherit"],
@@ -247,10 +282,13 @@ native("a removed squash branch settles its contemporaries, with no transfer to 
             const notes=db.query("SELECT item_id FROM notes WHERE author='workbench' AND text LIKE 'Landed: found in main as %' ORDER BY item_id");
             for(let i=0;i<60;i++) {
                 const r=await fetch(origin+"/api/agents").catch(()=>null);
-                if(r) { await r.arrayBuffer(); if(notes.all().length>=2) break; }
+                if(r) { await r.arrayBuffer(); if(notes.all().length) break; }
                 await Bun.sleep(50);
             }
-            expect(notes.all()).toEqual([{item_id:a},{item_id:b}]);
+            expect(notes.all()).toEqual([{item_id:b}]);
+            const v=await (await fetch(origin+"/api/agents")).json() as {finished: {item:{id:number},merged:boolean|null}[]};
+            expect(v.finished.find(f=>f.item.id===a)?.merged).toBeNull();
+            expect(v.finished.find(f=>f.item.id===b)?.merged).toBeTrue();
             expect(notes.all()).not.toContainEqual({item_id:c});
             expect(notes.all()).not.toContainEqual({item_id:d});
         } finally {app.stdin.end(); await exited;}
@@ -267,7 +305,7 @@ native("multi-select semicolons, deadline wording, review approval and notice ob
         const project="notes";
         const title="Choose whether to use the new navigation";
         const options=["Home and End jump; double-click selects a word","No","Third"];
-        const {id}=await api("items",{kind:"decision",pick:"many",title,project,options,
+        const {id}=await api("items",{kind:"decision",approval:"routine",pick:"many",title,project,options,
             recommended:["1, 3",options[0]],default_answer:["1","3","1"],decide_by:"2098-09-11 13:15"},"POST",201);
         const item="items/"+id;
         const before=await api(item);
@@ -311,15 +349,16 @@ native("expired multi-select, review and notice defaults on startup match the sh
     try {
         const project="demo";
         addProject(db,{slug:project,name:"Demo",path:home});
-        addItem(db,{project,title:"Choose whether to use the first option",kind:"decision",pick:"many",
+        addItem(db,{project,title:"Choose whether to use the first option",kind:"decision",approval:"routine",pick:"many",
             options:["Yes","Sometimes","No"],default_answer:["1","2"]});
         addItem(db,{project,title:"Review",kind:"review",default_answer:"No objections"});
         addItem(db,{project,title:"Read",kind:"notice"});
         addItem(db,{project,title:"Must wait",kind:"decision"});
+        db.run("UPDATE items SET default_answer='yes' WHERE title='Must wait'");
         db.run("UPDATE items SET decide_by='2020-09-11 13:15:00'");
         const expected=Database.deserialize(db.serialize()) as Db;
         const rows=(database:Db)=>({
-            items:database.query("SELECT owner,status,answer,picks,decide_by FROM items ORDER BY id").all(),
+            items:database.query("SELECT owner,status,answer,answer_source,picks,decide_by FROM items ORDER BY id").all(),
             deadlines:database.query("SELECT item_id,text FROM notes WHERE text LIKE 'No answer by %' ORDER BY item_id").all(),
             rulings:database.query("SELECT item_id,text,question,from_answer,drafted FROM rulings ORDER BY item_id").all(),
         });

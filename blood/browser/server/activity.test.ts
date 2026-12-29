@@ -85,6 +85,10 @@ native("local job lifecycle, agent approvals, permissions and durable run output
             expect((await api("runs")).allowed).toBeTrue();
             const {run}=await api("runs",201,{item});
             expect(run.item_id).toBe(item);
+            expect(run.provider).toBe("claude");
+            expect(run.computer.length).toBeGreaterThan(0);
+            expect(db.query("SELECT run_id FROM work_attempts WHERE item_id=? AND ended_at IS NULL").get(item)).toEqual({run_id:run.id});
+            await api("items/"+item+"/take",400,{over:true});
             const {permission}=await api("runs/"+run.id+"/permissions",201,{tool_name:"Read",input:{file_path:"sample"}});
             expect(permission.answer).toBe("");
             expect((await api("permissions")).length).toBe(1);
@@ -99,6 +103,8 @@ native("local job lifecycle, agent approvals, permissions and durable run output
             }
             const detail=await api("runs/"+run.id+"/events");
             expect(detail.run.status).toBe("done");
+            expect(detail.run.incomplete).toBe(1);
+            expect(db.query("SELECT run_id FROM work_attempts WHERE item_id=? AND ended_at IS NULL").get(item)).toBeNull();
             expect(detail.run.result).toBe("Synthetic answer");
             expect(detail.permissions[0].answer).toBe("deny");
             expect((await api("runs?item="+item))[0].id).toBe(run.id);
@@ -118,7 +124,9 @@ native("local job lifecycle, agent approvals, permissions and durable run output
             const automatic=await api("runs?item="+next);
             expect(automatic.length).toBe(1);
             expect(automatic[0].status).toBe("done");
+            expect(automatic[0].incomplete).toBe(1);
             expect(automatic[0].started_from).toBe("autopilot");
+            db.run("UPDATE items SET updated_at=datetime('now','+1 minute') WHERE id=?",[next]);
             expect((await api("autopilot"))[0].why).toContain("Nothing");
             await api(pathAuto,200,{on:false},"PUT");
             expect(await api("autopilot")).toEqual([]);
@@ -193,9 +201,13 @@ native("safe choices, atomic handoffs, spending caps, live and queued chat, and 
             await api(path1+"/desktop",400,{});
             expect((await api(path1+"/tell",202,{message:"one"})).queued).toBeTrue();
             await api(path1+"/tell",202,{message:"two"});
+            updateSettings(db,{"agents.kind":"dsh"});
             writeFileSync(join(home,"queued"),"ready");
             await until(async()=> (await api("runs?item="+choice))[0]?.continues===sent.run.id);
             const resumed=(await api("runs?item="+choice))[0];
+            expect(resumed.provider).toBe("claude");
+            expect(resumed.computer).toBe(sent.run.computer);
+            updateSettings(db,{"agents.kind":"claude"});
             expect(resumed.command).toContain("--model sonnet");
             expect(resumed.command).not.toContain("-w ");
             expect(resumed.session).toBe(sent.run.session);
@@ -244,6 +256,40 @@ native("safe choices, atomic handoffs, spending caps, live and queued chat, and 
     }
 },40000);
 
+native("answer and send starts the released task exactly once and undo flags a running task for review",async()=>{
+    const home=mkdtempSync(join(tmpdir(),"board-send-"));
+    const path=join(home,"workbench.db");
+    const mock=join(home,"mock-agent");
+    writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "$WB_TITLE" >> "$HOME/start-log"\nsleep 1\n',{mode:0o700});
+    const db=open(path);
+    addProject(db,{slug:"demo",name:"Demo",path:home});
+    updateSettings(db,{"agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
+    const allowed=[createHash("sha256").update(mock).digest("hex")];
+    writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
+    try {
+        const waiting=addItem(db,{project:"demo",title:"Build the export",status:"waiting"});
+        const question=addItem(db,{project:"demo",title:"Which format?",kind:"decision",options:["PDF","PNG"]});
+        db.run("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)",[waiting,question]);
+        await fixture(home,path,async(api,until)=>{
+            await api("runs",400,{item:question,answer:"PNG",shortcut:true});
+            expect((await api("items/"+question)).answer).toBe("");
+            const sent=await api("runs",201,{item:question,answer:"PNG"});
+            expect(sent.item.id).toBe(question);
+            expect(sent.run.item_id).toBe(waiting);
+            expect((await api("items/"+question)).status).toBe("done");
+            expect(await api("runs?item="+question)).toHaveLength(0);
+            expect(db.query("SELECT state FROM resume_requests WHERE item_id=?").get(waiting)).toEqual({state:"claimed"});
+            await api("items/"+question+"/reopen",200,{});
+            expect(await api("items/"+waiting)).toMatchObject({needs_review:1,waiting_on:1});
+            expect((await api("items/"+question+"/answer",200,{answer:"PDF"})).status).toBe("done");
+            expect(await api("items/"+waiting)).toMatchObject({needs_review:0,waiting_on:0});
+            await until(async()=> !!(await api("runs/"+sent.run.id)).ended_at);
+            expect(await api("runs?item="+waiting)).toHaveLength(1);
+            expect(await Bun.file(join(home,"start-log")).text()).toBe("Build the export\n");
+        });
+    } finally {db.close(); rmSync(home,{recursive:true,force:true});}
+},15000);
+
 native("autopilot consent stays with the approved board and unblocked work is sent once",async()=>{
     const home=mkdtempSync(join(tmpdir(),"board-automatic-"));
     const path=join(home,"workbench.db");
@@ -267,16 +313,23 @@ native("autopilot consent stays with the approved board and unblocked work is se
             await until(async()=> !!(await api("runs?item="+automatic))[0]?.ended_at);
             expect((await api("runs?item="+automatic))[0]?.started_from).toBe("autopilot");
             await api("projects/demo/autopilot",200,{on:false},"PUT");
-            const waiting=addItem(db,{project:"demo",title:"Unblocked"});
-            const changed=addItem(db,{project:"demo",title:"Needs approval"});
+            const waiting=addItem(db,{project:"demo",title:"Unblocked",status:"waiting"});
+            const changed=addItem(db,{project:"demo",title:"Needs approval",status:"waiting"});
+            const noteOnly=addItem(db,{project:"demo",title:"A note is not a request"});
+            const question=addItem(db,{project:"demo",title:"Choose a colour",kind:"decision",options:["Red","Blue"]});
             db.run("UPDATE items SET member_touched='member' WHERE id=?",[changed]);
+            db.run("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Unblocked: test')",[noteOnly]);
             for(const id of [waiting,changed])
-                db.run("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Unblocked: test')",[id]);
+                db.run("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)",[id,question]);
+            expect((await api("items/"+question+"/answer",200,{answer:"Blue"})).status).toBe("done");
             await until(async()=> !!(await api("runs?item="+waiting))[0]?.ended_at);
             const runs=await api("runs?item="+waiting);
             expect(runs).toHaveLength(1);
             expect(runs[0]?.started_from).toBe("unblocked");
             expect(await api("runs?item="+changed)).toHaveLength(0);
+            expect(await api("runs?item="+question)).toHaveLength(0);
+            expect(await api("runs?item="+noteOnly)).toHaveLength(0);
+            expect(db.query("SELECT state,auto FROM resume_requests WHERE item_id=?").get(waiting)).toEqual({state:"claimed",auto:1});
             expect(await Bun.file(join(home,"start-log")).text()).toBe("Autopilot after restart\nUnblocked\n");
         });
     } finally {
@@ -284,3 +337,34 @@ native("autopilot consent stays with the approved board and unblocked work is se
         rmSync(home,{recursive:true,force:true});
     }
 },30000);
+
+native("quiet assignments, live runs, interrupted work and blockers stay distinct",async()=>{
+    const home=mkdtempSync(join(tmpdir(),"board-quiet-"));
+    const path=join(home,"workbench.db");
+    const db=open(path);
+    try {
+        addProject(db,{slug:"demo",name:"Demo",path:home});
+        const item=(title:string,status:"doing"|"waiting"|"todo"="doing")=>addItem(db,{project:"demo",title,status,owner:"agent"});
+        for (const age of ["-1 minute","-6 minutes","-23 hours","-25 hours"]) {
+            const id=item(age);
+            db.query("UPDATE items SET updated_at=datetime('now',?), alive_at=datetime('now',?) WHERE id=?").run(age,age,id);
+            db.query("UPDATE notes SET at=datetime('now',?) WHERE item_id=?").run(age,id);
+        }
+        const blocked=item("Blocked","waiting"), ask=addItem(db,{project:"demo",title:"Try the update",kind:"check",owner:"kostas"});
+        db.query("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)").run(blocked,ask);
+        item("Waiting","waiting");
+        const unfinished=item("Unfinished","todo");
+        db.query("INSERT INTO runs (item_id,project,status,ended_at,incomplete) VALUES (?,'demo','done',datetime('now'),1)").run(unfinished);
+        await fixture(home,path,async(api)=>{
+            const data=await api("agents");
+            expect(data.counts).toMatchObject({running:1,quiet:2,stuck:2,waits_on_you:1,blocked:1});
+            expect(data.running[0].item.title).toBe("-1 minute");
+            expect(data.quiet.map((x:any)=>x.item.title).sort()).toEqual(["-23 hours","-6 minutes"]);
+            expect(data.stuck.map((x:any)=>x.reason).sort()).toEqual(["incomplete","no-sign-of-life"]);
+            expect(data.waits_on_you[0].blocker.id).toBe(ask);
+        });
+    } finally {
+        db.close();
+        rmSync(home,{recursive:true,force:true});
+    }
+});

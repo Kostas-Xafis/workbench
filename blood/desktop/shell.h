@@ -158,7 +158,7 @@ static void shell_board(json_object *board) {
     int first = 0, count = 0;
     for (size_t i = 0; i < json_object_array_length(items); i++) {
         json_object *row = json_object_array_get_idx(items, i);
-        if (!intfield(row,"mine")) continue;
+        if (!intfield(row,"mine") || ed_is(row,"kind","notice")) continue;
         int id = intfield(row, "id");
         g_hash_table_add(current, GINT_TO_POINTER(id));
         if (shell.inbox && !g_hash_table_contains(shell.inbox, GINT_TO_POINTER(id))) {

@@ -5,8 +5,11 @@
 #include "schema.inc"
 #include <string.h>
 
+static gboolean migrate_decisions;
 int data_open(void) {
     board.db=storage_begin();
+    migrate_decisions=board.db && sqlite3_table_column_metadata(board.db,"main","items","answer_source",
+        NULL,NULL,NULL,NULL,NULL)!=SQLITE_OK;
     return board.db!=NULL;
 }
 
@@ -24,7 +27,12 @@ int data_upgrade(int index) {
     const char *table=migrations[index].table;
     if (*table && sqlite3_table_column_metadata(board.db,"main",table,migrations[index].column,
                 NULL,NULL,NULL,NULL,NULL)==SQLITE_OK) return 1;
-    return db_control(migrations[index].sql);
+    if (!db_control(migrations[index].sql)) return 0;
+    if (!strcmp(table,"items") && !strcmp(migrations[index].column,"approval") &&
+        sqlite3_table_column_metadata(board.db,"main",table,"decide_by",NULL,NULL,NULL,NULL,NULL)==SQLITE_OK)
+        return db_control("UPDATE items SET decide_by=NULL WHERE kind='decision' AND owner='kostas' "
+            "AND status IN ('todo','doing','waiting') AND answer=''");
+    return 1;
 }
 
 // The refs of boards created before short identifiers were introduced,
@@ -109,6 +117,8 @@ static void draft(sqlite3_context *ctx,int n,sqlite3_value **args) {
 
 int data_legacy(void) {
     if (!fill_refs() || !migrate_org()) return 0;
+    if (migrate_decisions) for (size_t n=0;n<G_N_ELEMENTS(legacy_decisions);n++)
+        if (!db_control(legacy_decisions[n])) return 0;
     if (sqlite3_create_function(board.db,"draft_text",2,SQLITE_UTF8|SQLITE_DIRECTONLY,
                                 NULL,draft,NULL,NULL)!=SQLITE_OK) {
         db_fail("Cannot register the ruling migration.");
@@ -118,6 +128,7 @@ int data_legacy(void) {
         "WITH missing AS (SELECT i.*, COALESCE((SELECT at FROM notes WHERE item_id=i.id"
         " AND (text LIKE 'answer: %' OR text LIKE '% · answer: %') ORDER BY at DESC,id DESC LIMIT 1),"
         " i.updated_at) AS answered_at FROM items i WHERE trim(answer)<>'' AND member_touched=''"
+        " AND kind='decision' AND answer_source='human'"
         " AND NOT EXISTS (SELECT 1 FROM rulings r WHERE r.item_id=i.id AND r.origin='answer'))"
         " INSERT INTO rulings(project,text,item_id,item_ref,question,origin,from_answer,drafted,author,created_at,updated_at)"
         " SELECT project,draft_text(title,answer),id,ref,title,'answer',answer,1,'board',answered_at,answered_at FROM missing");

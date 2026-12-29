@@ -3,7 +3,7 @@
 #pragma once
 #define IB_FIELD(item,key) json_object_object_get((item),(key))
 static struct {
-    GtkWidget *view, *column, *project, *team, *tabs[3], *list, *scroll, *reader, *brief;
+    GtkWidget *view, *column, *project, *team, *tabs[4], *list, *scroll, *reader, *brief;
     GtkWidget *aux, *focus, *position, *prev, *next, *accept;
     GtkWidget *fold, *composer;
     GtkWidget *strip, *undo, *reply, *mode, *send, *agent, *swipe_row;
@@ -19,7 +19,8 @@ static struct {
     guint serial, generation, delay, held;
     char *slug;
 } ib;
-static const char *ib_tabs[] = {"Decide","Do","Review"};
+enum { IB_ALL=3 };
+static const char *ib_tabs[] = {"Decide","Do","Review","All"};
 static void ib_layout(void);
 static void ib_strip(void);
 static void ib_cancel_swipe(void);
@@ -53,9 +54,14 @@ static GtkWidget *ib_button(GtkWidget *box,const char *title,const char *name,co
 static int ib_tab(json_object *i) {
     return ed_is(i,"kind","decision") ? 0 : ed_is(i,"kind","review") || ed_is(i,"kind","notice") ? 2 : 1;
 }
-// As on the web board, only Decide and Do contribute to action badges.
 static gboolean ib_needs_action(json_object *i) {
-    return intfield(i,"mine") && ib_tab(i)!=2;
+    return intfield(i,"mine") && !ed_is(i,"kind","notice");
+}
+static gboolean ib_matches(json_object *i) {
+    return ib.tab==IB_ALL || ib_tab(i)==ib.tab;
+}
+static gboolean ib_explicit(json_object *i) {
+    return ed_is(i,"kind","decision") && !ed_is(i,"approval","routine");
 }
 static const char *ib_kind(json_object *i) {
     if (!ib_tab(i)) return ed_is(i,"pick","many") ? "Pick any" : "Decide";
@@ -74,9 +80,9 @@ static int ib_age(json_object *item) {
     return created ? MAX(0,(g_get_real_time()/G_USEC_PER_SEC - g_date_time_to_unix(created))/60) : 0;
 }
 static int ib_group(json_object *i) {
+    if (ed_is(i,"kind","notice")) return 2;
     if (intfield(i,"unblocks")>0) return 0;
-    if (ib.tab==2) return ed_is(i,"kind","notice") ? 2 : 1;
-    if (!ib.tab) return 1;
+    if (ib.tab!=1) return 1;
     if (intfield(i,"priority")!=1 && ib_age(i)>43200) return 4;
     return ed_is(i,"where","phone") ? 1 : ed_is(i,"where","people") ? 3 : 2;
 }
@@ -126,10 +132,10 @@ static gboolean ib_recommended(json_object *i,json_object *option) {
 static gboolean ib_checked(json_object *i,json_object *option) {
     IbDraft *d=ib_draft(intfield(i,"id"),FALSE);
     int tick=d && d->ticks ? GPOINTER_TO_INT(g_hash_table_lookup(d->ticks,json_object_get_string(option))) : 0;
-    return tick ? tick==2 : ib_recommended(i,option);
+    return tick ? tick==2 : ed_is(i,"approval","routine") && ib_recommended(i,option);
 }
 static json_object *ib_default(json_object *i) {
-    if (ib_tab(i)) return NULL;
+    if (ib_tab(i) || !ed_is(i,"approval","routine")) return NULL;
     json_object *options = ed_list(i,"options"), *value = NULL;
     for (size_t n=0; n<ed_count(options); n++) {
         json_object *o = ed_at(options,n);
@@ -156,11 +162,15 @@ static void ib_submit(int id,const char *suffix,json_object *body,gboolean run) 
     request_api("inbox:save",*suffix ? "POST" : "PATCH",run ? "/api/runs" : path,body);
 }
 static void ib_post(int id,const char *suffix,json_object *body) { ib_submit(id,suffix,body,FALSE); }
-static void ib_answer(int id,json_object *answer,gboolean run) {
+static void ib_answer_mode(int id,json_object *answer,gboolean run,gboolean shortcut) {
     if (!answer) return;
     json_object *body = json_object_new_object();
     json_object_object_add(body,"answer",answer);
+    if (shortcut) json_object_object_add(body,"shortcut",json_object_new_boolean(TRUE));
     ib_submit(id,"/answer",body,run);
+}
+static void ib_answer(int id,json_object *answer,gboolean run) {
+    ib_answer_mode(id,answer,run,FALSE);
 }
 static void ib_accept(void) {
     json_object *pending = json_object_new_array();
@@ -182,7 +192,7 @@ static void ib_accept(void) {
         ib.batch=json_object_get(pending);
         ib.batch_at=0;
         json_object *first = ed_at(ib.batch,0);
-        ib_answer(intfield(first,"id"),json_object_get(IB_FIELD(first,"answer")),FALSE);
+        ib_answer_mode(intfield(first,"id"),json_object_get(IB_FIELD(first,"answer")),FALSE,TRUE);
     }
     gtk_widget_destroy(d);
     json_object_put(pending);
@@ -202,13 +212,13 @@ static void ib_tick(GtkToggleButton *button,gpointer unused) {
     if (!d->ticks) d->ticks=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,NULL);
     g_hash_table_replace(d->ticks,g_strdup(name),GINT_TO_POINTER(gtk_toggle_button_get_active(button) ? 2 : 1));
 }
-static void ib_submit_ticks(void) {
+static void ib_submit_ticks(gboolean shortcut) {
     json_object *options=ed_list(ib_current(),"options"), *answer=json_object_new_array();
     for (guint n=0; n<ib.choices->len; n++)
         if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g_ptr_array_index(ib.choices,n))))
             json_object_array_add(answer,json_object_get(ed_at(options,n)));
     json_object_put(options);
-    ib_answer(ib.selected,answer,ib_run());
+    ib_answer_mode(ib.selected,answer,ib_run(),shortcut);
 }
 static void ib_reply_mode(GtkComboBox *w,gpointer unused) {
     const char *mode=gtk_combo_box_get_active_id(w);
@@ -277,10 +287,10 @@ static void ib_composer(GtkWidget *box) {
     GtkWidget *actions=group(reply,"ib-reply-actions",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
     ib.mode=pack(actions,gtk_combo_box_text_new(),FALSE);
     GtkComboBoxText *modes=GTK_COMBO_BOX_TEXT(ib.mode);
-    if (ib.tab==0) gtk_combo_box_text_append(modes,"answer","Your own answer");
+    if (ib_tab(ib_current())==0) gtk_combo_box_text_append(modes,"answer","Your own answer");
     gtk_combo_box_text_append(modes,"notes","Add a note");
-    if (ib.tab==2) gtk_combo_box_text_append(modes,"object","Raise an objection");
-    gtk_combo_box_text_append(modes,"give-back","Give back to agent");
+    if (ib_tab(ib_current())==2) gtk_combo_box_text_append(modes,"object","Raise an objection");
+    if (!ib_explicit(ib_current())) gtk_combo_box_text_append(modes,"give-back","Give back to agent");
     if (!draft || !draft->mode || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(modes),draft->mode))
         gtk_combo_box_set_active(GTK_COMBO_BOX(modes),0);
     ib_label(actions,"Enter to send","ib-caption",1,TRUE);
@@ -314,6 +324,7 @@ static void ib_action(GtkWidget *widget,gpointer key) {
         return;
     }
     if (!ib_current()) return;
+    if (!strcmp(action,"give-back") && ib_explicit(ib_current())) { feedback("Choose an answer first."); return; }
     if (!strcmp(action,"submit")) { ib_reply_send(); return; }
     if (!strcmp(action,"notes") || !strcmp(action,"object") || !strcmp(action,"give-back")) {
         ib_write(action);
@@ -328,7 +339,7 @@ static void ib_action(GtkWidget *widget,gpointer key) {
         g_autofree char *path=g_strdup_printf("/api/items/%d/check",id), *tag=g_strdup_printf("edit:check:%d",id);
         request_api(tag,"GET",path,NULL);
     }
-    else if (!strcmp(action,"ticks")) ib_submit_ticks();
+    else if (!strcmp(action,"ticks")) ib_submit_ticks(FALSE);
     else if (!strcmp(action,"ack")) ib_post(id,"/ack",json_object_new_object());
     else if (!strcmp(action,"done") || !strcmp(action,"dropped")) {
         if (strcmp(action,"dropped") || ed_confirm(window,"Drop this item and release anything waiting on it?","Drop")) {
@@ -412,7 +423,7 @@ static void ib_render_brief(const char *source) {
     const char *hint=ed_is(item,"kind","review") ? "What to review" :
         ed_is(item,"kind","notice") ? "What changed" : ed_is(item,"kind","check") ? "What to test" :
         ed_is(item,"kind","setup") ? "What to do" : NULL;
-    if (ib.tab==0) {
+    if (ib_tab(item)==0) {
         json_object *choices=ed_list(item,"options");
         hint=!ed_count(choices) ? "Give your answer" : ed_is(item,"pick","many") ? "Choose any that apply" : "Choose one";
         json_object_put(choices);
@@ -538,7 +549,7 @@ static void ib_read(void) {
         GtkWidget *empty=group(ib.reader,"ib-empty",GTK_ORIENTATION_VERTICAL,9,TRUE);
         gtk_widget_set_halign(empty,GTK_ALIGN_CENTER);
         gtk_widget_set_valign(empty,GTK_ALIGN_CENTER);
-        const char *titles[]={"Nothing to answer","No errands","Nothing to look at"};
+        const char *titles[]={"Nothing to answer","No errands","Nothing to look at","Nothing waits on you"};
         const char *s=!ib.queue ? "Loading inbox…" : !ed_count(IB_FIELD(ib.queue,"items")) ?
             "Nothing waits on you" : titles[ib.tab];
         ib_label(empty,s,"ib-title",0,FALSE);
@@ -553,7 +564,8 @@ static void ib_read(void) {
     ib_label(box,context,"ib-caption",0,FALSE);
     gtk_label_set_selectable(GTK_LABEL(ib_label(box,strfield(i,"title"),"ib-title",0,FALSE)),TRUE);
     const char *due=strfield(i,"decide_by"), *def=strfield(i,"default_answer");
-    if (*due && (*def || ed_is(i,"kind","notice"))) {
+    if (ib_explicit(i)) ib_label(box,"Choose an answer to continue. No automatic default.","ib-caption",0,FALSE);
+    else if (*due && (*def || ed_is(i,"kind","notice"))) {
         g_autofree char *lead=g_strdup_printf("%s%s   ·   %.10s",*def ? "Goes ahead with " : "Closes as seen",def,due);
         ib_label(box,lead,"ib-caption",0,FALSE);
     }
@@ -565,12 +577,12 @@ static void ib_read(void) {
     ib_button(tools,"Add image","ib-link","attach");
     ib_button(tools,"Add note","ib-link","notes");
     ib_button(tools,"Open item","ib-link","open");
-    if (ib.tab!=1 && !intfield(board_data,"member")) {
-        ib.agent=pack(box,gtk_check_button_new_with_label(ib.tab ?
+    if (ib_tab(i)!=1 && !intfield(board_data,"member")) {
+        ib.agent=pack(box,gtk_check_button_new_with_label(ib_tab(i) ?
             "Start an agent with my objection" : "Start an agent with my answer"),FALSE);
         gtk_widget_set_name(ib.agent,"ib-agent");
     }
-    if (ib.tab==0) {
+    if (ib_tab(i)==0) {
         json_object *options=ed_list(i,"options");
         gboolean many=ed_count(options) && ed_is(i,"pick","many");
         if (ed_count(options)) ib_label(box,many ? "PICK ANY" : "YOUR ANSWER","ib-eyebrow",0,FALSE);
@@ -599,7 +611,7 @@ static void ib_read(void) {
         if (many) ib_button(box,"Submit selection","primary","ticks");
     } else {
         GtkWidget *actions=group(box,"ib-actions",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
-        if (ib.tab==2) {
+        if (ib_tab(i)==2) {
             ib_button(actions,ed_is(i,"kind","notice") ? "Got it" : "No objections","primary","ack");
             ib_button(actions,"Object…","ib-tool","object");
         } else {
@@ -610,7 +622,7 @@ static void ib_read(void) {
     }
     GtkWidget *line=group(box,"ib-tools",GTK_ORIENTATION_HORIZONTAL,8,FALSE);
     ib_button(line,"Later…","ib-link","defer");
-    ib_button(line,"Give back…","ib-link","give-back");
+    if (!ib_explicit(i)) ib_button(line,"Give back…","ib-link","give-back");
     ib_button(line,"Drop…","ib-link","dropped");
     ib_composer(box);
     ib.aux=group(box,"ib-history",GTK_ORIENTATION_VERTICAL,6,FALSE);
@@ -692,7 +704,7 @@ static void ib_drag_move(GtkGestureDrag *drag,double dx,double dy,gpointer unuse
     json_object *answer=dx>0 ? ib_default(item) : NULL;
     gboolean ack=ib_tab(item)==2;
     const char *what=dx<0 ? "Later · tomorrow" : answer ? json_object_get_string(answer) :
-        ack ? (ed_is(item,"kind","notice") ? "Got it" : "No objections") : "Nothing recommended";
+        ack ? (ed_is(item,"kind","notice") ? "Got it" : "No objections") : ib_explicit(item) ? "Open to answer" : "Nothing recommended";
     gboolean ready=(dx<0 || ack || answer) && ABS(dx)>90 && ABS(dx)>ABS(dy)*1.5;
     GtkStack *stack=GTK_STACK(gtk_bin_get_child(GTK_BIN(ib.swipe_row)));
     GtkLabel *hint=GTK_LABEL(gtk_stack_get_child_by_name(stack,"hint"));
@@ -713,7 +725,7 @@ static void ib_drag_end(GtkGestureDrag *drag,double dx,double dy,gpointer unused
         ed_set(body,"until","tomorrow");
         ib_post(id,"/defer",body);
     } else if (ib_tab(item)==2) ib_post(id,"/ack",json_object_new_object());
-    else ib_answer(id,ib_default(item),FALSE);
+    else ib_answer_mode(id,ib_default(item),FALSE,TRUE);
 }
 static void ib_row_click(GtkWidget *button,gpointer at) { ib_select(GPOINTER_TO_INT(at)); }
 static void ib_row(json_object *i) {
@@ -739,11 +751,11 @@ static void ib_row(json_object *i) {
     if (ib.all && *strfield(i,"for_name")) g_string_append_printf(meta," · for %s",strfield(i,"for_name"));
     if (intfield(i,"unblocks")) g_string_append_printf(meta," · unblocks %d",intfield(i,"unblocks"));
     if (intfield(i,"minutes")) g_string_append_printf(meta," · %d min",intfield(i,"minutes"));
-    if (!ib.tab) {
+    if (!ib_tab(i)) {
         g_autofree char *rec=ed_lines(i,"recommended");
         if (*rec) g_string_append_printf(meta," · recommends %s",rec);
     }
-    if (*strfield(i,"decide_by")) g_string_append_printf(meta," · due %.10s",strfield(i,"decide_by"));
+    if (!ib_explicit(i) && *strfield(i,"decide_by")) g_string_append_printf(meta," · due %.10s",strfield(i,"decide_by"));
     ib_label(row,meta->str,"ib-meta",2,FALSE);
     gtk_widget_set_tooltip_text(b,strfield(i,"title"));
     g_string_free(meta,TRUE);
@@ -768,28 +780,28 @@ static void ib_layout(void) {
     g_ptr_array_set_size(ib.shown,0);
     g_ptr_array_set_size(ib.buttons,0);
     json_object *items=IB_FIELD(ib.queue,"items"), *later=IB_FIELD(ib.queue,"deferred");
-    int counts[3]={0}, groups[5]={0}, recommended=0, deferred=0;
+    int counts[4]={0}, groups[5]={0}, recommended=0, deferred=0;
     for (size_t n=0; n<ed_count(items); n++) {
         json_object *i=ed_at(items,n);
-        if (ib_in_project(i)) counts[ib_tab(i)]++;
+        if (ib_in_project(i) && !ed_is(i,"kind","notice")) {
+            counts[ib_tab(i)]++;
+            counts[IB_ALL]++;
+        }
     }
-    if (!ib.initial && ib.queue && ed_count(items)) {
-        if (!counts[ib.tab]) ib.tab=counts[1] ? 1 : counts[2] ? 2 : 0;
-        ib.initial=TRUE;
-    }
+    if (!ib.initial) { ib.tab=IB_ALL; ib.initial=TRUE; }
     for (size_t n=0; n<ed_count(items); n++) {
         json_object *i=ed_at(items,n);
-        if (ib_tab(i)!=ib.tab || !ib_in_project(i)) continue;
+        if (!ib_matches(i) || !ib_in_project(i)) continue;
         groups[ib_group(i)]++;
         json_object *rec=ib_default(i);
         if (rec) { recommended++; json_object_put(rec); }
     }
-    for (int n=0; n<3; n++) {
+    for (int n=0; n<4; n++) {
         g_autofree char *text=g_strdup_printf("%s  %d",ib_tabs[n],counts[n]);
         gtk_button_set_label(GTK_BUTTON(ib.tabs[n]),text);
         gtk_widget_set_name(ib.tabs[n],n==ib.tab ? "ib-on" : "ib-tab");
     }
-    const char *heads[]={"Holds up agents",ib.tab==1 ? "On your phone" : !ib.tab ? "Decide" : "Reviews",
+    const char *heads[]={"Unblocks work",ib.tab==IB_ALL ? "Other actions" : ib.tab==1 ? "On your phone" : !ib.tab ? "Decide" : "Reviews",
         ib.tab==1 ? "At the computer" : "Notices · just so you know","With someone else","Waiting over a month"};
     for (int k=0; k<5; k++) {
         if (!groups[k] || (ib.sweep && k!=4)) continue;
@@ -800,19 +812,19 @@ static void ib_layout(void) {
             g_signal_connect(b,"clicked",G_CALLBACK(ib_fold),GINT_TO_POINTER(k));
             if (k==4) ib_button(heading,"Go through","ib-link","sweep");
             if (ib.folded[k] && !ib.focus_mode) continue;
-        } else if (k==0 || groups[k]!=counts[ib.tab]) {
+        } else if (k==0 || k==2 || groups[k]!=counts[ib.tab]) {
             g_autofree char *s=g_utf8_strup(heads[k],-1);
             ib_label(ib.list,s,"ib-heading",1,FALSE);
         }
         for (size_t n=0; n<ed_count(items); n++) {
             json_object *i=ed_at(items,n);
-            if (ib_tab(i)==ib.tab && ib_in_project(i) && ib_group(i)==k) ib_row(i);
+            if (ib_matches(i) && ib_in_project(i) && ib_group(i)==k) ib_row(i);
         }
     }
     const char *date="";
     for (size_t n=0; n<ed_count(later); n++) {
         json_object *d=ed_at(later,n);
-        if (ib_tab(d)!=ib.tab || !ib_in_project(d)) continue;
+        if (!ib_matches(d) || !ib_in_project(d) || ed_is(d,"kind","notice")) continue;
         if (!deferred++) date=strfield(d,"until");
     }
     if (deferred) {
@@ -821,7 +833,7 @@ static void ib_layout(void) {
     }
     g_autofree char *accept=g_strdup_printf("Accept %d recommendations",recommended);
     gtk_button_set_label(GTK_BUTTON(ib.accept),accept);
-    gtk_widget_set_visible(ib.accept,recommended>1);
+    gtk_widget_set_visible(ib.accept,ib.tab==0 && recommended>1);
     gtk_button_set_label(GTK_BUTTON(ib.focus),ib.focus_mode ? "Show list" : "One at a time");
     gtk_widget_set_visible(ib.column,!ib.focus_mode);
     gtk_widget_show_all(ib.list);
@@ -833,7 +845,6 @@ static void ib_layout(void) {
 }
 static void ib_choose_tab(GtkWidget *w,gpointer value) {
     ib.tab=GPOINTER_TO_INT(value);
-    if (shell.prefs) g_key_file_set_integer(shell.prefs,"Inbox","tab",ib.tab);
     ib.sweep=FALSE;
     ib.initial=TRUE;
     ib.at=0;
@@ -854,7 +865,7 @@ static void ib_filters(void) {
     json_object *items=IB_FIELD(ib.queue,"items"), *projects=IB_FIELD(board_data,"projects");
     int total=0;
     for (size_t n=0; n<ed_count(items); n++)
-        if (nav_in_group(strfield(ed_at(items,n),"project"))) total++;
+        if (nav_in_group(strfield(ed_at(items,n),"project")) && !ed_is(ed_at(items,n),"kind","notice")) total++;
     g_autofree char *all=g_strdup_printf("All projects  (%d)",total);
     gtk_combo_box_text_append(c,"",all);
     for (size_t n=0; n<ed_count(projects); n++) {
@@ -862,8 +873,12 @@ static void ib_filters(void) {
         const char *slug=strfield(p,"slug");
         if (!nav_in_group(slug) && g_strcmp0(ib.slug,slug)) continue;
         int count=0;
-        for (size_t j=0; j<ed_count(items); j++) if (ed_is(ed_at(items,j),"project",slug)) count++;
-        if (!count && g_strcmp0(ib.slug,slug)) continue;
+        gboolean present=FALSE;
+        for (size_t j=0; j<ed_count(items); j++) if (ed_is(ed_at(items,j),"project",slug)) {
+            present=TRUE;
+            if (!ed_is(ed_at(items,j),"kind","notice")) count++;
+        }
+        if (!present && g_strcmp0(ib.slug,slug)) continue;
         g_autofree char *name=g_strdup_printf("%s  (%d)",strfield(p,"name"),count);
         gtk_combo_box_text_append(c,slug,name);
     }
@@ -958,7 +973,7 @@ static void inbox_view_reply(const char *tag,gboolean ok,json_object *data,const
         ib.submitted=FALSE;
         if (ok && ib.batch && ++ib.batch_at<(int)ed_count(ib.batch)) {
             json_object *next=ed_at(ib.batch,ib.batch_at);
-            ib_answer(intfield(next,"id"),json_object_get(IB_FIELD(next,"answer")),FALSE);
+            ib_answer_mode(intfield(next,"id"),json_object_get(IB_FIELD(next,"answer")),FALSE,TRUE);
             return;
         }
         json_object_put(ib.batch);
@@ -1056,6 +1071,7 @@ static gboolean inbox_view_key(GdkEventKey *k) {
         case GDK_KEY_q: case GDK_KEY_f: ib_action(NULL,"focus"); return TRUE;
     }
     if (!ib_current()) return FALSE;
+    int tab=ib_tab(ib_current());
     // Holding Enter or a choice number must never settle the next item.
     if (code==GDK_KEY_Return || code==GDK_KEY_m || code==GDK_KEY_a || (code>=GDK_KEY_1 && code<=GDK_KEY_9)) {
         if (ib.held==code) return TRUE;
@@ -1069,9 +1085,9 @@ static gboolean inbox_view_key(GdkEventKey *k) {
         case GDK_KEY_b:
             if (ib.fold) gtk_expander_set_expanded(GTK_EXPANDER(ib.fold),!gtk_expander_get_expanded(GTK_EXPANDER(ib.fold)));
             break;
-        case GDK_KEY_o: ib_write(!ib.tab ? "answer" : ib.tab==2 ? "object" : "notes"); break;
-        case GDK_KEY_a: if (ib.tab==2) ib_action(NULL,"ack"); break;
-        case GDK_KEY_m: if (ib.tab==1) ib_action(NULL,"done"); break;
+        case GDK_KEY_o: ib_write(!tab ? "answer" : tab==2 ? "object" : "notes"); break;
+        case GDK_KEY_a: if (tab==2) ib_action(NULL,"ack"); break;
+        case GDK_KEY_m: if (tab==1) ib_action(NULL,"done"); break;
         case GDK_KEY_e: ib_action(NULL,"edit"); break;
         case GDK_KEY_x: ib_action(NULL,"dropped"); break;
         case GDK_KEY_d: ib_action(NULL,"defer"); break;
@@ -1081,11 +1097,11 @@ static gboolean inbox_view_key(GdkEventKey *k) {
             if (GTK_IS_EXPANDER(f) || (GTK_IS_BUTTON(f) && !gtk_widget_is_ancestor(f,ib.list))) return FALSE;
             IbDraft *draft=ib_draft(ib.selected,FALSE);
             if (draft && draft->text && *draft->text) ib_write(NULL);
-            else if (ib.tab==2) ib_action(NULL,"ack");
-            else if (!ib.tab && ib.choices->len && ed_is(ib_current(),"pick","many")) ib_submit_ticks();
-            else if (!ib.tab) {
+            else if (tab==2) ib_action(NULL,"ack");
+            else if (!tab && !ib_explicit(ib_current()) && ib.choices->len && ed_is(ib_current(),"pick","many")) ib_submit_ticks(TRUE);
+            else if (!tab) {
                 json_object *answer=ib_default(ib_current());
-                if (answer) ib_answer(ib.selected,answer,ib_run());
+                if (answer) ib_answer_mode(ib.selected,answer,ib_run(),TRUE);
                 else feedback("Choose an option or press O to write an answer.");
             }
             else ib_action(NULL,"open");
@@ -1104,8 +1120,6 @@ static GtkWidget *inbox_view_new(void) {
     ib.folded[4]=TRUE;
     g_signal_connect(window,"key-release-event",G_CALLBACK(ib_key_up),NULL);
     if (shell.prefs) {
-        int tab=g_key_file_get_integer(shell.prefs,"Inbox","tab",NULL);
-        if (tab>=0 && tab<3) ib.tab=tab;
         for (int n=1;n<5;n++) {
             g_autofree char *key=g_strdup_printf("group%d",n);
             if (g_key_file_has_key(shell.prefs,"Inbox",key,NULL))
@@ -1133,7 +1147,8 @@ static GtkWidget *inbox_view_new(void) {
     g_signal_connect(ib.project,"changed",G_CALLBACK(ib_filter),NULL);
     g_signal_connect(ib.team,"changed",G_CALLBACK(ib_filter),NULL);
     GtkWidget *tabs=group(ib.column,"ib-tabs",GTK_ORIENTATION_HORIZONTAL,5,FALSE);
-    for (int n=0; n<3; n++) {
+    for (int pos=0; pos<4; pos++) {
+        int n=(pos+IB_ALL)%4;
         ib.tabs[n]=ib_button(tabs,ib_tabs[n],"ib-tab",NULL);
         g_signal_connect(ib.tabs[n],"clicked",G_CALLBACK(ib_choose_tab),GINT_TO_POINTER(n));
     }

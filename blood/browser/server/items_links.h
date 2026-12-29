@@ -48,7 +48,11 @@ static void mcp_fields(const char *id) {
                     g_string_append_printf(removed,"%swb-%s",removed->len?", ":"No longer waits on ",s(row,"ref"));
                 }
             } else if(k==1) wait_for(id,target);
-            else { wait_for(target,id); if(!req.failed) waits_note(target); }
+            else {
+                g_autoptr(Json) w=one_sql("SELECT * FROM items WHERE id=?",target);
+                if(!w || !guard_agent(w,"waiting",FALSE)) return;
+                wait_for(target,id); if(!req.failed) waits_note(target);
+            }
         }
         if(removed->len) note(id,req.author,removed->str);
         if(k==1 && LEN(list) && !req.failed) waits_note(id);

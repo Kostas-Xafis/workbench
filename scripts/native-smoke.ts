@@ -74,18 +74,21 @@ try {
 	// unrelated item or its runs. Exercise one decision and a page round trip.
 	const queue = await until("inbox", () => messages.find(m => m.path === "/api/queue"));
 	assert.equal(messages.some(m => m.path === "/api/items/1"), false);
-	const ask = { ...first, kind: "decision", owner: "tester", options: ["Morning", "Evening"], pick: "one" };
+	const ask = { ...first, kind: "decision", owner: "tester", options: ["Morning", "Evening"], recommended: ["Morning"], pick: "one" };
 	send({ type: "reply", tag: queue.tag, ok: true, data: { items: [ask] } });
 	const details = await until("inbox selection", () => messages.find(m => m.path === "/api/items/1"));
 	send({ type: "reply", tag: details.tag, ok: true, data: ask });
 	await Bun.sleep(200);
+	x("key", "Return");
+	await Bun.sleep(100);
+	assert.equal(messages.some(m => m.method === "POST"), false);
 	x("key", "2");
 	const answer = await until("inbox answer", () => messages.find(m => m.path === "/api/items/1/answer"));
 	assert.deepEqual(answer.body, { answer: "Evening" });
 	messages.length = 0;
 	send({ type: "reply", tag: answer.tag, ok: true, data: {} });
 	const decisions = Array.from({ length: 10 }, (_, n) => ({
-		...ask, id: n + 2, title: "Time " + n, options: ["Pick " + (n + 2), "Other"], recommended: ["Pick " + (n + 2)],
+		...ask, approval: "routine", id: n + 2, title: "Time " + n, options: ["Pick " + (n + 2), "Other"], recommended: ["Pick " + (n + 2)],
 	}));
 	await inbox(decisions);
 	// The draft must survive both a live change and a rejected submission.
@@ -111,7 +114,7 @@ try {
 	const swipe = await until("swipe recommendation", () => messages.find(m => m.method === "POST"));
 	const id = /^\/api\/items\/(\d+)\/answer$/.exec(String(swipe.path))?.[1];
 	assert.ok(id && Number(id) > decisions[0]!.id);
-	assert.deepEqual(swipe.body, { answer: "Pick " + id });
+	assert.deepEqual(swipe.body, { answer: "Pick " + id, shortcut: true });
 	messages.length = 0;
 	send({ type: "reply", tag: swipe.tag, ok: true, data: {} });
 	await inbox(decisions.filter(d => d.id !== Number(id)));

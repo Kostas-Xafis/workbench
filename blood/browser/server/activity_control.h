@@ -77,13 +77,12 @@ static void activity_control(int action) {
                 FAIL("Could not record stop.");
             g_autoptr(GError) error=NULL;
             g_autoptr(Json) stopped=agent_job("stop",r,&error);
-            if (!stopped) {
-                run_sql("UPDATE runs SET status='running',moved=0 WHERE id=? AND ended_at IS NULL",id);
-                BAD("Could not stop the run.");
-            }
+            if (!stopped) BAD("Stop was requested. Wait for confirmation before retrying.");
         }
-        return respond(200,run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE));
+        Json *updated=run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE);
+        return respond(GET(updated,"ended_at")?200:202,updated);
     }
+    if (!ended && EQ(field(r,"status"),"stopped")) BAD("Stop was requested. Wait for the run to end.");
     g_autofree char *msg=g_strdup(str(board.body,"message"));
     if (!*g_strstrip(msg) || g_utf8_strlen(msg,-1)>20000) BAD("Send a message of 1–20,000 characters.");
     if (action==5 && !ended) return tell_running(r,msg);

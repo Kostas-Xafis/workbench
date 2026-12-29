@@ -2,7 +2,6 @@
 // A matcher lives for just one request so external writes and changes in
 // member scope never require invalidating a process-wide text cache.
 #include <math.h>
-#include "items.inc"
 
 typedef struct {
     GHashTable *stop,*frequency,*titles;

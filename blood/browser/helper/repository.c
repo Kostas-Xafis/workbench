@@ -67,8 +67,8 @@ static Json *branches(const char *dir,const char *base,const char *list,const ch
         char *count=date?strchr(date,'\t'):NULL;
         if (count) *count++=0;
         const char *name=*line+strlen(prefix);
-        if (!base) { PUSH(out,STR(name)); continue; }
         if (!strcmp(*line,REMOTE "HEAD")) continue;
+        if (!base) { PUSH(out,STR(name)); continue; }
         Json *b=OBJ();
         SET(b,"name",STR(name));
         if (date && !strcmp(prefix,LOCAL)) SET(b,"date",STR(date));
@@ -96,7 +96,7 @@ static Json *repo_state(const char *dir,const char *slug) {
     g_autofree char *counts_fmt=g_strconcat(fmt,"%09%(ahead-behind:",base,")",NULL);
     g_autofree char *open=strchr(base,')')?NULL:git(dir,"branch","-a","--no-merged",base,counts_fmt);
     if (!open) open=git(dir,"branch","-a","--no-merged",base,fmt);
-    g_autofree char *all=git(dir,"branch","-a","--format=%(refname)");
+    g_autofree char *all=git(dir,"branch","-a","--format=%(refname)%09%(objectname)");
     g_autofree char *work=git(dir,"worktree","list","--porcelain");
     g_autofree char *last=git(dir,"log","-1","--format=%h %cr · %s");
     gboolean ok=head && status && open && all && work && last;
@@ -108,6 +108,16 @@ static Json *repo_state(const char *dir,const char *slug) {
         if (counts) sscanf(counts,"%d%d",&behind,&ahead);
         SET(o,"base",STR(base)); SET(o,"branches",branches(dir,NULL,all,LOCAL));
         SET(o,"remoteBranches",branches(dir,NULL,all,REMOTE));
+        Json *tips=OBJ();
+        LINES(all,r) {
+            char *hash=strchr(*r,'\t');
+            if(!hash) continue;
+            *hash++=0;
+            if(g_str_has_prefix(*r,LOCAL)) SET(tips,*r+strlen(LOCAL),STR(hash));
+            else if(g_str_has_prefix(*r,REMOTE) && strcmp(*r,REMOTE "HEAD") && !GET(tips,*r+strlen(REMOTE)))
+                SET(tips,*r+strlen(REMOTE),STR(hash));
+        }
+        SET(o,"tips",tips);
         SET(o,"remoteUnmerged",branches(dir,base,open,REMOTE));
         if (*head && strcmp(head,base)) {
             g_autofree char *other=git(dir,"branch","--no-merged","HEAD","--format=%(refname)");
@@ -259,16 +269,14 @@ static gboolean named_commits(const char *dir,const char *target,Json *want,Json
 }
 
 static Json *landing(const char *dir,Json *p) {
-    Json *o=OBJ(), *want=GET(p,"want"), *own=GET(p,"own");
+    Json *o=OBJ(), *want=GET(p,"want");
     g_autoptr(Json) items=ARR(),found=OBJ(),named=OBJ(),stats=OBJ(),checked=OBJ(),merged=OBJ();
     g_autoptr(Json) refs=ref_map(dir);
     g_autofree char *base=default_branch(dir);
-    g_autofree char *head=git(dir,"branch","--show-current");
-    const char *targets[]={base,head && *head && *head!='-' && strcmp(head,base)?head:NULL,NULL};
-    EACH(own,i) if (!g_strcmp0(targets[1],text(AT(own,i)))) targets[1]=NULL;
+    g_autofree char *base_tip=git(dir,"rev-parse","--verify",base);
     SET(o,"project",STR(str(p,"slug")));
-    if (!refs) goto failed;
-    for (int n=0;targets[n];n++) if (!named_commits(dir,targets[n],want,found)) goto failed;
+    if (!refs || !base_tip || !named_commits(dir,base,want,found)) goto failed;
+    SET(o,"baseTip",STR(base_tip));
     EACH(want,i) {
         Json *w=AT(want,i);
         g_autofree char *id=g_ascii_strdown(str(w,"ref"),-1);
@@ -284,26 +292,41 @@ static Json *landing(const char *dir,Json *p) {
         PUSH(items,f);
         Json *hit=GET(found,id);
         SET(f,"landed",NULL);
-        if (!*ref) { SET(f,"landed",REF(hit)); continue; }
+        g_autofree char *revision=g_ascii_strdown(str(w,"revision"),-1);
+        gboolean valid=g_regex_match_simple("^[0-9a-f]{7,64}\\z",revision,0,0);
+        if (!*ref) {
+            if (!valid) continue;
+            g_autofree char *ancestor=git(dir,"merge-base","--is-ancestor",revision,base_tip);
+            if (!ancestor) continue;
+            g_autofree char *log=git(dir,"log","-1","--format=%h%x1f%s%x1f%ct",revision);
+            if (!log || !*log) continue;
+            SET(f,"landed",commit_info(log,base));
+            SET(f,"verifiedRevision",STR(revision));
+            continue;
+        }
         if (!GET(checked,ref)) {
-            SET(checked,ref,BOOL(TRUE));
-            for (int j=0;targets[j];j++) {
-                g_autofree char *ok=git(dir,"merge-base","--is-ancestor",ref,targets[j]);
-                if (!ok) continue;
-                g_autofree char *tip=git(dir,"log","-1","--format=%h%x1f%s",ref);
+            g_autofree char *sha=git(dir,"rev-parse","--verify",ref);
+            if (!sha) goto failed;
+            SET(checked,ref,STR(sha));
+            g_autofree char *ok=git(dir,"merge-base","--is-ancestor",sha,base_tip);
+            if (ok) {
+                g_autofree char *tip=git(dir,"log","-1","--format=%h%x1f%s",sha);
                 if (!tip || !*tip) goto failed;
-                SET(merged,ref,commit_info(tip,targets[j]));
-                break;
+                SET(merged,ref,commit_info(tip,base));
             }
         }
-        if (GET(merged,ref)) {
+        SET(f,"tip",REF(GET(checked,ref)));
+        g_autofree char *ancestor=valid?git(dir,"merge-base","--is-ancestor",revision,str(checked,ref)):NULL;
+        gboolean contains=!*revision || ancestor;
+        if (ancestor) SET(f,"verifiedRevision",STR(revision));
+        if (contains && GET(merged,ref)) {
             Json *landed=hit?json_tokener_parse(json(hit)):REF(GET(merged,ref));
             SET(landed,"by",STR("branch")); SET(f,"landed",landed);
             continue;
         }
         Json *there=hit?:GET(named,branch);
-        if (there) {
-            g_autofree char *cherry=git(dir,"cherry",str(there,"into"),ref);
+        if (contains && there) {
+            g_autofree char *cherry=git(dir,"cherry",base_tip,str(checked,ref));
             if (!cherry) goto failed;
             if (*cherry!='+' && !strstr(cherry,"\n+")) { SET(f,"landed",REF(there)); continue; }
         }

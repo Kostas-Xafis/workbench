@@ -232,6 +232,26 @@ static void stop_and_adopt(void) {
     acknowledge(id);
 }
 
+static void stop_after_restart(void) {
+    g_autoptr(Json) payload = spec(42,"./mock-stop");
+    g_autoptr(Json) result = job("run",payload);
+    gint64 id = 42;
+    GPid pid = integer(result,"pid");
+    g_assert_cmpint(pid,>,1);
+    await_update("run");
+    g_hash_table_remove(runs,&id);
+    g_autoptr(Json) welcome = parse("{\"t\":\"welcome\",\"runs\":[]}");
+    // The connection dropped before the board learned the child's PID.
+    put(payload,"status",str("stopped"));
+    add(field(welcome,"runs"),ref(payload));
+    agents_message(welcome);
+    g_assert_cmpstr(text(last,"t"),==,"ended");
+    int status;
+    g_assert_cmpint(waitpid(pid,&status,0),==,pid);
+    g_assert_true(WIFSIGNALED(status));
+    acknowledge(id);
+}
+
 static void partial_logs(void) {
     g_autoptr(Run) r = new_run(16,"wb-run-0123456789-16-113344");
     const char *content = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Δοκιμή\"}]}}\n";
@@ -262,12 +282,16 @@ static void resume_directory(void) {
     put(transcript,"cwd",str(cwd));
     g_assert_true(g_file_set_contents(file,json(transcript),-1,NULL));
     g_autoptr(Json) payload = spec(27,MOCK_CMD);
+    put(payload,"folder",str(g_get_home_dir()));
     put(payload,"resume",str(session));
     g_autofree char *here = run_cwd(payload);
     g_assert_cmpstr(here,==,cwd);
     g_assert_cmpint(rmdir(cwd),==,0);
     g_autofree char *fallback = run_cwd(payload);
     g_assert_cmpstr(fallback,==,g_get_home_dir());
+    put(payload,"cwd",str(cwd));
+    g_autofree char *missing = run_cwd(payload);
+    g_assert_null(missing);
     g_assert_null(resume_cwd("../outside"));
 }
 
@@ -331,6 +355,7 @@ int main(void) {
     resume_directory();
     agent_io();
     stop_and_adopt();
+    stop_after_restart();
     bounded_wire();
     partial_logs();
     g_assert_true(g_file_set_contents(policy_file,"broken",6,NULL));
@@ -342,6 +367,7 @@ int main(void) {
     json_object_put(last);
     g_hash_table_unref(runs);
     g_hash_table_unref(asking);
+    g_hash_table_unref(cancelled);
     g_clear_object(&prompt_cancel);
     g_free(run_dir);
     g_free(policy_file);

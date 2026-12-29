@@ -1,6 +1,7 @@
 // Item persistence for the Blood server. A single event owns its transaction,
 // JSON result, path components and first error until Items.finish.
 #include "board.h"
+#include "items.inc"
 #include <gio/gio.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,7 +111,7 @@ static const char *member_sql=
 #define ITEM_COLS "items.*, " \
     "(SELECT COUNT(*) FROM images WHERE item_id=items.id) image_count," \
     "CASE WHEN status IN('done','dropped') OR answer!='' THEN 0 ELSE " \
-    "(SELECT COUNT(*) FROM item_links l JOIN items w ON w.id=l.item_id WHERE l.blocker_id=items.id AND w.status='waiting') END unblocks," \
+    "(SELECT COUNT(*) FROM item_links l JOIN items w ON w.id=l.item_id WHERE l.blocker_id=items.id AND (w.status='waiting' OR w.needs_review)) END unblocks," \
     "(SELECT COUNT(*) FROM item_links l WHERE l.item_id=items.id) waiting_on," \
     "(item_id IS NOT NULL OR alive_at>datetime('now','-5 minutes')) alive," \
     "CASE WHEN owner='agent' AND status='doing' AND item_id IS NULL THEN max(coalesce(last,updated_at),ifnull(alive_at,'')) " \
@@ -144,7 +145,7 @@ static void decorate(Json *r,gboolean detail,gboolean bodies_open) {
     if(bodies_open && (EQ(s(r,"status"),"done") || EQ(s(r,"status"),"dropped"))) DROP(r,"body");
     const char *session=s(r,"session");
     gboolean local=g_str_has_prefix(session,"local_");
-    if(*session && g_uuid_string_is_valid(local?session+6:session)) {
+    if(*session && (!*s(r,"session_provider") || EQ(s(r,"session_provider"),"claude")) && g_uuid_string_is_valid(local?session+6:session)) {
         g_autofree char *link=g_strconcat(local?"claude://claude.ai/epitaxy/":"claude://resume?session=",session,NULL);
         PUT(r,"desktop",STR(link));
     }
@@ -152,14 +153,15 @@ static void decorate(Json *r,gboolean detail,gboolean bodies_open) {
 #define LINK_COLS "SELECT i.id,i.ref,i.title,i.kind,i.owner,i.status,i.project,i.answer FROM item_links l JOIN items i ON "
 static Json *detail(const char *id,gboolean member) {
     // Limit both aggregate sides to this one id for single-item reads.
-    Json *r=one_sql("SELECT " ITEM_COLS " FROM items LEFT JOIN (SELECT DISTINCT item_id FROM runs WHERE ended_at IS NULL AND item_id=?1) live ON item_id=id "
+    Json *r=one_sql("SELECT " ITEM_COLS ", EXISTS(SELECT 1 FROM work_attempts WHERE item_id=?1 AND ended_at IS NULL AND run_id IS NULL) assigned"
+      " FROM items LEFT JOIN (SELECT DISTINCT item_id FROM runs WHERE ended_at IS NULL AND item_id=?1) live ON item_id=id "
       "LEFT JOIN (SELECT MAX(at) AS last FROM notes WHERE item_id=?1) activity ON 1 WHERE id=?1",id);
     if(!r) { db_fail(); return NULL; }
     decorate(r,TRUE,FALSE);
     PUT(r,"notes",rows_sql("SELECT * FROM notes WHERE item_id=? ORDER BY at,id",id));
     PUT(r,"images",rows_sql("SELECT " IMAGES " FROM images WHERE item_id=? ORDER BY id",id));
     PUT(r,"waits_on",rows_sql(LINK_COLS "i.id=l.blocker_id WHERE l.item_id=? ORDER BY l.created_at,i.id",id));
-    PUT(r,"blocks",rows_sql(LINK_COLS "i.id=l.item_id WHERE l.blocker_id=? AND i.status='waiting' ORDER BY l.created_at,i.id",id));
+    PUT(r,"blocks",rows_sql(LINK_COLS "i.id=l.item_id WHERE l.blocker_id=? AND (i.status='waiting' OR i.needs_review) ORDER BY l.created_at,i.id",id));
     if(member) {
         g_autoptr(Json) w=one_sql(member_sql,id);
         PUT(r,"member_wrote",STR(s(w,"who")));
@@ -321,8 +323,23 @@ static char *default_text(const char *text,gboolean many) {
     return LEN(list)?joined(list,"; "):g_strdup("none of them");
 }
 static const char *after(Json *i,Json *p,const char *key) { return s(has(p,key)?p:i,key); }
+static gboolean routine(Json *i,Json *p) {
+    if(!EQ(after(i,p,"approval"),"routine")) return FALSE;
+    const char *fields[]={"title","body","options","default_answer"};
+    for(size_t n=0;n<G_N_ELEMENTS(fields);n++)
+        if(g_regex_match_simple(PROTECTED_DECISION,after(i,p,fields[n]),G_REGEX_CASELESS,0)) return FALSE;
+    return TRUE;
+}
 static gboolean normalize(Json *p,Json *i) {
     if(!json_object_is_type(p,json_type_object)) return fail("expected an item");
+    const char *handoff[]={"acceptance","revision","merge_target","verification","remaining"};
+    for(size_t n=0;n<G_N_ELEMENTS(handoff);n++) {
+        const char *key=handoff[n];
+        if(has(p,key) && (!json_object_is_type(GET(p,key),json_type_string) || g_utf8_strlen(s(p,key),-1)>2000))
+            return fail("Handoff details must be text of at most 2,000 characters.");
+    }
+    if(*s(p,"revision") && !g_regex_match_simple("^[a-fA-F0-9]{7,64}\\z",s(p,"revision"),0,0))
+        return fail("The revision must be a Git commit hash.");
     if(!i || has(p,"title")) {
         g_autofree char *title=trim(field(p,"title"));
         if(!*title) return fail("title can't be empty");
@@ -410,7 +427,25 @@ static gboolean normalize(Json *p,Json *i) {
         const char *text=!LEN(mapped)&&!empty?"":n&&!many?json_object_get_string(AT(mapped,0)):encoded(mapped);
         PUT(p,key,STR(text));
     }
-    if(has(p,"decide_by") && !EQ(s(i,"decide_by"),s(p,"decide_by"))) {
+    if(has(p,"approval") && !EQ(s(p,"approval"),"explicit") && !EQ(s(p,"approval"),"routine"))
+        return fail("approval must be explicit or routine");
+    if(i && json_object_get_boolean(GET(i,"needs_review")) && has(p,"status") &&
+        !EQ(s(p,"status"),"waiting") && !EQ(s(p,"status"),"dropped") && !EQ(s(p,"status"),s(i,"status")))
+        return fail("An answer was withdrawn. Review the decision before continuing.");
+    if(i && EQ(s(i,"kind"),"decision") && EQ(s(i,"owner"),"kostas") && !*s(i,"answer") && !routine(i,NULL) &&
+        !EQ(s(i,"status"),"done") && !EQ(s(i,"status"),"dropped")) {
+        if(!*s(p,"answer") && (EQ(s(p,"status"),"done") || EQ(s(p,"owner"),"agent") || !EQ(kind,"decision")))
+            return fail("This decision needs an answer. Drop it to cancel the request.");
+        if(EQ(s(p,"approval"),"routine") && EQ(req.author,"agent"))
+            return fail("Only the board owner can allow timed defaults for an existing decision.");
+    }
+    if(EQ(kind,"decision") && !routine(i,p)) {
+        PUT(p,"approval",STR("explicit")); PUT(p,"decide_by",NULL); PUT(p,"default_answer",STR(""));
+    } else if(!EQ(kind,"decision") && EQ(after(i,p,"approval"),"routine")) {
+        if(EQ(s(p,"approval"),"routine")) return fail("Only decisions have an approval policy.");
+        PUT(p,"approval",STR("explicit"));
+    }
+    if(has(p,"decide_by") && GET(p,"decide_by") && !EQ(s(i,"decide_by"),s(p,"decide_by"))) {
         g_autofree char *date=time_value(s(p,"decide_by"),FALSE);
         PUT(p,"decide_by",date?STR(date):NULL);
     }
@@ -429,7 +464,8 @@ static gboolean normalize(Json *p,Json *i) {
     return !req.failed;
 }
 
-static const char *editable[]={"project","title","body","kind","owner","status","area","priority","branch","session","sources","options","answer","goal_id","default_answer","decide_by","pick","recommended","picks","for_person"};
+static const char *editable[]={"project","title","body","kind","owner","status","area","priority","branch","session","sources","options","answer","approval","goal_id","default_answer","decide_by","pick","recommended","picks","for_person","acceptance","revision","merge_target","verification","remaining"};
+#include "items_claims.h"
 static void append_order(const char *id) {
     APPLY("WITH ordered AS MATERIALIZED(SELECT id,row_number() OVER(ORDER BY CASE WHEN id=?1 AND priority=1 THEN 0 WHEN id=?1 THEN 2 ELSE 1 END,"
         "rank IS NULL,rank,priority,id) n FROM items WHERE owner='agent' AND status IN " OPEN " AND project=(SELECT project FROM items WHERE id=?1)) "
@@ -437,6 +473,7 @@ static void append_order(const char *id) {
         "(SELECT 1 FROM items WHERE id IN (SELECT id FROM ordered) AND rank IS NOT NULL AND id<>?1)",id);
 }
 static Json *create(Json *p) {
+    if(*s(p,"answer") || *s(p,"picks")) { fail("File the item first, then answer the decision."); return NULL; }
     if(!normalize(p,NULL)) return NULL;
     g_autoptr(GString) sql=g_string_new("INSERT INTO items(ref");
     g_autoptr(GString) vals=g_string_new(") VALUES(?1");
@@ -469,35 +506,82 @@ static Json *create(Json *p) {
 static void mcp_fields(const char *id);
 void items_create(void) {
     req.result=create(board.body);
-    if(req.result && board.capturing) mcp_fields(s(req.result,"id"));
+    if(req.result) {
+        if(EQ(s(board.body,"status"),"doing") && EQ(s(board.body,"owner"),"agent") && (!board.capturing || !LEN(GET(board.body,"waits_on")))) {
+            g_autoptr(Json) i=one_sql("SELECT * FROM items WHERE id=?",s(req.result,"id"));
+            if(!guard_agent(i,"doing",TRUE)) return;
+        }
+        if(board.capturing) mcp_fields(s(req.result,"id"));
+    }
 }
 
 static void unblock(const char *id) {
     // A cross-project dependency never copies the other project's answer.
-    g_autoptr(Json) waiters=rows_sql("SELECT w.id, b.ref, b.status, b.member_touched, w.project=b.project AS same, b.answer "
-        "FROM item_links l JOIN items w ON w.id=l.item_id JOIN items b ON b.id=l.blocker_id WHERE b.id=? AND w.status='waiting'",id);
+    g_autoptr(Json) waiters=rows_sql("SELECT w.id,w.owner,w.needs_review,w.status AS work_status,b.ref,b.status,b.member_touched,w.project=b.project AS same,b.answer "
+        "FROM item_links l JOIN items w ON w.id=l.item_id JOIN items b ON b.id=l.blocker_id WHERE b.id=? AND (w.status='waiting' OR w.needs_review)",id);
     APPLY("DELETE FROM item_links WHERE blocker_id=?",id);
     for(size_t n=0;n<LEN(waiters);n++) {
         Json *w=AT(waiters,n);
         const char *wait=s(w,"id"),*answer=s(w,"answer");
+        gboolean include=*answer && json_object_get_boolean(GET(w,"same"));
+        if(include && *s(w,"member_touched")) { APPLY("UPDATE items SET member_touched=? WHERE id=?",s(w,"member_touched"),wait); }
+        g_autofree char *what=g_strdup_printf("wb-%s was %s%s%s",s(w,"ref"),
+            *answer?"answered":EQ(s(w,"status"),"done")?"finished":"dropped",include?": ":"",include?answer:"");
+        g_autoptr(Json) resolved=one_sql("INSERT INTO item_resolutions(item_id,blocker_id,outcome,answer) VALUES(?,?,?,?) RETURNING id",
+            wait,id,*answer?"answered":s(w,"status"),what);
+        if(!resolved) { db_fail(); return; }
         g_autoptr(Json) left=one_sql("SELECT 1 FROM item_links l JOIN items i ON l.blocker_id=i.id "
             "WHERE l.item_id=? AND i.status IN " OPEN " AND i.answer='' LIMIT 1",wait);
         if(!left) {
-            APPLY("UPDATE items SET status='todo' WHERE id=?",wait);
+            if(json_object_get_boolean(GET(w,"needs_review")) && !EQ(s(w,"work_status"),"waiting")) {
+                APPLY("UPDATE items SET needs_review=0,version=version+1 WHERE id=?",wait);
+                g_autofree char *msg=g_strconcat(what,". Review this change before continuing.",NULL);
+                note(wait,"workbench",msg);
+                continue;
+            }
+            APPLY("UPDATE items SET status='todo',needs_review=0,version=version+1,updated_at=datetime('now') WHERE id=?",wait);
             APPLY("DELETE FROM item_links WHERE item_id=?",wait);
             note(wait,"workbench","status: waiting → todo");
+            if(EQ(s(w,"owner"),"agent"))
+                APPLY("INSERT INTO resume_requests(item_id,resolution,auto) SELECT ?,?,"
+                    "EXISTS(SELECT 1 FROM settings WHERE key='agents.on' AND json_extract(value,'$')=1) AND "
+                    "EXISTS(SELECT 1 FROM settings WHERE key='agents.unblocked' AND json_extract(value,'$')='send')",wait,s(resolved,"id"));
         }
-        gboolean include=*answer && json_object_get_boolean(GET(w,"same"));
-        if(include && *s(w,"member_touched")) { APPLY("UPDATE items SET member_touched=? WHERE id=?",s(w,"member_touched"),wait); }
-        g_autofree char *msg=g_strdup_printf("%swb-%s was %s%s%s%s",left?"":"Unblocked: ",s(w,"ref"),
-            *answer?"answered":EQ(s(w,"status"),"done")?"finished":"dropped",include?": ":"",include?answer:"",left?". Still waiting.":"");
+        g_autofree char *msg=g_strconcat(left?"":"Unblocked: ",what,left?". Still waiting.":"",NULL);
         note(wait,"workbench",msg);
+    }
+}
+static void revoke_answer(Json *decision) {
+    const char *id=s(decision,"id");
+    g_autoptr(Json) rows=rows_sql("SELECT DISTINCT w.id,w.status,w.status='doing' OR EXISTS "
+        "(SELECT 1 FROM runs WHERE item_id=w.id AND ended_at IS NULL) AS started "
+        "FROM item_resolutions r JOIN items w ON w.id=r.item_id WHERE r.blocker_id=? AND r.outcome='answered' AND r.revoked_at IS NULL",id);
+    APPLY("UPDATE item_resolutions SET revoked_at=datetime('now') WHERE blocker_id=? AND revoked_at IS NULL",id);
+    g_autofree char *message=g_strdup_printf("Answer withdrawn on wb-%s.",s(decision,"ref"));
+    for(size_t n=0;n<LEN(rows);n++) {
+        Json *row=AT(rows,n);
+        const char *wait=s(row,"id"),*status=s(row,"status");
+        APPLY("UPDATE resume_requests SET state='cancelled' WHERE item_id=? AND state='pending'",wait);
+        const char *next=" Review any work already delivered.";
+        if(!EQ(status,"done") && !EQ(status,"dropped")) {
+            APPLY("INSERT OR IGNORE INTO item_links(item_id,blocker_id) VALUES(?,?)",wait,id);
+            if(json_object_get_boolean(GET(row,"started"))) {
+                APPLY("UPDATE items SET needs_review=1,version=version+1 WHERE id=?",wait);
+                APPLY("UPDATE runs SET error=? WHERE item_id=? AND ended_at IS NULL AND error=''",message,wait);
+                next=" Pause this work and review the decision before continuing.";
+            } else {
+                APPLY("UPDATE items SET status='waiting',version=version+1,updated_at=datetime('now') WHERE id=?",wait);
+                next=" Waiting for a new answer.";
+            }
+        }
+        g_autofree char *line=g_strconcat(message,next,NULL);
+        note(wait,"workbench",line);
     }
 }
 static const char *shown(const char *v) { return *v?v:"—"; }
 static void update(Json *i,Json *patch) {
     if(!normalize(patch,i)) return;
-    g_autoptr(GString) sql=g_string_new("UPDATE items SET updated_at=datetime('now')");
+    g_autoptr(GString) sql=g_string_new("UPDATE items SET updated_at=datetime('now'),version=version+1");
     g_autoptr(GString) history=g_string_new(NULL);
     const char *id=s(i,"id");
     gboolean status=FALSE,answered=FALSE;
@@ -530,19 +614,34 @@ static void update(Json *i,Json *patch) {
     }
     if(!history->len && !has(patch,"picks")) return;
     gboolean done=status && (EQ(s(patch,"status"),"done") || EQ(s(patch,"status"),"dropped"));
+    if(has(patch,"answer") && !*s(patch,"answer")) g_string_append(sql,",answer_source=''");
     if(status) g_string_append(sql,done?",done_at=datetime('now')":",done_at=NULL");
     if(done || EQ(s(patch,"owner"),"kostas") || !EQ(after(i,patch,"project"),s(i,"project"))) g_string_append(sql,",rank=NULL");
     g_string_append(sql," WHERE id=?2");
     APPLY(sql->str,encoded(patch),id);
     if(req.failed) return;
     if(history->len) note(id,req.author,history->str);
+    if((status && !EQ(s(patch,"status"),"doing")) || !EQ(after(i,patch,"owner"),s(i,"owner")) || !EQ(after(i,patch,"project"),s(i,"project")))
+        APPLY("UPDATE work_attempts SET ended_at=datetime('now') WHERE item_id=? AND ended_at IS NULL",id);
+    if((status && !EQ(s(patch,"status"),"todo")) || !EQ(after(i,patch,"owner"),s(i,"owner")) || !EQ(after(i,patch,"project"),s(i,"project")))
+        APPLY("UPDATE resume_requests SET state='cancelled' WHERE item_id=? AND state='pending'",id);
     if(status && EQ(s(i,"status"),"waiting")) { APPLY("DELETE FROM item_links WHERE item_id=?",id); }
     if(done || answered) unblock(id);
     if(EQ(s(patch,"priority"),"1") && !EQ(s(i,"priority"),"1") && EQ(after(i,patch,"owner"),"agent")) append_order(id);
 }
 void items_edit(void) {
-    g_autoptr(Json) i=item(req.p[3]);
+    if(has(board.body,"answer") || has(board.body,"picks") || has(board.body,"answer_source")) {
+        fail("Use Answer or Change answer to record a decision."); return;
+    }
+    g_autoptr(Json) i=board.capturing && *s(board.body,"_next")?next_for_agent(s(board.body,"_next")):item(req.p[3]);
     if(!i) return;
+    const char *status=s(board.body,"status");
+    gboolean reopen=!board.capturing && EQ(status,"todo") && (EQ(s(i,"status"),"done") || EQ(s(i,"status"),"dropped"));
+    if(!board.capturing && has(board.body,"version") && !EQ(s(i,"version"),s(board.body,"version"))) {
+        fail("The task changed. Read the latest version before retrying."); return;
+    }
+    if(!reopen && (board.capturing || *status || has(board.body,"owner") || has(board.body,"project") ||
+        has(board.body,"session") || has(board.body,"branch")) && !guard_agent(i,status,FALSE)) return;
     if(board.capturing && *s(board.body,"note")) note(s(i,"id"),req.author,s(board.body,"note"));
     update(i,board.body);
     if(!req.failed && board.capturing) mcp_fields(s(i,"id"));
@@ -550,7 +649,7 @@ void items_edit(void) {
 }
 
 static void draft(const char *id) {
-    g_autoptr(Json) i=one_sql("SELECT * FROM items WHERE id=? AND kind='decision' AND trim(answer)<>'' AND member_touched=''",id);
+    g_autoptr(Json) i=one_sql("SELECT * FROM items WHERE id=? AND kind='decision' AND answer_source='human' AND trim(answer)<>'' AND member_touched=''",id);
     if(!i) return;
     const char *title=s(i,"title"),*answer=s(i,"answer");
     g_autofree char *flat=replace_all(title,"\\s+"," ");
@@ -604,7 +703,7 @@ static gboolean answer_patch(Json *i,Json *patch,Json *raw) {
     }
     return TRUE;
 }
-#define DUE "owner='kostas' AND status IN " OPEN " AND decide_by<=datetime('now') AND kind IN('notice','review','decision') AND (default_answer<>'' OR kind='notice')"
+#define DUE "owner='kostas' AND status IN " OPEN " AND decide_by<=datetime('now') AND (kind IN('notice','review') OR (kind='decision' AND approval='routine' AND answer='')) AND (default_answer<>'' OR kind='notice') AND NOT EXISTS (SELECT 1 FROM item_links WHERE item_id=items.id)"
 static sqlite3_int64 cursor;
 int items_next(void) {
     if(run_sql("BEGIN IMMEDIATE")<0) { cursor=0; return 0; }
@@ -621,6 +720,25 @@ static void resolve_ask(Json *i,const char *action,Json *input) {
     const char *id=s(i,"id"),*kind=s(i,"kind");
     gboolean decision=EQ(kind,"decision");
     g_autoptr(Json) p=NEW();
+    if(EQ(action,"answer")) {
+        if(!decision || !EQ(s(i,"owner"),"kostas") || *s(i,"answer") || EQ(s(i,"status"),"done") || EQ(s(i,"status"),"dropped")) {
+            fail("Only an open decision can be answered."); return;
+        }
+        if(json_object_get_boolean(GET(input,"shortcut")) && !routine(i,NULL)) {
+            fail("Open this decision and choose an answer."); return;
+        }
+        Json *a=GET(input,"answer");
+        if(!json_object_is_type(a,json_type_array) && !json_object_is_type(a,json_type_string)) {
+            fail("Give an answer or a list of choices."); return;
+        }
+        if(json_object_is_type(a,json_type_array)) for(size_t k=0;k<LEN(a);k++)
+            if(!json_object_is_type(AT(a,k),json_type_string) || !*json_object_get_string(AT(a,k))) { fail("Empty option."); return; }
+    }
+    if(EQ(action,"object") && !EQ(kind,"review") && !EQ(kind,"notice")) { fail("Only reviews and notices accept objections."); return; }
+    if(due && decision && !routine(i,NULL)) {
+        APPLY("UPDATE items SET approval='explicit',decide_by=NULL,default_answer='' WHERE id=?",id);
+        return;
+    }
     if(EQ(action,"agents-ok")) {
         APPLY("UPDATE items SET member_touched='' WHERE id=?",id);
         note(id,req.author,"OK for agents: what a member wrote here may reach an agent");
@@ -633,6 +751,7 @@ static void resolve_ask(Json *i,const char *action,Json *input) {
         note(id,req.author,msg);
         PUT(p,"owner",STR("kostas")); PUT(p,"status",STR("todo")); PUT(p,"answer",STR("")); PUT(p,"picks",STR(""));
         update(i,p);
+        revoke_answer(i);
         APPLY("UPDATE rulings SET retired_at=coalesce(retired_at,datetime('now')),from_answer='',updated_at=datetime('now') WHERE item_id=? AND origin='answer'",id);
     } else {
         if(due) {
@@ -666,8 +785,13 @@ static void resolve_ask(Json *i,const char *action,Json *input) {
                     PUT(p,"answer",STR(old));
                 }
             }
-            PUT(p,"owner",STR("agent")); PUT(p,"status",STR(!object && EQ(s(i,"status"),"doing")?"doing":"todo"));
+            g_autoptr(Json) linked=decision?one_sql("SELECT 1 FROM item_links l JOIN items w ON w.id=l.item_id "
+                "WHERE l.blocker_id=? AND (w.status='waiting' OR w.needs_review) LIMIT 1",id):NULL;
+            PUT(p,"owner",STR("agent"));
+            PUT(p,"status",STR(linked?"done":!object && EQ(s(i,"status"),"doing")?"doing":"todo"));
         }
+        if(decision)
+            APPLY("UPDATE items SET answer_source=? WHERE id=?",due?"default":EQ(req.author,"agent")?"reported":"human",id);
         update(i,p);
         APPLY("UPDATE items SET decide_by=NULL WHERE id=?",id);
     }
@@ -706,6 +830,23 @@ void items_assign(const char *name,size_t n) {
         g_autoptr(Json) before=detail(id,FALSE);
         const char *holder=s(before,"taken_by");
         gboolean take=EQ(action,"take");
+        gboolean over=take && json_object_get_boolean(GET(board.body,"over"));
+        if(over) {
+            g_autoptr(Json) active=one_sql("SELECT 1 FROM runs WHERE item_id=? AND ended_at IS NULL",id);
+            if(active) { fail("Stop the run and wait for confirmation before taking over."); return; }
+        }
+        if(take) {
+            g_autoptr(Json) attempt=one_sql("SELECT person FROM work_attempts WHERE item_id=? AND ended_at IS NULL",id);
+            if(attempt && !EQ(s(attempt,"person"),person()) && !(over && EQ(person(),"kostas"))) {
+                fail("An agent holds this task. Request a handoff first."); return;
+            }
+            if(attempt && over) {
+                APPLY("UPDATE work_attempts SET ended_at=datetime('now') WHERE item_id=? AND ended_at IS NULL",id);
+                APPLY("UPDATE items SET session='',session_provider='',session_device='',alive_at=NULL,version=version+1,"
+                    "status=CASE WHEN EXISTS (SELECT 1 FROM item_links WHERE item_id=?1) THEN 'waiting' ELSE 'todo' END WHERE id=?1",id);
+                note(id,req.author,"The previous assignment was released for handoff.");
+            }
+        }
         if(*holder && !EQ(holder,person()) && (take?!json_object_get_boolean(GET(board.body,"over")):!EQ(person(),"kostas"))) {
             fail("someone else has this item"); return;
         }

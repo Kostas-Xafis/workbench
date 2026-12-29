@@ -1,3 +1,4 @@
+extern gboolean daily_confirmed(Json *item,Json *repo);
 static Json *match_branch(Json *branches,const char *key,const char *branch) {
     EACH(branches,j) {
         Json *b=AT(branches,j);
@@ -17,7 +18,6 @@ static void inspect_branch(Json *out,Json *states,Json *groups,Json *entry,const
     Json *i=GET(entry,"item");
     const char *slug=field(i,"project"),*branch=field(i,"branch");
     if (!*branch) return;
-    if (NUM(GET(i,"landed"))) { SET(entry,"merged",BOOL(TRUE)); return; }
     Json *repo;
     if (!json_object_object_get_ex(states,slug,&repo)) {
         repo=board.demo?NULL:repo_state(slug);
@@ -25,11 +25,14 @@ static void inspect_branch(Json *out,Json *states,Json *groups,Json *entry,const
     }
     const char *base=str(repo,"base");
     gboolean known=json_object_get_boolean(GET(repo,"ok"));
+    if (*field(i,"merge_target") && !EQ(field(i,"merge_target"),base)) return;
     Json *unmerged=match_branch(GET(repo,"unmerged"),"name",branch);
     if (!unmerged) unmerged=match_branch(GET(repo,"remoteUnmerged"),"name",branch);
     gboolean exists=known && (match_branch(GET(repo,"branches"),NULL,branch) ||
         match_branch(GET(repo,"remoteBranches"),NULL,branch));
-    if ((known && !unmerged && exists) || EQ(branch,base) || (!*base && (EQ(branch,"main") || EQ(branch,"master")))) {
+    const char *revision=field(i,"revision"),*tip=str(GET(repo,"tips"),branch);
+    gboolean exact=!*revision || (strlen(revision)>=7 && !g_ascii_strncasecmp(tip,revision,strlen(revision)));
+    if (known && ((!unmerged && exists && exact) || daily_confirmed(i,repo))) {
         SET(entry,"merged",BOOL(TRUE)); SET(entry,"ahead",INT(0));
         return;
     }

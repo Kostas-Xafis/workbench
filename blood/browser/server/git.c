@@ -116,6 +116,7 @@ static Json *inspect(Json *row) {
     EACH(own,n) PUSH(branches,REF(GET(AT(own,n),"branch")));
     SET(p,"own",branches);
     SET(request,"branch",REF(GET(row,"branch"))); SET(request,"ref",REF(GET(row,"ref")));
+    SET(request,"revision",REF(GET(row,"revision")));
     PUSH(want,request); SET(p,"want",want);
     g_autoptr(Json) projects=ARR();
     PUSH(projects,REF(p));
@@ -154,15 +155,16 @@ void repo_land(void) {
     if(!f || !json_object_get_boolean(GET(facts,"ok")) || !branch_ok(base) || !SAME(str(f,"branch"),branch))
         BAD("Could not verify this branch in the project folder.");
     if(GET(f,"landed") || SAME(base,branch)) BAD("This work has already landed.");
+    if(*str(i,"merge_target") && !SAME(str(i,"merge_target"),base)) BAD("Verify the merge target first.");
+    if(g_ascii_strcasecmp(str(i,"revision"),str(f,"verifiedRevision"))) BAD("Could not verify the finished revision on this branch.");
     if(SAME(str(f,"where"),"gone") || NUM(GET(f,"ahead"))<1)
         BAD("No unmerged branch was found on this computer.");
     g_autoptr(Json) state=one_sql("SELECT "
         "EXISTS(SELECT 1 FROM items WHERE id=?1 AND status='done' AND owner='agent' AND project=?2 AND branch=?3 AND member_touched='') valid,"
-        "EXISTS(SELECT 1 FROM notes WHERE item_id=?1 AND author='workbench' AND text LIKE 'Landed: found in %') landed,"
         "EXISTS(SELECT 1 FROM items x WHERE x.project=?2 AND x.branch=?3 AND x.owner='agent' AND "
         "(x.status IN('todo','doing','waiting') OR (x.status='done' AND x.member_touched<>'') OR "
         "EXISTS(SELECT 1 FROM runs r WHERE r.item_id=x.id AND r.ended_at IS NULL))) busy",field(i,"id"),slug,branch);
-    if(!state || !NUM(GET(state,"valid")) || NUM(GET(state,"landed"))) BAD("This item is no longer ready to merge.");
+    if(!state || !NUM(GET(state,"valid"))) BAD("This item is no longer ready to merge.");
     if(NUM(GET(state,"busy"))) BAD("Finish or approve the other work on this branch before merging.");
     g_autoptr(Json) mates=rows_sql("SELECT ref FROM items WHERE project=? AND branch=? AND id<>? AND owner='agent' AND status='done' "
         "AND done_at>=datetime('now','-60 days') AND NOT EXISTS(SELECT 1 FROM notes WHERE item_id=items.id AND author='workbench' "

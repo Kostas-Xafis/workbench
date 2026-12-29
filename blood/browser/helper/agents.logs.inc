@@ -3,7 +3,7 @@
 // update fills any gaps in the space left and is repeated until acknowledged.
 #define WIRE_MAX (256 * 1024)
 typedef struct {
-    gint64 id, offset, seq, grew, sent, sent_seq;
+    gint64 id, offset, seq, grew, sent, sent_seq, last_report;
     GPid pid;
     gboolean scoped, child, oversized;
     char *tag, *log, *exit, *in, *closed;

@@ -278,7 +278,7 @@ static void cu_end(void) {
     json_object *items=LV(board_data,"items");
     for (size_t n=0;n<ed_count(items);n++) {
         json_object *item=ed_at(items,n);
-        if (intfield(item,"mine") && nav_in_group(strfield(item,"project"))) counts[ib_tab(item)]++;
+        if (ib_needs_action(item) && nav_in_group(strfield(item,"project"))) counts[ib_tab(item)]++;
     }
     const char *names[]={"to decide","to do","to review"};
     gboolean first=TRUE;

@@ -151,6 +151,11 @@ void items_today(void) {
 
 static void queue_entry(Json *i,Json *goals) {
     decorate(i,TRUE,FALSE);
+    if(json_object_get_int(GET(i,"unblocks"))>0) {
+        g_autoptr(Json) target=one_sql("SELECT w.title FROM item_links l JOIN items w ON w.id=l.item_id"
+            " WHERE l.blocker_id=? AND w.project=? ORDER BY l.created_at,w.id LIMIT 1",s(i,"id"),s(i,"project"));
+        if(target) PUT(i,"unblocks_title",REF(GET(target,"title")));
+    }
     gboolean notice=EQ(s(i,"kind"),"notice");
     PUT(i,"notice",BOOL(notice)); PUT(i,"goal",REF(GET(goals,s(i,"ref"))));
     PUT(i,"group",NULL); PUT(i,"where",NULL); PUT(i,"minutes",NULL);
@@ -200,7 +205,8 @@ int items_queue_score(int first,int candidate) {
     Json *a=AT(queue.ordered,first),*b=AT(queue.ordered,candidate);
     const char *project=s(a,"project");
     if(GET(b,"group") || !EQ(project,s(b,"project")) ||
-       EQ(s(a,"priority"),"1")!=EQ(s(b,"priority"),"1")) return 0;
+       !EQ(s(a,"priority"),s(b,"priority")) || !EQ(s(a,"unblocks"),s(b,"unblocks")) ||
+       !EQ(s(a,"decide_by"),s(b,"decide_by"))) return 0;
     if(*s(a,"area") && EQ(s(a,"area"),s(b,"area"))) return 2000000;
     Matcher *m=g_hash_table_lookup(queue.matchers,project);
     if(!m) {
@@ -236,8 +242,9 @@ int items_queue(void) {
         "AND owner='kostas' AND status IN " OPEN " AND (?2='' OR for_person IN ('*',?2) OR (for_person='' AND ?2='kostas')) "
     g_autoptr(Json) list=rows_sql(GOAL_RANK "SELECT " ITEM_COLS ITEM_FROM SCOPE
         "AND (deferred_until IS NULL OR deferred_until<=datetime('now')) "
-        "ORDER BY kind='notice',priority<>1,unblocks DESC,coalesce((SELECT pos FROM ranked WHERE id=goal_id),99),"
-        "CASE WHEN decide_by<=datetime('now','+3 days') THEN decide_by ELSE '~' END, priority,created_at,id",project,who);
+        "ORDER BY kind='notice',unblocks DESC,priority,"
+        "CASE WHEN decide_by<=datetime('now','+3 days') THEN decide_by ELSE '~' END,"
+        "coalesce((SELECT pos FROM ranked WHERE id=goal_id),99),created_at,id",project,who);
     if(!list) { db_fail(); return 0; }
     g_autoptr(Json) goals=goal_index(project);
     int notices=0;

@@ -92,11 +92,11 @@ static gboolean brief(void) {
     }
     if(mine && changed && !*after("default_answer")) {
         if(EQ(kind,"review")) SET(m.args,"default_answer",STR("No objections"));
-        if(EQ(kind,"decision")) {
+        if(EQ(kind,"decision") && EQ(after("approval"),"routine")) {
             Json *rec=GET(HAS(m.args,"recommended")?m.args:m.entry,"recommended");
             if(rec && (IS(rec,array)?COUNT(rec)>0:*str(rec)!=0)) SET(m.args,"default_answer",REF(rec));
-            else if(!urgent) {
-                fail("A decision needs your recommendation. Nothing was filed. Give recommended or default, or file it as priority 1 if it cannot go ahead without %s.",owner()); return FALSE;
+            else {
+                fail("A routine decision needs recommended or default. Use explicit approval to wait for an answer."); return FALSE;
             }
         }
     }
@@ -153,18 +153,23 @@ static int item_prepare(void) {
         sqlite3_finalize(st);
         return m.image?success(field(m.entry,"caption"),NULL):fail("no image %s",ARG("id"));
     }
-    if(!TOOL("add_item")) {
+    if(TOOL("start_item") && EQ(ARG("ref"),"next")) {
+        if(!project_arg(TRUE,TRUE)) return 0;
+        // Selection runs in the same transaction as the claim.
+        SET(m.args,"_next",REF(GET(m.args,"project")));
+    } else if(!TOOL("add_item")) {
         m.entry=resolve(ARG("ref"));
         if(!m.entry) return fail("no item \"%s\"",ARG("ref"));
     }
-    const char *id=field(m.entry,"id");
+    const char *id=HAS(m.args,"_next")?"0":field(m.entry,"id");
     if(TOOL("get_item")) return route_id(1,"GET","/api/items/",id,"");
     if(TOOL("add_note")) return route_id(1,"POST","/api/items/",id,"/notes");
     if(TOOL("answer_decision")) return route_id(1,"POST","/api/items/",id,"/answer");
     if(TOOL("attach_image")) return image_arg(m.args)?route_id(1,"POST","/api/items/",id,"/images"):0;
     if(TOOL("start_item")) {
         SET(m.args,"status",STR("doing"));
-        if(!HAS(m.args,"session")&&*m.session) SET(m.args,"session",STR(m.session));
+        SET(m.args,"_start",BOOL(TRUE));
+        DEL(m.args,"project");
     } else if(TOOL("wait_item")) {
         const char *why=ARG("reason");
         if(!GET(m.args,"on") && (g_regex_match_simple("\\b(merg(e|ed|ing)|pull request|land(s|ed)?|landing(?! page)|rebas(e|ed|ing))\\b",why,G_REGEX_CASELESS,0) ||
@@ -185,6 +190,13 @@ static int item_prepare(void) {
         Json *images=GET(m.args,"images");
         EACH(images,i) if(!image_arg(AT(images,i))) return 0;
     }
+    if(TOOL("update_item") && EQ(ARG("status"),"doing") && !*m.session && !*ARG("attempt") && !*m.run)
+        return fail("Use start_item to claim work.");
+    if(COUNT(GET(m.args,"waits_on")) && *ARG("status") && !EQ(ARG("status"),"waiting") && !TOOL("add_item"))
+        return fail("Cannot add a blocker and leave waiting together.");
+    SET(m.args,"_session",STR(TOOL("start_item") && HAS(m.args,"session")?ARG("session"):m.session));
+    SET(m.args,"_provider",STR(TOOL("start_item") && HAS(m.args,"provider")?ARG("provider"):header("x-wb-provider")));
+    SET(m.args,"_run",STR(m.run));
     if(!links_arg("waits_on")||!links_arg("not_waiting_on")||!links_arg("blocks")) return 0;
     if(TOOL("add_item")) return route(1,"POST","/api/items",REF(m.args));
     return route_id(1,"PATCH","/api/items/",id,"");
@@ -209,9 +221,11 @@ static Json *ruling_json(Json *r) {
     return result;
 }
 static Json *item_json(Json *r,gboolean detail) {
-    Json *o=pick(r,"project title kind owner status priority stale created_at updated_at");
+    Json *o=pick(r,"project title kind owner status priority stale created_at updated_at version");
+    if(YES(GET(r,"needs_review"))) SET(o,"needs_review",BOOL(TRUE));
     SET(o,"ref",prefix(field(r,"ref")));
-    const char *keys[]={"area","branch","session","answer","decide_by","done_at","goal_id","rank"};
+    if(EQ(field(r,"kind"),"decision")) SET(o,"approval",REF(GET(r,"approval")));
+    const char *keys[]={"area","branch","session","session_provider","session_device","answer","answer_source","decide_by","done_at","goal_id","rank","acceptance","revision","merge_target","verification","remaining"};
     for(size_t n=0;n<G_N_ELEMENTS(keys);n++) if(*field(r,keys[n])) SET(o,keys[n],REF(GET(r,keys[n])));
     if(NUM(GET(r,"unblocks"))) SET(o,"unblocks",REF(GET(r,"unblocks")));
     if(EQ(field(r,"pick"),"many")) SET(o,"pick",STR("many"));
@@ -256,7 +270,7 @@ static void item_line(GString *t,Json *i) {
 static void item_text(GString *t,Json *i) {
     item_line(t,i);
     g_string_append_printf(t,"\n\n%s",field(i,"body"));
-    const char *keys[]={"sources","options","recommended","answer","decide_by","default_answer","waits_on","blocks","images"};
+    const char *keys[]={"sources","options","recommended","answer","answer_source","approval","decide_by","default_answer","waits_on","blocks","images"};
     for(size_t n=0;n<G_N_ELEMENTS(keys);n++) {
         const char *k=keys[n],*s=field(i,k);
         if(*s&&!EQ(s,"[]")&&!EQ(s,"[ ]")) g_string_append_printf(t,"\n%s: %s",k,s);
@@ -265,6 +279,38 @@ static void item_text(GString *t,Json *i) {
         Json *note=AT(GET(i,"notes"),n);
         g_string_append_printf(t,"\n%s %s: %s",field(note,"at"),field(note,"author"),field(note,"text"));
     }
+}
+static Json *handoff(Json *i) {
+    const char *id=field(i,"id");
+    Json *brief=pick(i,"version branch revision merge_target verification remaining");
+    SET(brief,"ref",prefix(field(i,"ref")));
+    SET(brief,"objective",REF(GET(i,"title")));
+    TMP *body=g_utf8_substring(field(i,"body"),0,MIN(1800,g_utf8_strlen(field(i,"body"),-1)));
+    SET(brief,"brief",STR(body));
+    SET(brief,"goal",one_sql("SELECT title,substr(body,1,640) AS body FROM goals WHERE id=?",field(i,"goal_id")));
+    SET(brief,"acceptance",STR(*field(i,"acceptance")?field(i,"acceptance"):"See the brief. Report what you checked and any remaining risk."));
+    AUT rules=rows_sql("SELECT substr(text,1,300) AS text FROM rulings WHERE project=? AND drafted=0 AND retired_at IS NULL"
+        " ORDER BY updated_at DESC,id DESC",field(i,"project"));
+    Json *lines=ARR();
+    EACH(rules,j) if(j<6) ADD(lines,REF(GET(AT(rules,j),"text")));
+    SET(brief,"rulings",lines);
+    SET(brief,"more_rulings",INT(COUNT(rules)>6?COUNT(rules)-6:0));
+    SET(brief,"blockers",ARR());
+    if(*field(i,"answer")) {
+        SET(brief,"answer",REF(GET(i,"answer")));
+        if(*field(i,"answer_source")) SET(brief,"answer_source",REF(GET(i,"answer_source")));
+    }
+    AUT resolved=rows_sql("SELECT answer FROM item_resolutions WHERE item_id=? AND revoked_at IS NULL"
+        " AND outcome='answered' ORDER BY id DESC LIMIT 3",id);
+    Json *decisions=ARR();
+    EACH(resolved,k) ADD(decisions,REF(GET(AT(resolved,k),"answer")));
+    SET(brief,"decisions",decisions);
+    SET(brief,"latest",rows_sql("SELECT author AS 'by',substr(text,1,480) AS text FROM"
+        " (SELECT * FROM notes WHERE item_id=? AND text<>'created' AND text NOT LIKE 'status:%' AND text NOT LIKE 'branch:%'"
+        " AND text NOT LIKE 'session:%' AND text NOT LIKE 'body edited%' ORDER BY id DESC LIMIT 3) ORDER BY id",id));
+    SET(brief,"evidence",rows_sql("SELECT id,caption FROM (SELECT * FROM images WHERE item_id=? ORDER BY id DESC LIMIT 4) ORDER BY id",id));
+    SET(brief,"next",STR(*field(i,"remaining")?field(i,"remaining"):"Work through the acceptance checks"));
+    return brief;
 }
 static void item_finish(Json *r) {
     g_autoptr(GString) t=g_string_new(NULL);
@@ -302,13 +348,23 @@ static void item_finish(Json *r) {
         run_sql("UPDATE items SET alive_at=datetime('now') WHERE id=? AND (alive_at IS NULL OR alive_at<=datetime('now','-60 seconds'))",id);
         const char *verb=TOOL("add_item")?"Added":TOOL("start_item")?"Started":TOOL("drop_item")?"Dropped:":TOOL("finish_item")?"Done:":TOOL("wait_item")?"Waiting:":TOOL("answer_decision")?"Answered":TOOL("add_note")?"Noted on":"Updated";
         g_string_append_printf(t,"%s ",verb); item_line(t,item);
+        if(*ARG("_attempt")) {
+            SET(out,"attempt",REF(GET(m.args,"_attempt")));
+            g_string_append_printf(t,"\nAttempt %s · pass as attempt on writes.",ARG("_attempt"));
+            if(TOOL("start_item")) {
+                Json *brief=handoff(item);
+                SET(out,"brief",brief);
+                g_string_append_printf(t,"\n%s",stringify(brief));
+            }
+        }
         if(COUNT(m.warnings)) {
             SET(out,"warnings",REF(m.warnings));
             g_string_append(t,"\n\nIt's saved, but this could be clearer. Use update_item:");
             EACH(m.warnings,i) g_string_append_printf(t,"\n- %s",str(AT(m.warnings,i)));
         }
         if(TOOL("add_item")&&EQ(field(item,"owner"),"kostas")) {
-            if(*field(item,"decide_by")) {
+            if(EQ(field(item,"kind"),"decision") && !EQ(field(item,"approval"),"routine")) g_string_append(t,"\nExplicit answer required.");
+            else if(*field(item,"decide_by")) {
                 fmt(out,"goes_ahead","%s goes ahead at %s UTC unless %s objects.",field(item,"default_answer"),field(item,"decide_by"),owner());
                 g_string_append_printf(t,"\n%s",field(out,"goes_ahead"));
             }
@@ -324,7 +380,7 @@ static void item_finish(Json *r) {
             }
         }
         if(TOOL("answer_decision")) {
-            AUT rule=one_sql("SELECT id,text FROM rulings WHERE item_id=? AND origin='answer'",id);
+            AUT rule=one_sql("SELECT id,text FROM rulings WHERE item_id=? AND origin='answer' AND retired_at IS NULL",id);
             if(rule) g_string_append_printf(t,"\nIts ruling: #%s %s. Rewrite it with update_ruling.",field(rule,"id"),field(rule,"text"));
         }
     }

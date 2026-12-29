@@ -87,7 +87,7 @@ static int scope_check(void) {
     if (*param("item") && !named("item",param("item"))) return 404;
     if (*param("goal") && !SAME(param("goal"),"none") && !named("goal",param("goal"))) return 404;
     if (SAME(board.method,"GET") || scope->raw) return 0;
-    const char *privileged[]={"branch","session","default_answer","recommended","decide_by",NULL};
+    const char *privileged[]={"branch","session","default_answer","recommended","decide_by","approval",NULL};
     for (int i=0;privileged[i];i++) if (json_object_object_get_ex(board.body,privileged[i],NULL)) return 403;
     if (scope->required && !GET(board.body,"project")) return 400;
     if (json_object_object_get_ex(board.body,"project",NULL) && (!json_object_is_type(GET(board.body,"project"),json_type_string) || !sees(field(board.body,"project")))) return 404;
@@ -221,7 +221,7 @@ static void walk(Json *v,gboolean top) {
         return;
     }
     if (!json_object_is_type(v,json_type_object)) return;
-    const char *sensitive[]={"command","continueCommand","cwd","pid","tag","started_from","session","desktop","here",NULL};
+    const char *sensitive[]={"command","continueCommand","cwd","pid","tag","started_from","session","session_device","computer","desktop","here",NULL};
     const char *runs[]={"permissions","active","runs",NULL};
     json_object_object_foreach(v,k,x) {
         if (g_strv_contains(sensitive,k) || (top && (

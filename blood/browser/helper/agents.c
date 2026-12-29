@@ -17,6 +17,8 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(Json, json_object_put)
 
 static GMutex runs_lock;
 static GHashTable *runs;
+// A Stop may arrive while the command awaits local approval. Keep it through the approval timeout.
+static GHashTable *cancelled;
 static char *run_dir, *policy_file;
 static gint stopping;
 
@@ -115,10 +117,11 @@ static char *resume_cwd(const char *session) {
 }
 
 static char *run_cwd(Json *spec) {
-    char *cwd = resume_cwd(text(spec,"resume"));
-    if (cwd) return cwd;
+    g_autofree char *cwd = resume_cwd(text(spec,"resume"));
+    if (cwd && (!*text(spec,"cwd") || !strcmp(text(spec,"cwd"),text(spec,"folder")))) return g_steal_pointer(&cwd);
     const char *keys[] = {"cwd","folder"};
     for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
+        if (i && *text(spec,"resume") && *text(spec,"cwd")) break;
         const char *folder = text(spec,keys[i]);
         if (!*folder) continue;
         g_autofree char *local = local_path(folder);
@@ -219,13 +222,15 @@ static Json *launch(Json *spec, GError **error) {
     g_auto(GStrv) env = run_env(r,vars,tell);
     static GOnce can = G_ONCE_INIT;
     r->scoped = GPOINTER_TO_INT(g_once(&can,can_scope,NULL));
-    g_autofree char *script = run_script(command,tell);
+    g_autofree char *body = run_script(command,tell);
+    g_autofree char *script = g_strconcat("printf '%s' \"$$\" > \"$WB_RUN_EXIT.pid\"\n",body,NULL);
     g_autofree char *unit = g_strconcat("--unit=",r->tag,NULL);
     char *args[] = {"/usr/bin/systemd-run","--user","--scope","--quiet","--collect",unit,
                     "/bin/bash","-c",script,r->tag,NULL};
     g_autofree char *remote = board_path(cwd);
     g_autoptr(GMutexLocker) locked = g_mutex_locker_new(&runs_lock);
     if (g_atomic_int_get(&stopping)) return problem(error,"The helper is stopping.");
+    if (g_hash_table_contains(cancelled,r->tag)) return problem(error,"Stop was requested before launch.");
     if (!private_run_dir()) return problem(error,"A private local run directory is required.");
     if (g_hash_table_contains(runs,&id)) return problem(error,"This run is already being followed.");
     int log = open(r->log,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
@@ -343,9 +348,13 @@ static Json *follow(Run *r) {
     gboolean running = alive(r);
     int status = exit_code(r);
     if (running && status < 0) {
-        if (r->offset == r->sent) return NULL;
+        if (r->offset == r->sent && g_get_monotonic_time()-r->last_report < 30*G_TIME_SPAN_SECOND) return NULL;
         g_autoptr(Json) msg = run_notice("run",r->id);
+        put(msg,"tag",str(r->tag));
+        put(msg,"pid",num(r->pid));
+        put(msg,"unit",str(r->scoped ? r->tag : ""));
         put(msg,"live",wire(r,FALSE));
+        r->last_report = g_get_monotonic_time();
         r->sent = r->offset;
         r->sent_seq = r->seq;
         return detached_copy(msg);
@@ -353,6 +362,7 @@ static Json *follow(Run *r) {
     read_log(r);
     if (r->partial->len || r->oversized) consume(r);
     r->ending = run_notice("ended",r->id);
+    put(r->ending,"tag",str(r->tag));
     put(r->ending,"code",status < 0 ? NULL : num(status));
     put(r->ending,"live",wire(r,TRUE));
     if (r->child) {
@@ -372,9 +382,17 @@ static gboolean adopt(Json *spec, gboolean orphan) {
     r->pid = pid > 1 && pid <= G_MAXINT ? (GPid)pid : 0;
     r->scoped = !strcmp(text(spec,"unit"),r->tag);
     if (!r->pid) {
+        g_autofree char *path = g_strconcat(r->exit,".pid",NULL);
+        g_autofree char *saved = NULL;
+        if (g_file_get_contents(path,&saved,NULL,NULL)) {
+            gint64 n = g_ascii_strtoll(saved,NULL,10);
+            if (n > 1 && n <= G_MAXINT) r->pid = (GPid)n;
+        }
+    }
+    if (!r->pid) {
         g_autofree char *when = g_strconcat(text(spec,"started_at"),"Z",NULL);
         g_autoptr(GDateTime) started = g_date_time_new_from_iso8601(when,NULL);
-        if (!started || g_get_real_time()/1000 - g_date_time_to_unix(started)*1000 < 30000) return FALSE;
+        if (!g_hash_table_contains(cancelled,r->tag) && (!started || g_get_real_time()/1000 - g_date_time_to_unix(started)*1000 < 30000)) return FALSE;
     }
     if (orphan && !alive(r) && exit_code(r) < 0) {
         struct stat st;
@@ -400,10 +418,16 @@ static void signal_run(Run *r, int signal_number) {
 static void stop_one(Json *spec, gboolean job) {
     gint64 id = integer(spec,"id");
     g_mutex_lock(&runs_lock);
-    if (job && private_run_dir()) adopt(spec,TRUE);
+    const char *tag=text(spec,"tag");
+    if (*tag) {
+        gint64 *expires=g_new(gint64,1);
+        *expires=g_get_monotonic_time()+360*G_TIME_SPAN_SECOND;
+        g_hash_table_replace(cancelled,g_strdup(tag),expires);
+    }
+    if (job && private_run_dir()) adopt(spec,FALSE);
     Run *r = g_hash_table_lookup(runs,&id);
     Json *msg = NULL;
-    if (r && !r->ending) {
+    if (r && !r->ending && (!*tag || !strcmp(tag,r->tag))) {
         signal_run(r,SIGTERM);
         for (int i = 0; i < 30 && alive(r); i++) g_usleep(100000);
         signal_run(r,SIGKILL);
@@ -415,6 +439,8 @@ static void stop_one(Json *spec, gboolean job) {
 }
 
 static void forget(Run *r) {
+    g_autofree char *marker = g_strconcat(r->exit,".pid",NULL);
+    unlink(marker);
     unlink(r->log);
     unlink(r->exit);
     unlink(r->in);
@@ -435,6 +461,7 @@ void agents_init(void) {
     prompt_cancel = g_cancellable_new();
     g_mutex_unlock(&policy_lock);
     runs = g_hash_table_new_full(g_int64_hash,g_int64_equal,NULL,free_run);
+    cancelled = g_hash_table_new_full(g_str_hash,g_str_equal,g_free,g_free);
     g_mutex_unlock(&runs_lock);
     policy_init();
 }
@@ -486,6 +513,11 @@ void agents_message(Json *msg) {
     }
     g_mutex_unlock(&runs_lock);
     for (guint i=0; i<adopted->len; i++) helper_send(g_ptr_array_index(adopted,i));
+    if (!strcmp(type,"welcome")) {
+        Json *known=field(msg,"runs");
+        for (guint i=0; i<len(known); i++)
+            if (!strcmp(text(at(known,i),"status"),"stopped")) stop_one(at(known,i),TRUE);
+    }
 }
 
 void agents_follow(void) {
@@ -494,6 +526,9 @@ void agents_follow(void) {
     if (runs) {
         GHashTableIter iter;
         gpointer value;
+        g_hash_table_iter_init(&iter,cancelled);
+        while (g_hash_table_iter_next(&iter,NULL,&value))
+            if (*(gint64 *)value <= g_get_monotonic_time()) g_hash_table_iter_remove(&iter);
         g_hash_table_iter_init(&iter,runs);
         while (g_hash_table_iter_next(&iter,NULL,&value)) {
             Json *msg = follow(value);

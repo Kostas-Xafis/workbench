@@ -39,8 +39,12 @@ native("paired gateway launches the Blood helper and serves local jobs over a de
         expect((await job("landing",ask)).ok[0].items[0]).toMatchObject({where:"local",ahead:1,files:1,landed:null,clean:true});
         git("switch","main"); git("merge","--ff-only","feature");
         expect((await job("landing",ask)).ok[0].items[0].landed).toMatchObject({by:"branch",into:"main"});
+        const revision=(await job("git")).ok[0].tips.feature;
+        expect(revision).toMatch(/^[a-f0-9]{40,64}$/);
         git("branch","-d","feature");
-        expect((await job("landing",ask)).ok[0].items[0].landed).toMatchObject({by:"ref",into:"main"});
+        expect((await job("landing",ask)).ok[0].items[0].landed).toBeNull();
+        const proof={projects:[{...project,want:[{ref,branch:"feature",revision}]}]};
+        expect((await job("landing",proof)).ok[0].items[0]).toMatchObject({verifiedRevision:revision,landed:{by:"ref",into:"main"}});
         expect((await job("tell",{id:123,text:"Καλημέρα"})).ok).toBe("gone");
         expect((await job("git",{projects})).ok[0].dirty).toEqual([]);
     } finally { await f.close(); }

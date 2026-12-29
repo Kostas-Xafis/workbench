@@ -76,7 +76,7 @@ static gboolean hand_over(Json *i,int mode) {
     if (mode==ANSWER || mode==OBJECT) return items_agent_answer(id,mode==OBJECT);
     if (mode!=TAKE || (EQ(field(i,"owner"),"agent") && !EQ(field(i,"kind"),"idea"))) return TRUE;
     return run_sql("UPDATE items SET owner='agent',status='todo',kind=CASE WHEN kind='idea' THEN 'task' ELSE kind END,"
-            "decide_by=NULL,deferred_until=NULL,updated_at=datetime('now') WHERE id=?",id)==1 &&
+            "decide_by=NULL,deferred_until=NULL,version=version+1,updated_at=datetime('now') WHERE id=?",id)==1 &&
         run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'kostas','Handed to an agent to work on')",id)==1;
 }
 
@@ -85,15 +85,32 @@ static gboolean hand_over(Json *i,int mode) {
 typedef struct {
     int mode;
     Json *parent;
-    const char *message, *automatic, *land;
+    const char *message, *automatic, *land, *request;
     gboolean tell;
 } Launch;
 static const char *start_agent(Json *i,Launch l) {
     const char *why=check_target(i,l.mode);
     if (*why) return why;
-    const char *item_id=field(i,"id"),*project=field(i,"project");
+    Json *source=i;
     if (*field(i,"member_touched")) return "Approve this member's changes first.";
     g_autoptr(Json) version=one_sql("PRAGMA data_version");
+    // Reserve a slot on the work released by a decision, never on a closed question.
+    g_autoptr(Json) linked=NULL;
+    if (l.mode==ANSWER && EQ(field(i,"kind"),"decision")) {
+        g_autoptr(Json) waiters=one_sql("SELECT 1 FROM item_links l JOIN items w ON w.id=l.item_id "
+            "WHERE l.blocker_id=? AND (w.status='waiting' OR w.needs_review) LIMIT 1",field(i,"id"));
+        if (waiters) {
+            linked=one_sql("SELECT w.* FROM item_links l JOIN items w ON w.id=l.item_id "
+                "WHERE l.blocker_id=?1 AND w.status='waiting' AND w.project=?2 AND w.owner='agent' AND w.kind<>'idea' "
+                "AND w.needs_review=0 AND w.member_touched='' AND w.taken_by IN ('','kostas') AND NOT EXISTS "
+                "(SELECT 1 FROM item_links b WHERE b.item_id=w.id AND b.blocker_id<>?1) "
+                "AND NOT EXISTS (SELECT 1 FROM item_links b WHERE b.item_id=?1) ORDER BY w.priority,w.id LIMIT 1",
+                field(i,"id"),field(i,"project"));
+            if (!linked) return "No linked task here can run yet. Untick send and save the answer.";
+            i=linked;
+        }
+    }
+    const char *item_id=field(i,"id"),*project=field(i,"project");
     g_autoptr(Json) prefs=catalog_preferences(),today=usage_today();
     g_autoptr(Json) running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
     why=limit_reason(prefs,today,NUM(GET(running,"n")));
@@ -106,6 +123,13 @@ static const char *start_agent(Json *i,Launch l) {
     g_autofree char *uuid=g_uuid_string_random();
     const char *session=l.parent?field(l.parent,"session"):uuid;
     if (l.parent && (!GET(l.parent,"ended_at") || !session_id(session))) return "There is no ended session to continue.";
+    if (l.parent) {
+        const char *provider=g_str_has_prefix(session,"session-")?"dsh":"claude";
+        if (*field(l.parent,"provider") && !EQ(field(l.parent,"provider"),provider)) return "This session does not match the recorded agent.";
+        if (*field(l.parent,"computer") && !EQ(field(l.parent,"computer"),g_get_host_name())) return "Continue on the original computer.";
+        if (!EQ(project,field(l.parent,"project"))) return "The item changed projects. Start a fresh run.";
+        SET(prefs,"agents.kind",STR(provider));
+    }
     Json *choices=pick_choices(i,prefs,l.automatic || l.parent || l.land?NULL:GET(board.body,"choices"));
     if (!choices) return "Invalid model, effort or permission mode.";
     g_autoptr(Json) spec=OBJ();
@@ -131,6 +155,31 @@ static const char *start_agent(Json *i,Launch l) {
         run_sql("ROLLBACK");
         return "The board changed during the launch checks. Try again.";
     }
+    g_autoptr(Json) fresh=one_sql("SELECT id FROM items WHERE id=? AND version=? AND owner=?",item_id,field(i,"version"),field(i,"owner"));
+    if (!fresh || (EQ(kind,"run") && NUM(GET(i,"needs_review")))) {
+        run_sql("ROLLBACK");
+        return "The item or its answer changed. Review it before starting.";
+    }
+    if (EQ(kind,"run")) {
+        g_autoptr(Json) claim=one_sql("SELECT 1 FROM work_attempts WHERE item_id=? AND run_id IS NULL AND ended_at IS NULL",item_id);
+        if (claim) {
+            run_sql("ROLLBACK");
+            return "Another agent holds this task. Request a handoff before starting.";
+        }
+    }
+    if (linked && !hand_over(source,l.mode)) {
+        run_sql("ROLLBACK");
+        return "Could not record this answer.";
+    }
+    if (linked || l.request) {
+        g_autoptr(Json) pending=one_sql("SELECT 1 FROM resume_requests q JOIN items i ON i.id=q.item_id "
+            "WHERE q.item_id=?1 AND q.state='pending' AND (?2 IS NULL OR (q.id=?2 AND q.auto=1)) "
+            "AND i.status='todo' AND i.owner='agent' AND i.member_touched='' AND i.needs_review=0",item_id,l.request);
+        if (!pending) {
+            run_sql("ROLLBACK");
+            return "This handoff is no longer available. Read the task again.";
+        }
+    }
     g_autoptr(Json) r=one_sql("INSERT INTO runs(item_id,project,command,session,started_from,kind,started_by,"
         "continues,cwd,choices,live) SELECT ?,?,?,?,?,?,?,?,?,?,?"
         " WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL AND (item_id=?1 OR (?4<>'' AND session=?4)))"
@@ -142,17 +191,27 @@ static const char *start_agent(Json *i,Launch l) {
         item_id,project,cmd,l.parent || strstr(cmd,"WB_SESSION")?session:"",origin,kind,
         l.automatic && !l.parent?"board":"kostas",l.parent?field(l.parent,"id"):NULL,cwd,
         json_object_object_length(uses)?json(uses):"",flags,field(prefs,"agents.at-once"),
-        l.mode==EXPLAIN || l.parent?"0":"1");
-    if (!r || !hand_over(i,l.mode)) {
+        EQ(kind,"explain")?"0":"1");
+    if (!r || (!linked && !hand_over(i,l.mode))) {
         run_sql("ROLLBACK");
         return r?"Could not record this answer or handoff.":"The item or session is busy, blocked or needs approval.";
     }
     const char *id=field(r,"id");
     g_autofree char *suffix=g_uuid_string_random(), *tag=g_strdup_printf("%s%s-%.6s",fingerprint,id,suffix);
-    if (run_sql("UPDATE runs SET tag=? WHERE id=?",tag,id)!=1 ||
-        (!l.automatic && l.mode!=EXPLAIN && !l.parent && !l.land &&
-          run_sql("UPDATE items SET taken_by='kostas',taken_at=datetime('now') WHERE id=?",item_id)!=1) ||
-        run_sql("COMMIT")<0) {
+    g_autofree char *attempt=g_uuid_string_random();
+    gboolean take=!l.automatic && l.mode!=EXPLAIN && !l.parent && !l.land;
+    if (run_sql("UPDATE runs SET tag=?,provider=?,computer=? WHERE id=?",tag,field(prefs,"agents.kind"),g_get_host_name(),id)!=1 ||
+        (EQ(kind,"run") && (
+            run_sql("UPDATE work_attempts SET ended_at=datetime('now') WHERE item_id=? AND ended_at IS NULL",item_id)<0 ||
+            run_sql("INSERT INTO work_attempts(attempt,item_id,person,provider,session,device,run_id,folder)"
+                " SELECT ?,item_id,person,provider,session,computer,id,cwd FROM runs WHERE id=?",attempt,id)!=1 ||
+            run_sql("UPDATE resume_requests SET state='claimed',attempt=? WHERE item_id=? AND state='pending'",attempt,item_id)<0)) ||
+        (take && run_sql("UPDATE items SET taken_by='kostas',taken_at=datetime('now') WHERE id=?",item_id)!=1)) {
+        run_sql("ROLLBACK");
+        return "Could not reserve the agent slot.";
+    }
+    g_autoptr(Json) reserved=one_sql("SELECT version,taken_at,(SELECT max(id) FROM notes WHERE item_id=items.id) note FROM items WHERE id=?",item_id);
+    if (!reserved || run_sql("COMMIT")<0) {
         run_sql("ROLLBACK");
         return "Could not reserve the agent slot.";
     }
@@ -167,8 +226,26 @@ static const char *start_agent(Json *i,Launch l) {
     g_autoptr(GError) error=NULL;
     g_autoptr(Json) launched=agent_job("run",spec,&error);
     if (!launched) {
-        run_sql("UPDATE runs SET status='failed',ended_at=datetime('now'),error=? WHERE id=?",
-                error?error->message:"Launch failed.",id);
+        if (run_sql("BEGIN IMMEDIATE")>=0) {
+            gboolean ok=run_sql("UPDATE runs SET status=CASE WHEN status='stopped' THEN status ELSE 'failed' END,"
+                "ended_at=datetime('now'),error=? WHERE id=? AND ended_at IS NULL",error?error->message:"Launch failed.",id)>=0 &&
+                run_sql("UPDATE work_attempts SET ended_at=datetime('now') WHERE attempt=? AND ended_at IS NULL",attempt)>=0;
+            if (ok && take) {
+                gboolean restore=l.mode==TAKE;
+                int changed=run_sql("UPDATE items SET taken_by=?1,taken_at=nullif(?2,''),"
+                    "owner=coalesce(?3,owner),status=coalesce(?4,status),kind=coalesce(?5,kind),"
+                    "decide_by=CASE WHEN ?3 IS NULL THEN decide_by ELSE nullif(?6,'') END,"
+                    "deferred_until=CASE WHEN ?3 IS NULL THEN deferred_until ELSE nullif(?7,'') END,version=version+1"
+                    " WHERE id=?8 AND version=?9 AND taken_by='kostas' AND taken_at=?10 AND"
+                    " coalesce((SELECT max(id) FROM notes WHERE item_id=items.id),0)=CAST(?11 AS INTEGER)",
+                    field(i,"taken_by"),field(i,"taken_at"),restore?field(i,"owner"):NULL,restore?field(i,"status"):NULL,
+                    restore?field(i,"kind"):NULL,field(i,"decide_by"),field(i,"deferred_until"),item_id,
+                    field(reserved,"version"),field(reserved,"taken_at"),field(reserved,"note"));
+                ok=changed>=0 && (!restore || !changed || run_sql("INSERT INTO notes(item_id,author,text)"
+                    " VALUES (?,'workbench','Launch failed. Restored the previous handoff.')",item_id)==1);
+            }
+            if (!ok || run_sql("COMMIT")<0) run_sql("ROLLBACK");
+        }
         return "Launch failed. Check this run's details.";
     }
     run_sql("UPDATE runs SET pid=?,unit=?,cwd=? WHERE id=?",field(launched,"pid"),field(launched,"unit"),
@@ -185,7 +262,7 @@ static const char *start_agent(Json *i,Launch l) {
             item_id,what,id,origin);
     if (l.automatic) { access_notify(); return ""; }
     Json *out=OBJ();
-    SET(out,"run",run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE)); SET(out,"item",items_full(item_id));
+    SET(out,"run",run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE)); SET(out,"item",items_full(linked?field(source,"id"):item_id));
     if (l.tell) SET(out,"continued",BOOL(TRUE));
     respond(201,out);
     return "";

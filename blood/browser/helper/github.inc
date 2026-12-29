@@ -75,7 +75,7 @@ static Json *code_links(const char *dir) {
     }
     if (!repo) return out;
     g_autofree char *raw = command(dir,"gh","pr","list","--state","all","--limit","200","--json",
-        "number,title,body,headRefName,state,isDraft,reviewDecision,statusCheckRollup,url,mergedAt",NULL);
+        "number,title,body,headRefName,headRefOid,baseRefName,state,isDraft,reviewDecision,statusCheckRollup,url,mergedAt",NULL);
     g_autoptr(Json) pulls = raw ? json_tokener_parse(raw) : NULL;
     EACH(pulls,i) {
         Json *p = AT(pulls,i);
@@ -90,6 +90,8 @@ static Json *code_links(const char *dir) {
         SET(pr,"checks",STR(check_state(GET(p,"statusCheckRollup"))));
         SET(pr,"url",STR(str(p,"url")));
         SET(pr,"branch",STR(str(p,"headRefName")));
+        SET(pr,"head",STR(str(p,"headRefOid")));
+        SET(pr,"base",STR(str(p,"baseRefName")));
         SET(pr,"merged_at",STR(str(p,"mergedAt")));
         mention(out,refs,content,"prs",pr);
     }

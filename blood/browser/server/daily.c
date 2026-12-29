@@ -10,7 +10,8 @@ extern void access_notify(void);
 
 #define SAME(a,b) (!g_strcmp0((a),(b)))
 #define PATH_SELECT "coalesce((SELECT f.path FROM project_folders f WHERE f.device='' AND f.project=p.slug ORDER BY f.how='set' DESC LIMIT 1),p.path) path"
-#define RECENT_DONE "owner='agent' AND branch<>'' AND status='done' AND done_at>=datetime('now','-60 days')"
+#define RECENT_DONE "owner='agent' AND branch<>'' AND status='done' AND done_at>=datetime('now','-60 days') " \
+    "AND NOT (kind='decision' AND answer<>'' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id=items.id AND revoked_at IS NULL))"
 #define NOT_LANDED "NOT EXISTS(SELECT 1 FROM notes WHERE item_id=items.id AND author='workbench' AND text LIKE 'Landed: found in %')"
 #define MARK "<meta name=\"wb-day\" content=\""
 #define TIME "%Y-%m-%d %H:%M:%S"
@@ -27,35 +28,18 @@ static void landing_facts(GTask *task,gpointer source,gpointer data,GCancellable
     Json *facts=repository_job("landing",data,NULL);
     g_task_return_pointer(task,facts,release);
 }
-// A squash commit may mention only one of several completed items. For
-// a deleted branch, retain the newest reference or historical landing note
-// as evidence, and never transfer it to a different project or later work.
-static void remember_landing(Json *known,const char *branch,Json *l) {
-    if(!*branch || !*str(l,"short") || !*str(l,"into") || !*str(l,"at")) return;
-    if(strcmp(str(l,"at"),str(GET(known,branch),"at"))>0) SET(known,branch,REF(l));
-}
-static Json *branch_evidence(const char *project,Json *items) {
-    Json *known=OBJ();
-    g_autoptr(Json) prior=rows_sql("SELECT i.branch,n.at,n.text FROM items i JOIN notes n ON n.item_id=i.id "
-        "WHERE i.project=? AND i.owner='agent' AND i.branch<>'' AND i.status='done' AND i.done_at>=datetime('now','-60 days') "
-        "AND n.author='workbench' AND n.text LIKE 'Landed: found in %' ORDER BY n.id",project);
-    g_autoptr(GRegex) pattern=g_regex_new("^Landed: found in (.+?) as ([0-9a-f]+) ?(.*)",0,0,NULL);
-    EACH(prior,n) {
-        Json *row=AT(prior,n);
-        g_autoptr(GMatchInfo) m=NULL;
-        if(!g_regex_match(pattern,str(row,"text"),0,&m)) continue;
-        g_autofree char *into=g_match_info_fetch(m,1),*hash=g_match_info_fetch(m,2),*subject=g_match_info_fetch(m,3);
-        g_autoptr(Json) fact=OBJ();
-        SET(fact,"into",STR(into)); SET(fact,"short",STR(hash)); SET(fact,"subject",STR(subject));
-        SET(fact,"by",STR("ref")); SET(fact,"at",REF(GET(row,"at")));
-        remember_landing(known,str(row,"branch"),fact);
-    }
-    EACH(items,n) {
-        Json *i=AT(items,n),*landed=GET(i,"landed");
-        if(SAME(str(i,"where"),"gone") && SAME(str(landed,"by"),"ref"))
-            remember_landing(known,str(i,"branch"),landed);
-    }
-    return known;
+// Keep evidence only while the project, assignment and both Git tips
+// still match. A previous note is history, never a delivery certificate.
+static Json *confirmed;
+gboolean daily_confirmed(Json *item,Json *repo) {
+    if(!confirmed) return FALSE;
+    Json *project=GET(confirmed,field(item,"project"));
+    const char *base=str(repo,"base"),*branch=field(item,"branch");
+    Json *tips=GET(repo,"tips"),*proof=GET(GET(project,"proofs"),field(item,"ref"));
+    return proof && *str(tips,base) && SAME(str(project,"base"),base)
+        && SAME(str(project,"baseTip"),str(tips,base)) && SAME(str(proof,"branch"),branch)
+        && SAME(str(proof,"tip"),str(tips,branch))
+        && !g_ascii_strcasecmp(str(proof,"verifiedRevision"),field(item,"revision"));
 }
 static void landings_ready(GObject *source,GAsyncResult *result,gpointer data) {
     landing_busy=FALSE;
@@ -63,21 +47,24 @@ static void landings_ready(GObject *source,GAsyncResult *result,gpointer data) {
     if(!board.db || !local_current() || !length(facts)) return;
     if(run_sql("BEGIN IMMEDIATE")<0) return;
     int changed=0;
+    if(confirmed) json_object_put(confirmed);
+    confirmed=OBJ();
     EACH(facts,j) {
         Json *project=AT(facts,j),*items=GET(project,"items");
         if(!json_object_get_boolean(GET(project,"ok"))) continue;
-        g_autoptr(Json) known=branch_evidence(str(project,"project"),items);
+        Json *proofs=OBJ();
+        SET(project,"proofs",proofs);
+        SET(confirmed,str(project,"project"),REF(project));
         EACH(items,k) {
             Json *i=AT(items,k),*landed=GET(i,"landed");
-            gboolean inherited=!landed && SAME(str(i,"where"),"gone");
-            if(inherited) landed=GET(known,str(i,"branch"));
+            if(landed && SAME(str(landed,"into"),str(project,"base"))) SET(proofs,str(i,"ref"),REF(i));
             // Match the board's automatic confirmation rule. An existing
             // branch alone is insufficient proof of a merged change.
             if(!SAME(str(landed,"by"),"ref") || !*str(landed,"short") || !*str(landed,"into")) continue;
             g_autoptr(Json) current=one_sql("SELECT id FROM items WHERE " RECENT_DONE " AND " NOT_LANDED
                 " AND project=? AND ref=? AND branch=? AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL)"
-                " AND (?4 IS NULL OR done_at<=datetime(?4,'+1 hour'))",
-                str(project,"project"),str(i,"ref"),str(i,"branch"),inherited?str(landed,"at"):NULL);
+                " AND lower(revision)=? AND (merge_target='' OR merge_target=?)",
+                str(project,"project"),str(i,"ref"),str(i,"branch"),str(i,"verifiedRevision"),str(project,"base"));
             if(!current) continue;
             const char *id=field(current,"id");
             g_autofree char *msg=g_strdup_printf("Landed: found in %s as %s %s",str(landed,"into"),str(landed,"short"),str(landed,"subject"));
@@ -95,19 +82,15 @@ void daily_landed(int64_t at) {
     if(board.demo || landing_busy || !local_current()) return;
     last_landing=at;
     g_autoptr(Json) all=rows_sql("SELECT slug," PATH_SELECT " FROM projects p WHERE archived_at IS NULL AND slug IN(SELECT project FROM items WHERE "
-                                 RECENT_DONE " AND " NOT_LANDED ")");
+                                 RECENT_DONE ")");
     g_autoptr(Json) payload=OBJ();
     Json *projects=ARR();
     SET(payload,"projects",projects);
     EACH(all,n) {
         Json *p=AT(all,n);
         if(!*str(p,"path")) continue;
-        Json *want=rows_sql("SELECT ref,branch FROM items WHERE project=? AND " RECENT_DONE " AND " NOT_LANDED,str(p,"slug"));
-        g_autoptr(Json) branches=rows_sql("SELECT DISTINCT branch FROM items WHERE project=? AND owner='agent' AND branch<>'' AND "
-            "(status IN('todo','doing','waiting') OR (status='done' AND done_at>=datetime('now','-60 days')))",str(p,"slug"));
-        Json *own=ARR();
-        EACH(branches,i) PUSH(own,REF(GET(AT(branches,i),"branch")));
-        SET(p,"own",own); SET(p,"want",want);
+        Json *want=rows_sql("SELECT ref,branch,revision FROM items WHERE project=? AND " RECENT_DONE,str(p,"slug"));
+        SET(p,"want",want);
         PUSH(projects,REF(p));
     }
     if(!length(projects)) return;

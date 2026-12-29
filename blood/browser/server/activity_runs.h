@@ -26,7 +26,7 @@ void activity_expire(void) {
     run_sql("UPDATE run_permissions SET answer='timeout',answered_at=datetime('now'),answered_by='board',"
         "message='Nobody answered within 10 minutes.' WHERE answer='' AND asked_at<=datetime('now','-10 minutes')");
     run_sql("UPDATE run_permissions SET answer='deny',answered_at=datetime('now'),answered_by='board',"
-        "message='The run has ended.' WHERE answer='' AND run_id IN (SELECT id FROM runs WHERE ended_at IS NOT NULL)");
+        "message='The run is stopping or has ended.' WHERE answer='' AND run_id IN (SELECT id FROM runs WHERE ended_at IS NOT NULL OR status='stopped')");
     permission_replies();
 }
 static Json *pending(void) { return rows_sql(PERM_ROWS " WHERE p.answer='' ORDER BY p.id"); }
@@ -37,7 +37,7 @@ void activity_permissions(int action) {
     g_autofree char *id=action==3?segment("/api/runs/","/permissions"):segment("/api/permissions/","");
     if (!id || !whole(id,1)) BAD("Invalid permission or run number.");
     if (action==3) {
-        g_autoptr(Json) run=one_sql("SELECT id,ended_at FROM runs WHERE id=?",id);
+        g_autoptr(Json) run=one_sql("SELECT id,ended_at,status FROM runs WHERE id=?",id);
         g_autofree char *tool=line(VAL("tool_name"),200);
         if (!run || !*tool) BAD("A run and tool name are required.");
         Json *input=GET(board.body,"input");
@@ -46,7 +46,7 @@ void activity_permissions(int action) {
         g_autofree char *what=line(*detail?detail:tool,250);
         g_autoptr(Json) prior=one_sql("SELECT answer FROM run_permissions WHERE run_id=? AND "
             "((answer='allow' AND scope='run' AND tool=?) OR answer='timeout') ORDER BY id DESC LIMIT 1",id,tool);
-        const char *answer=GET(run,"ended_at")?"deny":!prior?"":EQ(field(prior,"answer"),"allow")?"allow":"deny";
+        const char *answer=GET(run,"ended_at") || EQ(field(run,"status"),"stopped")?"deny":!prior?"":EQ(field(prior,"answer"),"allow")?"allow":"deny";
         if (run_sql("INSERT INTO run_permissions(run_id,tool,what,detail,tool_use_id,answer,answered_at,answered_by)"
             " VALUES(?,?,?,?,?,?6,CASE WHEN ?6<>'' THEN datetime('now') END,CASE WHEN ?6<>'' THEN 'board' ELSE '' END)",
             id,tool,what,detail,VAL("tool_use_id"),answer)!=1) FAIL("Cannot record permission.");
@@ -57,7 +57,7 @@ void activity_permissions(int action) {
         if (!EQ(answer,"run") && !EQ(answer,"allow") && !EQ(answer,"deny")) BAD("Answer allow, run or deny.");
         if (run_sql("UPDATE run_permissions SET answer=?, scope=?, answered_at=datetime('now'),"
             "answered_by='kostas', message=? WHERE id=? AND answer='' AND EXISTS"
-            "(SELECT 1 FROM runs WHERE runs.id=run_permissions.run_id AND ended_at IS NULL)",
+            "(SELECT 1 FROM runs WHERE runs.id=run_permissions.run_id AND ended_at IS NULL AND status<>'stopped')",
             EQ(answer,"deny")?"deny":"allow",EQ(answer,"run")?"run":"",EQ(answer,"deny")?"Denied on the board.":"",id)!=1)
             BAD("The permission has already been answered or its run ended.");
         run_sql("INSERT INTO notes(item_id,author,text) SELECT r.item_id,'kostas','Permission '||p.answer||' for '||p.tool"

@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { createSchema, type Db } from "../../../src/db";
 import { NOT_MOVED } from "../../../src/sync";
 import { KEEP_DAYS } from "../../../src/jobs";
+import { LEGACY_DECISIONS } from "../../../src/rulings";
 
 const ddl: {sql:string, table:string, column:string}[] = [];
 const replay = new Database(":memory:");
@@ -47,6 +48,7 @@ await Bun.write(Bun.argv[2],[
 	...records,
 	"};",
 	"static const char export_tables[] = "+JSON.stringify(tables)+";",
+	"static const char *legacy_decisions[] = {"+LEGACY_DECISIONS.map(sql=>JSON.stringify(sql)).join(",")+"};",
 	"#define JOB_KEEP_DAYS "+KEEP_DAYS,
 	"",
 ].join("\n"));

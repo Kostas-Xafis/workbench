@@ -117,7 +117,7 @@ fn in_scope(item: Item, mode: i32) -> bool {
     if closed { return false }
     match mode {
         1 => true
-        2 => item.mine
+        2 => item.mine && item.kind != "notice"
         3 => item.owner == "agent"
         5 => item.deferred
         6 => item.mine && item.kind == "decision"
