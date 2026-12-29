@@ -40,7 +40,7 @@ settings (bell, theme, folded sections) start at their defaults in the app.
 | `src/tray.rs` | system agent | Tray icon with the count, menu Open board / Needs you: N / Start on login / Phone access (owned server only) / Quit; close to tray |
 | `src/notify.rs` | system agent | `notify` command and click-back (a working first version is there) |
 | `src/web.rs` | system agent | External links to the default browser, navigation guard, new windows, downloads, permission requests |
-| `src/webkit.rs` | shared | WebKitGTK's GPU renderer kept on safely (Linux): open-files limit raised, and the web process restarted when the window isn't in use once it has piled up leaked GPU fences (NVIDIA) |
+| `src/webkit.rs` | shared | [Linux graphics](../docs/desktop-app.md#linux-notes) with GPU compositing, a Skia painting workaround for WebKitGTK 2.52 on NVIDIA 580, and an open-files limit and fence guard |
 | `src/wheel.rs` | shared | Mouse-wheel notches scaled to scroll as far as in a browser at the page's zoom (Linux) |
 | `src/probe.rs`, `src/probe.js` | phase-3 review | Debug-only probe that produced the findings below |
 | `build.rs` | shared | App commands that get `allow-*` permissions |
@@ -288,8 +288,9 @@ null (the badges on the left edge), polled by Rust (the page's own poll pauses w
   `uint32`); only ids we handed out are answered.
 - **Web** (`web.rs`, all on the main window's builder; `attach` now takes the `AppHandle` first): navigation stays
   on `server::board_url`'s origin, `tauri://`, `http(s)://tauri.localhost`, and `blob:` of the board; other http(s)/mailto
-  URLs go to the default browser (`tauri_plugin_opener::open_url`, plugin not registered) and the navigation is
-  refused. `window.open` / `target="_blank"` never open an app window: Deny + default browser. Downloads: saved
+  URLs go to the default browser and the app refuses the navigation. The browser and the bundled server
+  inherit the desktop's settings, including any explicit WebKit overrides. `window.open` and `target="_blank"`
+  also open in the default browser. Downloads are saved
   in the download folder WebKit proposed under a free name (`name (1).ext`), then `download-finished`. Every
   permission request is denied (copying needs none; `readText` isn't used).
 - **Opening in the browser works like a popup blocker** (`open_external`, phase 3). The hooks can't tell a click
