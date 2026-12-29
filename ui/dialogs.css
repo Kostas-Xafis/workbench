@@ -7,16 +7,35 @@
 .ck.passing { background: var(--check); } .ck.failing { background: var(--bug); } .ck.pending { background: var(--review); }
 #toast .toast-act { margin-left: 10px; padding: 0 2px; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 #toast { position: fixed; bottom: 18px; left: 50%; translate: -50% 0; background: var(--ink); color: var(--bg); padding: 7px 14px; border-radius: 999px; font-size: 13px; z-index: 10; box-shadow: var(--shadow); }
+.toast-check { position: relative; display: inline-block; vertical-align: middle; width: 18px; height: 18px; margin-right: var(--sp-2); background: var(--st-done-bg); color: var(--st-done); border-radius: 50%; }
+.toast-check::before { content: ""; position: absolute; top: 4px; left: 5px; width: 8px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.toast-check svg { position: absolute; width: 32px; height: 32px; left: -7px; top: -7px; opacity: 0; color: var(--bg); }
+@keyframes toast-in {
+	from { transform: translateY(28px) scale(.8); opacity: 0; }
+	58% { transform: translateY(-4px) scale(1.025); opacity: 1; }
+	82% { transform: translateY(1px) scale(.995); }
+}
+@keyframes check-in {
+	from { transform: scale(.2) rotate(-65deg); }
+	60% { transform: scale(1.24) rotate(8deg); }
+}
+@keyframes check-rays {
+	from { transform: scale(.5); opacity: 0; }
+	32% { opacity: 1; }
+	to { transform: scale(1.32); opacity: 0; }
+}
 
 dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); padding: 0;
 	width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 /* Only move the foreground. The backdrop and full-screen picture tools stay put. */
 @media (prefers-reduced-motion: no-preference) {
-	#toast:not([hidden]), #upd-note:not([hidden]) { animation: rise-in .18s var(--ease-out); }
-	dialog[open]:not(.rd-sheet, .nav-sheet, .k-viewer, .rd-mark) { animation: rise-in .16s var(--ease-out); }
-	dialog.k-anchored[open], #results:not([hidden]) { animation: drop-in .13s var(--ease-out); }
-	dialog.nav-sheet[open] { --rise: var(--sp-5); animation: rise-in .2s var(--ease-out); }
+	#toast:not([hidden]) { animation: toast-in .36s var(--ease-out); }
+	.toast-check { animation: check-in .32s .09s var(--ease-out) backwards; }
+	.toast-check svg { animation: check-rays .36s .2s ease-out; }
+	#upd-note:not([hidden]), dialog[open]:not(.rd-sheet, .nav-sheet, .k-viewer, .rd-mark) { --rise: var(--sp-5); animation: rise-in .23s var(--ease-out); }
+	dialog.k-anchored[open], #results:not([hidden]) { transform-origin: center top; animation: unfold .19s var(--ease-out); }
+	dialog.nav-sheet[open] { --rise: 48px; animation: rise-in .3s var(--ease-out); }
 }
 .dlg { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
