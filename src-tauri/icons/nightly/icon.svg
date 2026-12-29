@@ -1,13 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-	<rect width="32" height="32" rx="7.5" fill="#e8590c"/>
-	<g fill="#fff">
-		<rect x="6" y="6.5" width="5.5" height="7" rx="1.4"/>
-		<rect x="6" y="15" width="5.5" height="4.5" rx="1.4" opacity=".75"/>
-		<rect x="13.25" y="6.5" width="5.5" height="9.5" rx="1.4"/>
-		<rect x="20.5" y="6.5" width="5.5" height="13" rx="1.4" opacity=".28"/>
-		<rect x="4.5" y="22.5" width="23" height="2.6" rx="1.3"/>
-		<rect x="7" y="25.1" width="2.4" height="2.9" rx=".6" opacity=".75"/>
-		<rect x="22.6" y="25.1" width="2.4" height="2.9" rx=".6" opacity=".75"/>
-	</g>
-	<path d="M21.6 13.3l1.6 1.6 2.8-3.4" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+	<defs>
+		<linearGradient id="orange" x2="0" y2="1">
+			<stop offset="0" stop-color="#ff822e"/>
+			<stop offset="1" stop-color="#d84406"/>
+		</linearGradient>
+		<linearGradient id="fold" x2="0" y2="1">
+			<stop offset="0" stop-color="#fff5cd"/>
+			<stop offset=".5" stop-color="#ffbb65"/>
+			<stop offset="1" stop-color="#f5812d"/>
+		</linearGradient>
+		<linearGradient id="paper" x2="0" y2="1">
+			<stop offset="0" stop-color="#ffffff"/>
+			<stop offset="1" stop-color="#fff9ec"/>
+		</linearGradient>
+	</defs>
+	<rect width="128" height="128" rx="30" fill="url(#orange)"/>
+	<path fill="url(#fold)" d="M14 34H36L54 94H32Z"/>
+	<path fill="url(#fold)" d="M53 34H75L94 94H72Z"/>
+	<path fill="url(#paper)" d="M53 34H75L54 94H32Z"/>
+	<path fill="url(#paper)" d="M92 34H114L94 94H72Z"/>
 </svg>
