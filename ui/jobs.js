@@ -5,12 +5,12 @@
 // poll asks every time, so the count stays right on any page. An older board has no such route: then the page says so.
 // Runs on GitHub (the answer's `github`: CI and builds per project) are one more block after the computers, drawn the
 // same way.
-const jobs = { data: null, open: new Set(), running: -1 };
+const jobs = { data: null, open: new Set(), running: -1, ref: "" };
 const jbSec = document.createElement("section");
 jbSec.className = "jb";
 jbSec.setAttribute("aria-label", "Jobs");
 jbSec.hidden = true;
-jbSec.innerHTML = `<h2>Jobs <i></i></h2><div class="jb-devs"></div><div class="jb-gh" hidden></div><div class="jb-limits"></div><p class="jb-none" hidden></p>`;
+jbSec.innerHTML = `<h2>Jobs <i></i><span class="jb-filter"></span></h2><div class="jb-devs"></div><div class="jb-gh" hidden></div><div class="jb-limits"></div><p class="jb-none" hidden></p>`;
 const jobsEl = $("#jobs-view");
 jobsEl.append(jbSec);
 const jobsOn = () => !jobsEl.hidden;
@@ -19,15 +19,30 @@ const JB_FROM = { given: "the agent's estimate", progress: "from its progress", 
 const JB_COMPUTER = '<rect x="2" y="2.75" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 10.75v2.75"/>';
 // What the page shows: devices with jobs, the empty ones left out. With the nav's switch on a group (orgs.js), only
 // its projects' jobs (one of no project shows under All only).
-function jbView() {
+function jbForItem(groups, ref) {
+	if (!ref) return groups;
+	const linked = (j) => j.item?.ref === ref;
+	return groups.map((d) => ({ ...d, running: d.running.filter(linked), recent: d.recent.filter(linked) })).filter((d) => d.running.length || d.recent.length);
+}
+function jbView(ref = "") {
 	const all = jobs.data?.devices ?? [];
 	const devs = scopeNow() ? all.map((d) => ({ ...d, running: d.running.filter((j) => inGroup(j.project)), recent: d.recent.filter((j) => inGroup(j.project)) })) : all;
-	return devs.filter((d) => d.running.length || d.recent.length);
+	return jbForItem(devs.filter((d) => d.running.length || d.recent.length), ref);
 }
 // GitHub's projects, the ones with nothing to show left out.
-function jbGhView() {
-	return (jobs.data?.github?.projects ?? []).filter((g) => inGroup(g.project) && (g.running.length || g.recent.length));
+function jbGhView(ref = "") {
+	return jbForItem((jobs.data?.github?.projects ?? []).filter((g) => inGroup(g.project) && (g.running.length || g.recent.length)), ref);
 }
+// A job's item link also works in reverse, including a failed CI run.
+hooks.readerProps.push({ order: 115, html: (item, reader) => {
+	if (reader.compose || !item.ref) return "";
+	const groups = [...jbView(item.ref), ...jbGhView(item.ref)];
+	const running = groups.flatMap((g) => g.running), recent = groups.flatMap((g) => g.recent);
+	if (!running.length && !recent.length) return "";
+	const failed = recent.filter((j) => j.status === "failed").length;
+	const label = [running.length && `${running.length} running`, failed && `${failed} failed`, recent.length > failed && `${recent.length - failed} finished`].filter(Boolean).join(" · ");
+	return readerProp("Jobs", `<a href="#jobs/item/${encodeURIComponent(item.ref)}">${esc(label)}</a>`);
+} });
 onScope(() => { if (jobs.data) { jobsRender(); navCount("jobs", jobs.running || "", "running"); } });
 const jobsRunning = () => jbView().reduce((n, d) => n + d.running.length, 0) + jbGhView().reduce((n, g) => n + g.running.length, 0);
 
@@ -75,7 +90,7 @@ function jbRunning(j) {
 }
 function jbRecent(j) {
 	const mark = j.status === "failed" ? chip(j.exit_code != null ? `failed · exit ${j.exit_code}` : "failed", "failed") : j.status === "stopped" ? chip("stopped") : "";
-	return `<div class="jb-fin is-${esc(j.status)}" title="${esc(j.command)}"><span class="jb-ft">${esc(j.title)}</span>
+	return `<div class="jb-fin is-${esc(j.status)}" title="${esc(j.command)}"><span class="jb-ft">${esc(j.title)}</span>${jbRef(j.item)}
 		<span class="jb-fm">${j.project ? `${esc(projectName(j.project))} · ` : ""}${esc(took(j.started_at, j.ended_at))}${j.ended_at ? ` · ${esc(ago(j.ended_at))}` : ""}</span>${mark}</div>`;
 }
 
@@ -97,7 +112,7 @@ function jbGhRunning(r) {
 function jbGhFin(r) {
 	const mark = r.status === "failed" ? chip("failed", "failed") : r.status === "cancelled" || r.status === "skipped" ? chip(r.status) : "";
 	const facts = [jbBranch(r.branch), esc(took(r.started_at, r.ended_at)), r.ended_at ? esc(ago(r.ended_at)) : ""].filter(Boolean).join(" · ");
-	return `<div class="jb-fin is-${esc(r.status)}">${jbLink(r, "jb-ft", esc(jbRunName(r)))}<span class="jb-fm">${facts}</span>${mark}</div>`;
+	return `<div class="jb-fin is-${esc(r.status)}">${jbLink(r, "jb-ft", esc(jbRunName(r)))}${jbRef(r.item)}<span class="jb-fm">${facts}</span>${mark}</div>`;
 }
 // A failed run must not hide in the fold: each workflow's newest finished run, when it failed.
 const jbGhFailed = (recent) => {
@@ -121,13 +136,13 @@ function jbFold(el, key, list, fn) {
 	const det = el.querySelector("details");
 	det.dataset.fold = key;
 	det.hidden = !list.length;
-	det.open = jobs.open.has(key);
+	det.open = !!jobs.ref || jobs.open.has(key);
 	el.querySelector("summary").textContent = `Finished today · ${list.length}`;
 	keyedList(el.querySelector(".jb-fins"), list, (j) => j.id, fn);
 }
 
 function jbGhRender() {
-	const el = jbSec.querySelector(".jb-gh"), gh = jbGhView();
+	const el = jbSec.querySelector(".jb-gh"), gh = jbGhView(jobs.ref);
 	el.hidden = !gh.length;
 	jbSec.querySelector(".jb-limits").innerHTML = (jobs.data.github?.limits ?? []).map((l) => `<p>${esc(l)}</p>`).join("");
 	if (!gh.length) { keyedList(el, [], () => "", () => ""); return; }
@@ -153,16 +168,17 @@ function jobsRender() {
 	if (!jobsOn()) return;
 	jbSec.hidden = false;
 	const none = jbSec.querySelector(".jb-none");
+	paint(jbSec.querySelector(".jb-filter"), jobs.ref ? `for wb-${esc(jobs.ref)} · <a href="#jobs">All jobs</a>` : "");
 	if (!jobs.data) {
 		none.hidden = false;
 		paint(none, "This board doesn't list jobs yet: update it, and they show here.");
 		return;
 	}
-	const devs = jbView(), gh = jbGhView();
-	jbSec.querySelector("h2 i").textContent = jobs.running || "";
+	const devs = jbView(jobs.ref), gh = jbGhView(jobs.ref);
+	jbSec.querySelector("h2 i").textContent = [...devs,...gh].reduce((n, d) => n + d.running.length, 0) || "";
 	none.hidden = !!(devs.length || gh.length);
 	const empty = `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " Runs on GitHub show by themselves." : ""}`;
-	paint(none, devs.length || gh.length ? "" : empty);
+	paint(none, devs.length || gh.length ? "" : jobs.ref ? "No current or recent jobs in this group for this item." : empty);
 	// A block's own HTML is fixed (only its name), so the poll leaves an open "Finished today" and the focus alone;
 	// what changes is painted into its parts.
 	const list = jbSec.querySelector(".jb-devs");
@@ -180,7 +196,7 @@ function jobsRender() {
 // The block's own open state, kept here because the poll must not close it.
 jbSec.addEventListener("toggle", (e) => {
 	const key = e.target.dataset?.fold;
-	if (key === undefined) return;
+	if (key === undefined || jobs.ref) return;
 	if (e.target.open) jobs.open.add(key);
 	else jobs.open.delete(key);
 }, true);
@@ -194,8 +210,8 @@ jbSec.addEventListener("click", (e) => {
 defineView({
 	name: "jobs",
 	el: jobsEl,
-	match: (h) => (h === "#jobs" ? {} : null),
-	show: () => { jobsRender(); jobsLoad(); },
+	match: (h) => { const m = h.match(/^#jobs(?:\/item\/([a-z0-9]+))?$/i); return m ? { ref: m[1]?.toLowerCase() || "" } : null; },
+	show: ({ ref }) => { jobs.ref = ref; jobsRender(); jobsLoad(); },
 	title: "Jobs",
 	nav: "jobs",
 });

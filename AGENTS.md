@@ -1,0 +1,21 @@
+# Workbench
+
+One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos (Inbox, Agents, Projects).
+A Bun server with SQLite and no runtime dependencies; the desktop app (Tauri) is optional. See README.md and docs/.
+
+<!-- workbench rules v7: kept by `wb integrate`; run it again to update. Project notes go outside these markers. -->
+## Open work lives on the workbench
+
+Konstantinos tracks open work across projects on one board. This project is `workbench` there. Use `wb open` for the board, the `wb` command or the Workbench MCP tools for agent work. Keep tasks, bugs, ideas and requests on the board. Never keep a second list in Markdown.
+
+- **Read the brief.** When a prompt names an item, first use `wb show <ref>` (get_item). Read the body, notes and pictures. Record any answer or result from Konstantinos word for word with `wb note` (add_note) before acting on it.
+- **Claim the task.** Use `wb start <ref> --branch <branch>` (start_item). File new work first with `wb add "…"` (add_item). When asked to pick the next task, use `wb next --claim` (start_item with ref "next"). Read the returned brief. Keep the attempt for writes, especially without a linked session (`--attempt` or MCP `attempt`). If another agent holds it, arrange a handoff. Never reopen or take over work implicitly.
+- **Keep the original task.** If blocked, record what passed and the next step. Use `wb wait <ref> "why" --on <blocker>` (wait_item with on) or file a new request with `--blocks <ref>` (add_item with blocks). The task returns to to-do after the last blocker clears. Follow the answer on the original task.
+- **Finish and verify.** Use `wb done <ref> "what changed"` (finish_item). Include the branch, revision, merge target, verification and remaining risks where known. Finished work on an unmerged branch is done too. Name the branch so the board can check delivery. Never leave completed work in doing or waiting for a merge, a pull request or CI.
+- **Decide what you can.** First read `wb rulings` (list_rulings) and follow them. Ask about money, accounts, stores, irreversible actions or what the product should be. Record a decision only when Konstantinos has given an answer. Turn a draft of a human ruling into one clear line with `wb rule <id> "…"` (update_ruling).
+- **Ask clearly.** Read `wb guide` before your first request. Give your recommendation and why. Use one decision for related questions (`--pick many`). Consequential or uncertain decisions need explicit answers. Only low-risk reversible choices may use `--approval routine` for timed defaults. Use a check for numbered steps with expected results, setup for exact clicks and what to copy back, and a notice for what changed. Reviews and notices close after the usual wait. Write for a phone, in plain words with all needed information in the body. Use `--goal` for the goal it serves.
+- **Attach evidence.** Anything on screen gets a screenshot on its item with `wb image add <ref> shot.png "what to look at"` (attach_image). Keep the file out of the repo.
+- **Long local work** runs under `wb job run "what it is" -- <command>` (job) so the board shows where it runs and when it ends.
+- **Item refs** go in brackets at the end of commit titles and PR titles. Keep refs out of code and committed docs. A pull request number is never an item ref.
+- **No wb and no MCP server?** End your report with a "For the workbench" list of what to add, start, finish or ask, and Konstantinos files it.
+<!-- /workbench rules -->

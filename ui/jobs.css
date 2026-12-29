@@ -3,6 +3,8 @@
 
 .jb h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-13); font-weight: 600; display: flex; align-items: center; gap: var(--sp-2); }
 .jb h2 i { font-style: normal; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.jb-filter { font-weight: 400; color: var(--muted); }
+.jb-filter a { color: var(--accent); }
 .jb-devs { display: flex; flex-direction: column; gap: var(--sp-4); }
 .jb-none { margin: 0; padding: var(--sp-6) var(--sp-5); border: 1px dashed var(--line); border-radius: var(--r-lg); font-size: var(--fs-13); line-height: 1.6; color: var(--muted); text-align: center; }
 .jb-none code { font-family: var(--mono); font-size: var(--fs-12); padding: 1px var(--sp-1); border-radius: var(--r-sm); background: var(--sunk); color: var(--ink); }
@@ -91,4 +93,4 @@ a.jb-title, a.jb-ft { color: inherit; text-decoration: none; }
 /* Its own place, at the foot of the nav beside Settings and Usage. */
 #jobs-view { flex: 1; min-height: 0; overflow: auto; padding: 18px 18px 56px; }
 #jobs-view .jb { max-width: 900px; }
-#jobs-view .jb > h2 { display: none; } /* the top bar says Jobs */
+#jobs-view .jb > h2:has(.jb-filter:empty) { display: none; } /* the top bar says Jobs */

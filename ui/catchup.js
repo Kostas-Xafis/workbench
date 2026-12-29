@@ -28,8 +28,16 @@ const cuOn = () => !catchEl.hidden;
 /* ---------- What finished ---------- */
 
 async function catchLoad() {
-	const data = await api("/api/catchup").catch(() => cu.data);
-	if (data === cu.data) return;
+	let data;
+		const failed = cu.error;
+		try { data = await api("/api/catchup"); cu.error = false; }
+		catch {
+			cu.error = true;
+			if (ibOn()) ibPaintHead();
+			if (cuOn()) cuRender();
+			return;
+		}
+	if (data === cu.data && !failed) return;
 	cu.data = data;
 	if (ibOn()) ibPaintHead();
 	// At the end of the walk: more finished meanwhile.
@@ -38,17 +46,40 @@ async function catchLoad() {
 // What the nav's switch shows (orgs.js), as every list of the board.
 const catchDone = () => (cu.data?.done ?? []).filter((d) => inGroup(d.project));
 
-// The Inbox's way in: a few of the pictures, how much finished and since when. "" when there's nothing.
+// Notices stay on their original items. Opening an update retains its pictures, history and reply controls.
+const catchUpdates = () => (ib.q?.items ?? []).filter(i => i.kind === "notice" && ibInProject(i));
 function catchStrip() {
-	const done = catchDone();
-	if (!done.length) return "";
+	const done = catchDone(), updates = catchUpdates();
+	if (!done.length && !updates.length && !cu.error) return "";
+	const n = updates.length;
 	const pics = done.filter((d) => d.pics?.length).slice(0, 3);
-	return `<a class="cu-strip" href="#catchup">
+	const summary = [n && `${n} update${n === 1 ? "" : "s"}`, done.length && `${done.length} finished`].filter(Boolean).join(" · ");
+	return `<a class="cu-strip" href="${n ? "#catchup/updates" : "#catchup"}">
 		${pics.length ? `<span class="cu-pile" aria-hidden="true">${pics.map((d) => `<img src="${cuImg(d.pics[0])}" alt="" loading="lazy">`).join("")}</span>` : ""}
-		<span class="cu-strip-t"><b>${done.length} finished</b><small>since ${esc(when(cu.data.since))}</small></span>
-		<span class="cu-go">Catch up</span></a>`;
+		<span class="cu-strip-t"><b>Catch up</b><small>${cu.error ? "Couldn’t refresh finished work. " : ""}${summary}</small></span>
+		<span class="cu-go">${n ? "View updates" : "View work"} →</span></a>`;
 }
 
+function cuDigest() {
+	const groups = new Map(), list = catchUpdates();
+	for (const i of list) {
+		if (!groups.has(i.project)) groups.set(i.project, []);
+		groups.get(i.project).push(i);
+	}
+	const projectUpdates = [...groups].map(([project, items]) => `<section>
+		<header>${cuProject(project)} <span>${items.length}</span></header>
+		${items.sort((a,b) => b.id - a.id).map(i => `<button type="button" class="cu-update" data-cu-open="${i.id}">
+			<span><b>${esc(i.title)}</b>${i.summary ? `<small>${esc(i.summary)}</small>` : ""}</span>
+			<small>${i.image_count ? glyph("image") + " " : ""}${esc(ago(i.created_at, {short:true}))} ›</small></button>`).join("")}
+	</section>`).join("");
+	const done = catchDone().length;
+	paint(catchEl, `<div class="cu-digest"><div>
+		<header><a href="${ibHash(false, ib.project)}">← Inbox</a>${done ? `<a href="#catchup">${done} finished →</a>` : ""}</header>
+		<h2>Project updates</h2><p>Open an update to see details or ask for changes.</p>
+		${cu.error || ib.loadError ? '<p role="alert">Couldn’t refresh. <button data-cu="retry">Retry</button></p>' : ""}
+		${projectUpdates || (!ib.loaded ? "<p>Loading…</p>" : ib.loadError ? "" : "<p>There are no new updates here.</p>")}
+	</div></div>`);
+}
 /* ---------- The walk ---------- */
 
 function cuBuild() {
@@ -78,7 +109,7 @@ function cuStart() {
 const cuSlide = () => cu.slides?.[cu.at];
 const cuPics = () => (cuSlide()?.type === "work" ? cuSlide().item.pics : []);
 function cuGo(to) {
-	if (!cu.slides?.length) return;
+	if (cu.digest || !cu.slides?.length) return;
 	to = Math.max(0, Math.min(cu.slides.length - 1, to));
 	if (to === cu.at) return;
 	cu.dir = to > cu.at ? 1 : -1;
@@ -158,13 +189,15 @@ const CU_DRAW = { cover: cuCover, work: cuWork, rest: cuRest, end: cuEnd };
 
 function cuRender(moved = false) {
 	if (!cuOn()) return;
+	if (cu.digest) return cuDigest();
+	if (cu.error && !cu.slides?.length) return paint(catchEl, '<div class="cu-end" role="alert">Couldn’t refresh finished work. <button data-cu="retry">Retry</button><button data-cu="leave">Inbox</button></div>');
 	if (!cu.slides) return paint(catchEl, `<div class="cu-end"><p>Loading…</p></div>`);
 	if (!cu.slides.length) return paint(catchEl, `<div class="cu-end"><div class="ib-calm">${glyph("check")}</div>${emptyState("Nothing new", `No agent finished anything since ${when(cu.data.since)}.`, '<button type="button" class="ghost" data-cu="leave">To the Inbox</button>')}</div>`);
 	const s = cuSlide(), last = cu.slides.length - 1;
 	// Not while you're writing: drawing again would take the words with it.
 	if (cu.writing && !moved && $(".cu-write", catchEl)) return;
 	const typed = $(".cu-write textarea", catchEl)?.value;
-	paint(catchEl, `<div class="cu-top"><div class="cu-bar" role="progressbar" aria-label="How far" aria-valuemin="0" aria-valuemax="${last}" aria-valuenow="${cu.at}">${cu.slides.map((_, n) => `<i class="${n <= cu.at ? "on" : ""}"></i>`).join("")}</div>
+	paint(catchEl, `<div class="cu-top">${catchUpdates().length ? `<a href="#catchup/updates">${catchUpdates().length} updates</a>` : ""}<div class="cu-bar" role="progressbar" aria-label="How far" aria-valuemin="0" aria-valuemax="${last}" aria-valuenow="${cu.at}">${cu.slides.map((_, n) => `<i class="${n <= cu.at ? "on" : ""}"></i>`).join("")}</div>
 			<button type="button" class="icon-btn" data-cu="leave" title="Leave (Esc): it opens here again" aria-label="Leave"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button></div>
 		<div class="cu-slide">${CU_DRAW[s.type](s)}</div>
 		${s.type === "cover" || s.type === "end" ? "" : `<div class="cu-foot"><button type="button" class="ghost" data-cu="prev"${cu.at ? "" : " disabled"} aria-label="Back">${cuIcon(CU_ARROW.prev)}</button><span>${cu.at + (cu.slides[0].type === "cover" ? 0 : 1)} of ${last - (cu.slides[0].type === "cover" ? 1 : 0)}</span><button type="button" class="primary" data-cu="next">Next ${cuIcon(CU_ARROW.next)}</button></div>`}`);
@@ -183,6 +216,7 @@ function cuRender(moved = false) {
 
 const cuOpen = (id) => openItemById(id).catch((e) => toast(e.message));
 const CU_DO = {
+	retry: () => Promise.all([catchLoad(), inboxLoad()]).then(() => cuRender()),
 	next: () => cuGo(cu.at + 1),
 	prev: () => cuGo(cu.at - 1),
 	skip: () => { cuSeen(); goHome(); },
@@ -198,6 +232,7 @@ catchEl.addEventListener("click", (e) => {
 	if (t.dataset.cu) return CU_DO[t.dataset.cu]?.();
 	if (t.dataset.cuTo) return cuGo(Number(t.dataset.cuTo));
 	if (t.dataset.cuPic) { cu.pic = Number(t.dataset.cuPic); return cuRender(); }
+	if (cu.digest && t.dataset.cuOpen) return openItemById(t.dataset.cuOpen, { list: [...catchEl.querySelectorAll("[data-cu-open]")].map(b => Number(b.dataset.cuOpen)) }).catch(e => toast(e.message));
 	if (t.dataset.cuOpen) return cuOpen(Number(t.dataset.cuOpen));
 	if (t.dataset.cuTab) { ibSetTab(t.dataset.cuTab); goHome(); }
 });
@@ -220,6 +255,7 @@ catchEl.addEventListener("submit", async (e) => {
 });
 document.addEventListener("keydown", (e) => {
 	if (!cuOn() || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+	if (cu.digest) { if (e.key === "Escape") goHome(); return; }
 	if (e.target.closest?.(".cu-write")) { if (e.key === "Escape") { e.preventDefault(); CU_DO.unwrite(); } return; }
 	if (rdTyping()) return;
 	const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -250,18 +286,21 @@ catchEl.addEventListener("touchend", (e) => {
 defineView({
 	name: "catchup",
 	el: "#catchup-view",
-	match: (h) => (h === "#catchup" ? {} : null),
-	show() {
+	match: (h) => (h === "#catchup" ? {} : h === "#catchup/updates" ? {digest:true} : null),
+	show(p) {
+		cu.digest = !!p.digest;
+		if (cu.digest) inboxLoad().then(() => cuRender());
 		cu.slides = null;
 		if (cu.data) cuStart();
 		cuRender();
-		catchLoad().then(() => { if (cuOn() && !cu.slides) cuStart(); });
+		catchLoad().then(() => { if (cuOn() && cu.data && !cu.slides) cuStart(); });
 		requestAnimationFrame(() => catchEl.focus({ preventScroll: true }));
 	},
 	hide() { cu.slides = null; },
 	title: "Catch up",
 	nav: "inbox",
 });
+hooks.readerClosed.push(() => { if (cuOn() && cu.digest) inboxLoad().then(() => cuRender()); });
 hooks.start.push(() => catchLoad());
 hooks.refresh.push(() => { if (ibOn() || cuOn()) catchLoad(); });
 onScope(() => { if (cuOn()) cuStart(); });

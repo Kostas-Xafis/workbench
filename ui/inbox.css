@@ -125,3 +125,11 @@ dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }
 .ib-list .k-meta strong { color: var(--ink); font-weight: 550; }
 .ib-list .k-right { flex-direction: column-reverse; gap: var(--sp-1); align-items: end; color: var(--muted); }
 .ib-images { display: inline-flex; gap: var(--sp-1); align-items: center; font-variant-numeric: tabular-nums; }
+
+.ib-resume { display: block; margin-top: var(--sp-1); color: var(--accent); font-weight: 550; }
+.ib-list .k-row:has(.ib-resume) .k-meta { -webkit-line-clamp: 4; line-clamp: 4; }
+.ib-list .k-row:has(.ib-resume) { padding-block: var(--sp-4); }
+.ib-list .k-row:has(.ib-resume) .k-title { white-space: normal; font-size: var(--fs-15, 15px); line-height: 1.35; }
+.ib-tabs { justify-content: space-between; }
+.ib-tab { min-width: 0; }
+@media (max-width: 380px) { .ib-tab { padding-inline: var(--sp-1); } }

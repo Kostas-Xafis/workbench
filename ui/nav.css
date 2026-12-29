@@ -47,7 +47,15 @@ select.nav-scope { width: 100%; margin: 0 0 var(--sp-1); font-size: var(--fs-12)
 .nav-warn.st-stuck { background: var(--st-stuck-bg); color: var(--st-stuck); }
 .nav-warn.st-failed { background: var(--st-failed-bg); color: var(--st-failed); }
 .nav-warn:hover { filter: brightness(.97); }
-.nav-foot { border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.nav-foot { border-top: 1px solid var(--line); padding-top: var(--sp-2); max-height: 55%; overflow-y: auto; }
+#nav-tools summary { cursor: pointer; list-style: none; }
+#nav-tools summary::-webkit-details-marker { display: none; }
+#nav-tools[open] summary .nav-n { display: none; }
+@media (min-width: 1101px) {
+	#nav-tools summary::after { content: ""; height: 6px; width: 6px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 4px; }
+	#nav-tools[open] summary::after { transform: rotate(225deg); }
+	#nav-tools .nav-list { margin: 2px 0 4px var(--sp-4); }
+}
 .nav-foot .nav-row { color: var(--muted); }
 .nav-foot .nav-row:hover, .nav-foot .nav-row[aria-current="page"] { color: var(--ink); }
 #notify[aria-pressed="true"] .nav-ic { color: var(--accent); }
@@ -85,7 +93,7 @@ dialog.nav-sheet { margin: auto 0 0; width: 100%; max-width: 100%; border-radius
 		box-shadow: 0 0 0 1px var(--line); display: grid; place-items: center; font-size: var(--fs-11); line-height: 1; }
 }
 
-/* Phones: no column; a bar at the bottom with the views' entries, Projects, Pages and More. */
+/* Phones: the primary views, Projects and More. */
 @media (max-width: 760px) {
 	body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 	#nav { display: none; }

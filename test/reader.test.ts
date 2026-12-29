@@ -12,6 +12,24 @@ ${functions.join("\n")}
 return { rdFocus, rdSpot };`)();
 const review = { kind: "review", owner: "kostas", status: "todo" } as const;
 
+test("bulk, swipe and Enter ignore protected questions even with a recommendation and overdue default", () => {
+	const inbox = readFileSync(join(import.meta.dir, "../ui/inbox.js"), "utf8");
+	const helpers = readFileSync(join(import.meta.dir, "../ui/answer.js"), "utf8").split("// Items this tab")[0];
+	const choices = inbox.match(/function ibRecOf[^]*?function ibPrimary[^]*?\n}/)![0];
+	const bulk = inbox.match(/const ibAcceptable = .*;/)![0];
+	const { ibPrimary, ibAcceptable, askTicked, askDue } = new Function("ibTabItems", helpers + choices + bulk +
+		'const OPEN = ["todo"], ib = {tab:"answer"}; return { ibPrimary, ibAcceptable, askTicked, askDue };')(() => items);
+	const decision = { ...review, kind: "decision", options: '["Yes","No"]', recommended: '["Yes"]', default_answer: "Yes", decide_by: "2000-01-01" };
+	const items = [decision, { ...decision, approval: "explicit", pick: "many" }, { ...decision, approval: "routine" }];
+	for (const item of items.slice(0, 2)) {
+		expect(ibPrimary(item)).toBeNull();
+		expect([...askTicked(item)]).toEqual([]);
+		expect(askDue(item)).toBeNull();
+	}
+	expect(ibPrimary(items[2]).answer).toBe("Yes");
+	expect(ibAcceptable()).toEqual([items[2]]);
+});
+
 test("a review pulls the question out of the background and preserves the complete long brief", () => {
 	const body = "Background.\n\n```\nQuestion: Skip this example.\n```\n**What I need from you.** Check the zoom.\n\n" + "Details. ".repeat(80).trim();
 	expect(rdFocus({ ...review, body })).toMatchObject({ label: "What to review", text: "Check the zoom.", fold: true, rest: body });

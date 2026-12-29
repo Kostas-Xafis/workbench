@@ -128,7 +128,8 @@ function pjHeader() {
 	const inbox = navMine(pv.slug), look = typeof inboxAsks === "function" ? inboxAsks(pv.slug).look : 0;
 	// Reviews and notices go ahead by themselves: said quietly, not counted.
 	const quiet = look ? `<span title="They go ahead by themselves; look when you like">${look} to look at</span>` : "";
-	const line = [pjRepoLine(), inbox ? `<a href="#inbox/${encodeURIComponent(pv.slug)}">${inbox} in your inbox</a>` : "", quiet].filter(Boolean).join("&nbsp;· ");
+	const slug = encodeURIComponent(pv.slug);
+	const line = [pjRepoLine(), inbox ? `<a href="#inbox/${slug}">${inbox} in your inbox</a>` : "", quiet, `<a href="#agents/${slug}">Agent activity</a>`].filter(Boolean).join("&nbsp;· ");
 	const auto = typeof autopilotHtml === "function" ? autopilotHtml(pv.slug) : "";
 	return `<div class="pj-id">${logo(p)}<div class="pj-name"><h1>${esc(p.name)}</h1>${line ? `<div class="pj-line">${line}</div>` : ""}${auto}</div></div>
 		<div class="pj-side">${pjGoalHtml()}${pjTrackerAdd()}</div>${pjMeters()}`;
@@ -174,12 +175,19 @@ function pjComposer() {
 }
 
 const pjAge = (t) => (t ? esc(ago(t, { short: true })) : "");
-const pjLive = (i) => (i.alive ? `<span class="pj-live" title="An agent is on it now"></span>` : "");
+const pjLive = (i) => (typeof runActive === "function" && runActive(i.id) ? `<span class="pj-live" title="Run in progress"></span>` : "");
 // Who started a run, by name: the owner (runs record "kostas"), the board itself, or a member's name.
 const runStarter = (r) => (!r.started_by || r.started_by === "kostas" || r.started_by === "web" ? setting("name") || "The owner" : r.started_by === "board" ? "The board" : r.started_by);
 function pjRunState(i) {
 	const r = typeof runActive === "function" ? runActive(i.id) : null;
-	if (!r) return "";
+	if (i.needs_review) return chip("Review withdrawn answer", "stuck");
+	if (!r) {
+		if (i.status !== "doing" || i.stale) return "";
+		const last = [i.alive_at || "", i.updated_at || ""].sort()[1];
+		const state = i.alive ? "Recent activity" : "Quiet";
+		return chip(last ? `${state} · ${ago(last)}` : state);
+	}
+	if (r.status === "stopped") return chip("Stop requested");
 	// Whose agent, once the board has more than one person (live updates: you see who is on what).
 	const team = typeof live === "object" && live.team;
 	return chip(`${team ? `${runStarter(r)}'s agent` : "agent running"} · ${took(r.started_at)}`, "running");
@@ -224,7 +232,7 @@ function pjSection(key, title, n, extra = "") {
 }
 function pjRow(i, kind) {
 	const sel = pv.sel === i.id;
-	if (kind === "doing") return row(i, { meta: pjMeta(i, [pjRunState(i)]), right: pjLive(i), selected: sel });
+	if (kind === "doing") return row(i, { meta: pjMeta(i), right: pjRunState(i), selected: sel });
 	if (kind === "next") {
 		const r = pjRunState(i);
 		return `<div class="pj-item" role="none" data-id="${i.id}"><span class="pj-grip" title="Drag to reorder (or Alt+↑/↓)" aria-hidden="true"><svg viewBox="0 0 8 14" width="8" height="14"><g fill="currentColor"><circle cx="2" cy="3" r="1.1"/><circle cx="6" cy="3" r="1.1"/><circle cx="2" cy="7" r="1.1"/><circle cx="6" cy="7" r="1.1"/><circle cx="2" cy="11" r="1.1"/><circle cx="6" cy="11" r="1.1"/></g></svg></span>${row(i, { meta: pjMeta(i), right: (r || pjLive(i)) + pjRunBtn(i), selected: sel })}</div>`;

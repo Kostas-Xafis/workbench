@@ -50,7 +50,7 @@ test("Jobs keeps both counts fresh off screen without touching its rows", async 
 		const $ = () => jobsElStub, onScope = () => {}, defineView = () => {};
 		const document = { createElement: () => ({ setAttribute() {}, addEventListener() {},
 			querySelector() { countDraw(); return {}; } }) };
-		const hooks = { start: [], refresh: [] }, scopeNow = () => "", inGroup = () => true;
+		const hooks = { start: [], refresh: [], readerProps: [] }, scopeNow = () => "", inGroup = () => true;
 		const agOn = () => true, paint = () => {};
 		${ui("jobs")}
 		return { jobsLoad, jobsRender };`)(jobsEl, async () => answer, (_: string, count: number | string) => counts.push(count),
@@ -65,6 +65,27 @@ test("Jobs keeps both counts fresh off screen without touching its rows", async 
 	jobsEl.hidden = false;
 	jobsRender();
 	expect(draws).toBeGreaterThan(0);
+});
+
+test("linked jobs include failed checks and preserve the board-wide count", () => {
+	const { jobs, link, jbView, jbGhView, jobsRunning, match } = new Function(`
+		let match;
+		const $ = () => ({append(){}}), onScope = () => {}, defineView = v => { match = v.match; };
+		const document = { createElement: () => ({ setAttribute() {}, addEventListener() {} }) };
+		const hooks = { start: [], refresh: [], readerProps: [] }, scopeNow = () => "", inGroup = () => true;
+		const esc = String, readerProp = (key, html) => html;
+		${ui("jobs")}
+		return { jobs, link: hooks.readerProps[0].html, jbView, jbGhView, jobsRunning, match };`)();
+	const item = { ref: "abcd" };
+	const running = [{ item }, { item: null }];
+	jobs.data = { devices: [{ running, recent: [] }], github: { projects: [{ running: [], recent: [{ item, status: "failed" }] }] } };
+	expect(link(item, {})).toContain('href="#jobs/item/abcd">1 running · 1 failed');
+	expect(link({ ref: "efgh" }, {})).toBe("");
+	expect(match("#jobs/item/abcd")).toEqual({ ref: item.ref });
+	expect(match("#jobs")).toEqual({ ref: "" });
+	expect(jbView(item.ref)[0].running).toHaveLength(1);
+	expect(jbGhView(item.ref)[0].recent).toHaveLength(1);
+	expect(jobsRunning()).toBe(2);
 });
 
 test("waiting replies and loader updates draw once per frame, newest details win", async () => {

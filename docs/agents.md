@@ -11,6 +11,16 @@ Settings → About has a short prompt to paste into a session in any project. Th
 - **AGENTS.md is where they go,** with a CLAUDE.md that pulls it in (`@AGENTS.md`): Codex and most other agents never read CLAUDE.md. Where the rules are only in CLAUDE.md, the guide has the agent move them.
 - `wb start` records the desktop-app session, and the item links back to it.
 
+## Picking up work and handing it back
+
+`wb next` previews the next eligible task in the current project. Use `wb next --claim --json` for one atomic pickup, or `wb start <ref> --branch <branch>` for a named task. The MCP equivalent is `start_item` with a reference or the word `next`. The response includes the objective, acceptance checks, relevant project rulings, recent notes, evidence, and a suggested next step. Use `wb show` or `get_item` for the full history.
+
+Keep the returned attempt identifier. A sessionless client needs `--attempt <id>` or the MCP `attempt` field to write to claimed work. A linked session can retry a claim and get the same assignment. Send `--version <number>` or MCP `version` with an edit to reject changes based on old information. Read the updated item before retrying. Codex, Claude and DeepSeek Harness have distinct session identities. Recording an external session does not install a launcher.
+
+When a decision or check is needed, use `add_item` with `blocks` or `wb add … --blocks <ref>` to attach it to the original task. Wait for all prerequisites. The last resolution returns the task to the queue once. Use **Run** on the task after a confirmed launch failure. If a launch or stop is unconfirmed, wait for the computer to report its state.
+
+Use `--acceptance` to describe success when filing. When pausing or finishing, supply `--verification` and `--remaining` for checks and risks, plus `--branch`, `--revision` and `--merge-target` for code. The corresponding MCP fields use underscores. Finish work when it is complete. Delivery is checked separately. If an external session has ended without returning its assignment, arrange a handoff before using **Release assignment** or `wb take <ref> --over`. A live board run must stop first.
+
 ## Who is writing
 
 `wb` signs what it writes as you or as an agent, and it matters: agents take what you wrote as your word, while an agent's ask gets the filing checks, a default, a deadline and the cap ([Asks that don't block](board.md#asks-that-dont-block)). It decides in this order (`src/author.ts`):
@@ -57,20 +67,15 @@ Up to 0.5.0 these were tools of their own. The old names still work, unlisted an
 
 ## Is it running?
 
-The board tells a live agent from an item someone left in doing. An agent counts as **alive** on an item while:
+Open **Agents** or follow **Agent activity** from a project. A running card means the board started the process and is still tracking it. **Stop requested** means the board is waiting for the computer to confirm that the process ended.
 
-- **a run the board started** is going on it, or
-- **it acted on it in the last 5 minutes:** an MCP call that changes the item (`start_item`, `add_note`, `update_item`, `finish_item`, `wait_item`, `attach_image`, the `image` tool, `answer_decision`, `drop_item`), any MCP call from the session that started the item (`start_item` records the desktop-app session the server runs in) while it's doing, or the same from an agent's `wb` (`wb start`, `wb note`, `wb done`, `wb wait`, `wb edit`, `wb drop`, `wb answer`, `wb image add`/`rm`). Reading doesn't count (`get_item`, `list_items`, `search`, `wb show`), nor do your own `wb` commands and the board's page.
+An external agent can report progress through the command line or MCP. **Recent activity** means the board received a signal within five minutes. It can be a write on the task or a call from the linked session. An unrelated reader opening the task does not refresh its activity. After five minutes without a new signal, **Quiet** keeps the assignment visible with its last update. A day without a call, note or live run moves it to **Needs attention**. A quiet task remains assigned.
 
-**Running now** on the Agents place lists the runs the board started that are going, and the agents' items that are alive and in doing.
-
-The cloud board works the same way.
-
-**Stalled** is "no sign of life for a day while doing": no note, no call, and no run going. A waiting item is stale after 7 days.
+**Needs attention** also shows blocked tasks, requests waiting for you, withdrawn answers, failed runs and runs that ended without completing the task or recording a blocker. Open the linked request to resolve the dependency. For a failed or incomplete run, check the last report before retrying.
 
 ## Jobs
 
-A job is long work that runs on one of your computers: a build, a model's training run, a batch job, anything that keeps a machine busy for a while. The board shows them per computer on the Agents page: what runs, for how long, how far it is, when it should end and what it last said, then what finished in the last day. The rules in each project (v6) and the MCP server's instructions tell agents to run long work this way.
+**More → Jobs** groups builds, tests and other long commands by computer. It shows elapsed time, progress, the latest report, an estimated finish and recent results. The count on More stays visible while jobs run. Use `--item <ref>` to link a command to its task. The task's properties then link to its running and recent jobs, including failed checks. **All jobs** removes that filter.
 
 Three ways to report one:
 
@@ -87,7 +92,7 @@ Three ways to report one:
 
 ### GitHub runs
 
-Under the computers, the Agents page shows each project's GitHub Actions runs: which project has a CI run, a build or a release going on GitHub, how far it is and when it should end, then what finished in the last day (✓ done, ✗ failed). Nobody reports them: the board reads them itself, and only reads (it never starts, cancels or reruns one). `wb jobs` lists them after the computers.
+The Jobs page also lists each project's GitHub Actions runs, including which project has a CI run, a build or a release going on GitHub, how far it is and when it should end, then what finished in the last day (✓ done, ✗ failed). Nobody reports them: the board reads them itself, and only reads (it never starts, cancels or reruns one). `wb jobs` lists them after the computers.
 
 - **Which projects:** those whose folder's `origin` is on GitHub. It needs `gh`, signed in (`gh auth login`), on a computer that has the folder. On the cloud board that's a computer whose helper is online. Without `gh`, signed out, or with a repository `gh` can't read, the project shows no runs and the page says why in one quiet line.
 - **How often:** a project is read again 30 seconds after its last read while one of its runs is queued or going, and 5 minutes after it otherwise, so an idle board doesn't keep asking GitHub. The page shows the last read while a new one goes behind it.
@@ -130,7 +135,7 @@ A switch in each project's header, off until you turn it on. While it's on, when
 
 - **Within the limits:** at once, per day and a day's usage, as every run. And its own, in Settings → Agents → Limits: **Autopilot starts agents** any time (the default) or only in hours you pick (at night, 22:00–08:00, so the queue moves while you sleep), at your device's clock; and **Autopilot pauses when a tracker is** bad (the default), warn or bad, or never. The trackers that count are the project's own and the board-wide ones, such as your plan's usage; one that couldn't read doesn't.
 - **It says why it waits**, in one line under the switch: "Paused: Storage · System at 90%", "Waits for its hours: 22:00–08:00", "Paused: 1 agent started today, the most per day", "Nothing in Next up an agent can run". The Agents place has one line, "Autopilot: Isokratis, Workbench", for the projects it's on for.
-- **A run that breaks doesn't loop:** an item whose last autopilot run failed or was stopped isn't picked again. It shows under Stuck; once you run it yourself, it's back in the queue. The next item goes meanwhile.
+- **Retries are deliberate.** Autopilot skips a task after a stopped or failed run, including one you started yourself. If a command exits successfully but leaves the task open without a blocker, the board marks the run **unfinished** and moves on to the next eligible task. Editing the task or explaining it leaves the pause in place. Start a fresh run, continue the session, or let a new handoff return the task to the queue.
 - **Where it runs:** the board looks every 2 s, where it sends unblocked work; the cloud board when its computer helper ticks (every minute while autopilot is on), and at once when you turn it on. Turning it on is allowed where starting agents is (this computer, a paired phone when Settings allows); `PUT /api/projects/<slug>/autopilot {"on": true}`.
 
 ### The agent session in the reader
@@ -138,14 +143,14 @@ A switch in each project's header, off until you turn it on. While it's on, when
 While a run goes, its card says "agent running · 4 min", and the item's agent session (at the top of the reader while it runs, below the brief after) shows what it does as it comes:
 
 - what it says, and each tool call in a line (with a small sign for edit, run, read, search and the board's tools); errors in red with what was refused; the result at the end. The last 12 show, with Show all. It follows the bottom unless you scrolled up.
-- the header: running, finished, failed or stopped, how long, what it cost at API prices, and where it ran (its worktree). With several runs on the item, #7 · #6 · #5 look at an earlier one ("continues #6").
+- The header shows the run's state, duration, cost at API prices and worktree. Use the run selector to inspect an earlier run or trace which session it continued.
 - the item's history gets a line when it starts and when it ends.
 
 Above its buttons, one quiet line says what the item's runs start with ("Which agent: Opus · high · Auto", or "Which agent: board defaults (Auto)"): see [Model, effort and mode](#model-effort-and-mode).
 
 Its buttons:
 
-- **Stop:** the agent and everything it started.
+- **Stop** asks the computer to end the agent's process group. **Stop requested** means the board is still waiting for that computer to confirm the exit. It keeps the slot reserved and refuses new runs and permission requests in the meantime. If the computer is offline, reconnect Workbench there. The stop request survives a restart.
 - **Move to Claude Desktop** (while it runs, once its session is known): the agent stops here and carries on in Claude Desktop. See below.
 - **Open in Claude Desktop:** see below.
 - **Copy resume command:** `cd <folder> && claude --resume <session>`.
@@ -154,7 +159,8 @@ Its buttons:
 
 **Continue** is in the reader's one reply box: on an item whose last run ended with a session, a **send to the agent** tick (Tell the agent… ticks it and puts you there). What you write goes to the agent, and it's in the history as yours. A new run resumes that run's session (Claude Code's, or DSH's) with your message as the prompt, in the folder the session ran in (its worktree), so the agent carries on with what it knows.
 
-- Allowed on any item, a done one too (a follow-up), within the limits; refused while that session, or any run on the item, still runs. The new run's first event is what you sent. From a terminal: `wb continue <run> "message"`.
+- Continue uses the original provider, session, computer and worktree, even after you change the default agent. If the checkout is missing, restore it on the original computer or start a fresh run. The item must still belong to the same project.
+- You can follow up on a finished item. Wait for any live or stopping run on the session or task to end, and resolve outstanding blockers or withdrawn answers first. The new run's first event is your message. You can also use `wb continue <run> "message"`.
 - **The command** for it is made from the start command below, word by word as the shell splits it and never inside quotes: `--session-id <id>` becomes `--resume "$WB_RESUME"` (before `-p`), and `-w` / `--worktree` with its name (and `--tmux`) go, since the session has its worktree. A command with more than one plain command in it (a pipe, `&&`, `;`, a redirection, `$(…)`) gets none made. Then the setting `agents.continue-command` has to be set, and when set it's used anyway.
 - On the cloud board, a computer whose app is older than 0.5.0 can't continue a session: it says "Update the Workbench app on <computer> to continue sessions from the board."
 - While the run still goes, the same box sends the message to it at once ([While it runs](#while-it-runs)).
@@ -173,15 +179,15 @@ Two things reach a Claude Code run before it ends (a DeepSeek Harness run has ne
 **Messages to a running agent.** "Tell the agent…" (the reply box's send to the agent tick) on a run that's going writes your message to its stdin: it's in the run's events as yours as soon as Claude Code reads it (after the tool call it's in), and in the history. Once the run has ended, the same box continues its session as above, so you needn't know which.
 
 - **How:** `--input-format stream-json --replay-user-messages`. The run's stdin is a named pipe next to its log, read by a small feeder in the run's own shell, so it outlives the board (a restarted board opens it again) and nobody writing never holds the run up. Its prompt is the first line. When the agent's turn has ended and it has written nothing for 15 s, the board closes it, and Claude Code finishes as before (so a quick follow-up still lands live). Only Claude Code's own user message goes in, made from your words.
-- **Never refused while it runs.** When it can't take a message now (its stdin closed but a background task or a subagent keeps it going, its command doesn't read stdin, its computer can't be reached), the message is **queued** on the run: the run box shows "Queued: goes to the agent when this run ends", and the history has it. When the run finishes, the board continues its session with what was queued (several in one message). When it failed, was stopped or moved to Claude Desktop, nothing is sent: the history says the message didn't reach the agent, with its words.
+- **Queued messages** wait on the run if the command cannot accept input or the computer is offline. When the run finishes, the board continues its session with the queued messages combined. If it fails, stops or moves to Claude Desktop, the history keeps the messages and says they did not reach the agent. Once you request a stop, wait for confirmation before sending another message.
 - **The command takes it** in print mode with `--output-format stream-json` and no `--input-format` of its own. Not on Windows (no named pipes there): a message waits for the run to end, as before. `agents.tell` false turns it off.
 - On the cloud board it goes to the computer that runs it (the helper job `tell`). A computer with an older app runs its agents as before, and says "Update the Workbench app on <computer> …" when asked for more.
 
-**Restart:** Run works again on an item whose last run failed or was stopped (doing, or waiting on nothing), or that has sat doing with no sign of life for a day. A fresh session, and the history says "Agent restarted (run #n): run #m had failed". Never while a run is on it.
+**Restart** starts a fresh session after a failed, stopped or unfinished run. If a separate agent holds an assignment, arrange a handoff and choose **Release assignment** in the item before starting again. A quiet session keeps its assignment until it finishes, waits or releases the task.
 
 **Open in Claude Desktop:** a run is a headless Claude Code session, which Claude Desktop doesn't list by itself. Once a run has ended, its `claude://resume?session=<id>` link, opened on any computer with Claude Desktop (the cloud board's too), imports the session under the item's title and opens it, to read or carry on. An item whose `session` is a Claude Code session (a UUID) or a Desktop one (`local_<uuid>`, which `start_item` records) has the link too.
 
-**Move to Claude Desktop:** on a run that's going. It stops the run the way Stop does (Claude Code ends the turn, and its transcript has everything so far), then the page opens the link above on the device it's on. The run shows "moved to Desktop": not failed, nothing to restart, and the item stays as the agent left it, since the work goes on in Desktop. The history says "Agent run #n moved to Claude Desktop after …". Desktop opens a moved session in its own default mode, which you set in Claude Desktop's settings: the board can't choose it there.
+**Move to Claude Desktop** requests a stop and opens the session on this device once the computer confirms it has ended. If confirmation is delayed, select **Open in Claude Desktop** after the run stops. The board keeps the item's current status and records the move in its history. Desktop uses its own default mode.
 
 ### Model, effort and mode
 
@@ -217,23 +223,22 @@ A setting: `claude -p "$WB_PROMPT" --output-format stream-json --verbose --permi
 
 ## The landing desk
 
-**Finished on a branch is finished.** An agent finishes its item when the work is complete, merged or not, naming the branch; the board keeps it under Waiting to be merged until it finds it in the main branch. The rules in each project say so (v5), and so do the MCP server's instructions. An agent that tries to leave an item waiting on nothing but the merge (`wait_item` or `wb wait` with a reason about a merge, a pull request, CI or landing, and no item to wait on) is refused and told to finish it instead; a merge that went wrong (conflicts, failing checks) is a reason like any other. Work that was left on a branch anyway shows under Waiting to be merged too, as "still marked doing" ([board.md](board.md#agents)).
+Finish the task when the work is complete, including on an unmerged branch. Record the branch, commit, intended target, checks and remaining risks. The [handoff fields](#picking-up-work-and-handing-it-back) let the board check delivery independently. When a merge or CI is the only thing left, use **Done**. A failed check that needs further work can still block a task.
 
-Finished agent work whose branch isn't merged settles by itself. A pass on the computer (on the cloud board, the computer helper's `landing` job) looks at each item under Waiting to be merged, per project, with the project's own git, only reading:
+**Delivery** groups items by project and branch. For the last 60 days of finished work it checks the project's default branch, independently of the current checkout. A different recorded merge target stays unverified. For a retained branch, Git can confirm ancestry, or confirm that every patch is covered when a commit names the task. A recorded revision must belong to that branch.
 
-- **Landed:** its branch is merged into the main branch (or the integration branch the project's folder is on), or the branch is gone and a commit there names the item in its subject ("… (wb-xxxx)"), or the branch is still there with nothing on it that isn't in main already. It leaves Waiting to be merged; one found by a commit naming it gets "Landed: found in main as <sha> <subject>" in its history, once. **A branch lands whole:** when a commit or a merged pull request names one of its items, the others that were finished by then (or within the hour after) landed with it, and get the same line. One finished later on a branch of that name is looked at by itself.
-- **Lost:** the branch is gone (here and on origin as fetched) and nothing in main names the item. It's shown apart, with **Ask the agent** and **Drop**.
-- **Ready:** the branch is there and not merged. It gets what it changes (commits ahead, files, lines, the last commit) and whether it merges into main without conflicts (a trial `git merge-tree`, whose objects go to a temporary folder, never the repo). **Land N clean** starts Merge it for those, one run per branch.
+A merged pull request can confirm a squash merge when the source branch, target, head revision and merge time match. A new commit on the branch invalidates an older pull request as proof. A deleted branch needs a recorded revision that Git can trace into the target or match to the merged pull request. A mention, a previous landing note or another task on the same deleted branch cannot confirm delivery.
 
-It costs one `git log --grep` per project for every item at once, and a few git calls per branch that still exists. It runs when the Agents place loads (kept 2 minutes) and once a day by itself: on a computer from the board's hourly look, on the cloud board from the helper's tick. The reader of an item that's ready lists every file its branch changes (`GET /api/items/:id/diff`, the helper's `diffstat` job). An app from before this can't do either job: the Agents place says to update it there.
+**Delivery unconfirmed** lists missing branches from the last 14 days. Check the history and ask the agent where the work went. A missing branch can also mean the computer has yet to fetch it. For available branches, inspect the commits, file changes and potential conflicts before starting a merge. The conflict check uses a temporary object directory.
+
+On the cloud board, an online computer reads Git from the project folder. Agents shows when the computer checked Git and flags stale or missing results. An offline snapshot cannot confirm delivery. The board also checks finished work once a day and records verified commits in the item's history.
 
 ## Merge it
 
 **Merge it**, on a finished item under Waiting to be merged (`wb land <ref>`), starts a board run whose job is to land that item's branch. It's a run like Run's, with the same limits, command and computer helper, recorded on the item as a run of kind `land`, and the history says "Agent merging <branch> into <main> (run #n, from …)".
 
-- Allowed on a done agent item with a branch the board doesn't know to be merged already (an unknown git state goes ahead: the agent finds out), with no run on it.
+- Start a merge on finished work with a branch and no active run. Refresh stale Git status first. Check that the recorded target matches the default branch.
 - One merge per branch: refused while an agent is merging that branch for another item on it. Refused too while another agent item on the branch is still open or has an agent on it, since a merge would land half-done work: the board says which ('"…" on this branch is still in to-do: finish it first').
 - The agent is told to read the item and the branch's other finished items, name them all in the merge commit or the pull request, merge the branch into the main branch the way the project's own rules say (its CLAUDE.md or AGENTS.md: some projects merge locally, some open a pull request), run the project's checks, never force-push, add a note saying what landed where, and, when it can't, file what it needs from you as its own item.
-- The item stays done. A merge run that fails or is stopped puts the branch under Stuck, with Merge it again.
-- **What counts as merged:** a merged pull request naming the item, a branch that's no longer among the unmerged ones, or what the landing desk found landed. A branch git doesn't have here, which the landing desk hasn't looked at, is "not known", never merged.
+- The item stays done. A failed or stopped merge run appears in **Needs attention** with a retry action.
 - **Git state** is read per project (unmerged branches, worktrees, commits and pull requests that name items), at most every 30 s (90 s for the ones that ask `gh`). On the cloud board it's what the computer helper last sent, and the Agents place says when that's old or missing.

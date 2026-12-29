@@ -18,7 +18,8 @@ function askDefaultText(i) {
 	if (i.pick === "many" && i.default_answer.startsWith("[")) { const l = askList(i.default_answer); return l.length ? l.join("; ") : "none of them"; }
 	return i.default_answer;
 }
-const askGoesAhead = (i) => ASK_KINDS.includes(i.kind) && (!!i.default_answer || i.kind === "notice");
+const askExplicit = (i) => i?.kind === "decision" && i.approval !== "routine";
+const askGoesAhead = (i) => !askExplicit(i) && ASK_KINDS.includes(i.kind) && (!!i.default_answer || i.kind === "notice");
 // Yours and open: answering is up to you.
 const askOpen = (i) => i.owner === "kostas" && OPEN.includes(i.status);
 /** When an open ask of yours goes ahead by itself: { at, soon (within a day), what, text }, or null. */
@@ -39,7 +40,7 @@ function askRecommends(i) {
 
 // The ticks on pick-many decisions, by item: they start as the agent's recommendation and outlive redraws.
 const askTicks = new Map();
-const askTicked = (i) => askTicks.get(i.id) ?? new Set(askRecommended(i));
+const askTicked = (i) => askTicks.get(i.id) ?? new Set(askExplicit(i) ? [] : askRecommended(i));
 function askTick(i, option, on) {
 	const set = new Set(askTicked(i));
 	if (on) set.add(option); else set.delete(option);
@@ -69,7 +70,7 @@ const answerRun = (id, body) => settled(id, async () => {
 });
 const act = {
 	/** An option, your own words, or for a pick-many decision the ticked options ([] = none of them). */
-	answer: (id, answer, { send = false } = {}) => send ? answerRun(id, { answer }) : settled(id, () => itemPost(id, "answer", { answer })),
+	answer: (id, answer, { send = false, shortcut = false } = {}) => send ? answerRun(id, { answer, shortcut }) : settled(id, () => itemPost(id, "answer", { answer, shortcut })),
 	/** Takes a decision's answer back: open again, yours to answer (asks.ts reopenAsk). */
 	reopen: (id) => { askReopened = Number(id); return settled(id, () => itemPost(id, "reopen")); },
 	/** No objections (a review), Got it (a notice): closes it. */

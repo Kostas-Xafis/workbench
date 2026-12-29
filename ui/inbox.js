@@ -1,16 +1,12 @@
 /* ---------- The Inbox: what waits on you, as a list beside the reader (#inbox) ---------- */
 
-// Where the board opens. Every project's asks of yours in three tabs, by what you do: Decide (decisions), Do
-// (checks, setup and anything else of yours: done at a device or away from the desk) and Review (reviews and notices,
-// which go ahead by themselves). Within a tab, what holds up agents comes first, then One at a time's order, which
-// GET /api/queue gives (queue.ts: priority 1, unblocks, the active goal, deadlines, P2 before P3, the oldest;
-// notices after the asks). Deferred items stay out, with a line at the end saying until when.
+// Start with all actions across projects. Optional filters narrow the list. Routine notices live in Catch up.
 // - The reader (createReader, reader.js) sits beside the list from 1101 px; narrower, a row opens the reader sheet.
 //   Focus mode (F or Q; #queue) hides the list and leaves one item at a time, full width.
 // - The answers go through the reader, so they go through `act` (answer.js) and its one-at-a-time guard. When one
 //   settles (hooks.settled), the list is asked for again and the selection moves to the item that took its place.
 // - Addresses: #inbox (every project), #inbox/<slug> (one), #queue and #queue/<slug> (the same in focus mode). The
-//   board's own address ("") opens it on the project last picked. The tab and the project are kept in this browser.
+//   board's own address ("") opens it on the project last picked. The project is kept in this browser.
 // - The Do tab goes by where it's done: on your phone, at the computer, with someone else (queue.ts, errand.ts), each
 //   group folding. What has waited over a month is one folded group at the end, with "Go through them": focus mode over
 //   just those, to do, put off, give back or drop one by one.
@@ -18,9 +14,10 @@
 //   start (plan.js). An ask that came since your last visit (kept in this browser, inboxSince) is marked new.
 // - While the setup guide isn't finished, its checklist sits at the top ("Finish setting up", #setup-card, setup.js).
 const IB_TABS = [
+	["all", "All", "All actions"],
 	["answer", "Decide", "Decisions"],
 	["errands", "Do", "Checks and setup: at a device or away from the desk"],
-	["look", "Review", "Reviews and notices"],
+	["look", "Review", "Reviews"],
 ];
 const IB_GIVE_BACK = "You decide, with your recommendation.";
 // The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1 or holds up
@@ -31,7 +28,7 @@ const IB_ARROW = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" ari
 const ibTabOf = (i) => (i.kind === "decision" ? "answer" : i.kind === "review" || i.kind === "notice" ? "look" : "errands");
 const ib = {
 	q: null, agents: null, since: 0, loaded: false,
-	tab: IB_TABS.some(([k]) => k === localGet("inbox.tab")) ? localGet("inbox.tab") : "answer",
+	tab: "all",
 	project: localGet("inbox.project") || "",
 	// Whose asks: yours (and anyone's), or everyone's on the board. The switch shows once the board has more than
 	// one person (GET /api/queue?all=1, people.ts).
@@ -58,6 +55,7 @@ inboxEl.innerHTML = `<div class="ib-col">
 		<div class="ib-tabs" role="tablist" aria-label="What you do"></div>
 		<div class="ib-tools"></div>
 		<div class="ib-list" role="listbox" aria-label="What waits on you" tabindex="-1"></div>
+		<div class="ib-updates"></div>
 	</div>
 	<div class="ib-pane">
 		<div class="ib-focus-head"></div>
@@ -84,20 +82,21 @@ const ibPane = createReader(ibPaneEl, {
 
 // The items of the project picked (all of them for every project, as far as the nav's switch shows: orgs.js).
 const ibInProject = (i) => (ib.project ? i.project === ib.project : inGroup(i.project));
-const ibAll = () => (ib.q?.items ?? []).filter(ibInProject);
+const ibAll = () => (ib.q?.items ?? []).filter((i) => i.kind !== "notice" && ibInProject(i));
+const ibMatches = (i, tab) => i.kind !== "notice" && (tab === "all" || ibTabOf(i) === tab);
 const ibHolds = (i) => (i.unblocks ?? 0) > 0;
 // A tab's items in order: what holds up agents first, then the queue's order.
 function ibTabItems(tab = ib.tab) {
-	const list = ibAll().filter((i) => ibTabOf(i) === tab && (!ib.sweep || ibOld(i)));
+	const list = ibAll().filter((i) => ibMatches(i, tab) && (!ib.sweep || ibOld(i)));
 	return [...list.filter(ibHolds), ...list.filter((i) => !ibHolds(i))];
 }
 const ibOld = (i) => i.priority !== 1 && !ibHolds(i) && Date.now() - parseTime(i.created_at) > IB_OLD;
-const ibCount = (tab) => ibAll().filter((i) => ibTabOf(i) === tab).length;
+const ibCount = (tab) => ibAll().filter((i) => ibMatches(i, tab)).length;
 // Deferred ones of the project picked, in this tab (soonest back first).
-const ibDeferred = (tab = ib.tab) => (ib.q?.deferred ?? []).filter((d) => ibInProject(d) && ibTabOf(d) === tab);
+const ibDeferred = (tab = ib.tab) => (ib.q?.deferred ?? []).filter((d) => ibInProject(d) && ibMatches(d, tab));
 // The one choice Enter or a swipe right takes: { label, run(reader or null) } or null.
 function ibRecOf(i) {
-	if (!i || i.kind !== "decision") return [];
+	if (!i || i.kind !== "decision" || askExplicit(i)) return [];
 	const options = optionsOf(i);
 	const rec = askRecommended(i).filter((o) => options.includes(o));
 	return rec.length ? rec : options.filter((o) => /\(recommended\)\s*$/i.test(o)).slice(0, 1);
@@ -139,12 +138,14 @@ async function inboxLoad() {
 		const q = await api(`/api/queue${ib.who === "all" ? "?all=1" : ""}`);
 		// A visit counts only while the Inbox shows; elsewhere the stamp stays as it was.
 		const since = ibOn() ? inboxSince() : ib.since || Number(localGet("inbox.since")) || hourBefore(86400e3);
-		const changed = q !== ib.q || since !== ib.since;
-		Object.assign(ib, { q, since, loaded: true });
+		const changed = q !== ib.q || since !== ib.since || ib.loadError;
+		Object.assign(ib, { q, since, loaded: true, loadError: false });
+		if (cuOn() && cu.digest) cuRender();
 		inboxCount();
 		if (changed && ibOn() && !ib.accepting) inboxRender();
 	} catch (e) {
-		if (ibOn() && !ib.loaded) paint($(".ib-head", inboxEl), `<p class="ib-err">Couldn't load the Inbox: ${esc(e.message)}</p>`);
+		ib.loadError = true;
+		if (ibOn()) paint($(".ib-head", inboxEl), `<p class="ib-err" role="alert">Couldn’t refresh the Inbox. ${esc(e.message)} <button data-ib-retry>Retry</button></p>`);
 		return;
 	}
 	if (ibOn()) ibAgentsLoad();
@@ -159,9 +160,7 @@ async function ibAgentsLoad() {
 	if (agents === ib.agents) return;
 	ib.agents = agents;
 }
-// What waits on you in a project: asks to answer or do (Decide and Do) and, quietly, the reviews and notices that
-// go ahead by themselves (Review). The one count behind the Inbox, the nav's rows, the phone's Projects sheet and the
-// project's page.
+// Inbox and project badges count actions. Keep project notices separate for Catch up.
 const ibByProject = new Map();
 const inboxAsks = (slug) => ibByProject.get(slug) ?? { mine: 0, look: 0 };
 // The nav's switch moved: the count and, while it shows, the list.
@@ -173,7 +172,7 @@ function inboxCount() {
 		// Everyone's asks may show, but the counts are what waits on you.
 		if (!forYou(i)) continue;
 		const c = ibByProject.get(i.project) ?? { mine: 0, look: 0 };
-		if (ibTabOf(i) === "look") c.look++; else { c.mine++; if (inGroup(i.project)) n++; }
+		if (i.kind === "notice") c.look++; else { c.mine++; if (inGroup(i.project)) n++; }
 		ibByProject.set(i.project, c);
 	}
 	navCountMany([["inbox", n, "yours"], ...state.projects.map((p) => [`project:${p.slug}`, inboxAsks(p.slug).mine, "yours"])]);
@@ -192,6 +191,7 @@ function ibPaintHead() {
 	if (document.activeElement?.matches("select") && el.contains(document.activeElement)) { ib.headLate = true; return; }
 	ib.headLate = false;
 	paint(el, ibHeadHtml());
+	paint($(".ib-updates", inboxEl), catchStrip());
 }
 inboxEl.addEventListener("focusout", (e) => {
 	if (ib.headLate && e.target.matches?.(".ib-head select")) requestAnimationFrame(() => { if (ibOn()) ibPaintHead(); });
@@ -199,7 +199,7 @@ inboxEl.addEventListener("focusout", (e) => {
 function ibHeadHtml() {
 	// The projects with asks of yours, and the one picked even when it has none.
 	const counts = new Map();
-	for (const i of ib.q?.items ?? []) if (inGroup(i.project)) counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
+	for (const i of ib.q?.items ?? []) if (inGroup(i.project) && i.kind !== "notice") counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
 	if (ib.project && !counts.has(ib.project)) counts.set(ib.project, 0);
 	const order = state.projects.map((p) => p.slug);
 	const slugs = [...counts.keys()].sort((a, b) => ((order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) || a.localeCompare(b));
@@ -211,7 +211,7 @@ function ibHeadHtml() {
 	// Yours or everyone's, on a board with more than one person: two fixed choices, so two pills.
 	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
 	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Whose asks">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
-	return `${catchStrip()}${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
+	return `${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
 }
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
@@ -222,7 +222,7 @@ function ibToolsHtml() {
 	const acc = ibAcceptable();
 	const accept = acc.length > 1 && !ib.focus ? `<button type="button" class="ib-accept" data-ib-accept title="Answer each of them with what the agent recommends">Accept ${acc.length} recommendations</button>` : "";
 	// Each key with its words (and the dot after them), so a line breaks only between them.
-	const keys = [["J</b> <b>K", "move"], ["1–9", "pick"], ["Enter", "takes the recommendation"], ["D", "later"], ["G", "give back"], ["X", "drop"], ["F", "one at a time"]]
+	const keys = [["J</b> <b>K", "move"], ["1–9", "pick"], ["Enter", "accept routine choices"], ["D", "later"], ["G", "give back"], ["X", "drop"], ["F", "one at a time"]]
 		.map(([k, what], n, all) => `<span><b>${k}</b> ${what}${n < all.length - 1 ? " ·" : ""}</span>`).join(" ");
 	const hint = localGet("inbox.hint") === "off" || ibPhone() ? "" : `<div class="ib-hint"><span class="ib-keys">${keys}</span>
 		<button type="button" class="icon-btn" data-ib-hint-off title="Hide the keys (Settings → About → Look lists them all)" aria-label="Hide the keys"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></g></svg></button></div>`;
@@ -243,12 +243,14 @@ function ibMeta(i) {
 		ib.project ? (i.area ? esc(i.area) : "") : esc(projectName(i.project)),
 		// Who it waits on, when that isn't only you: someone else's in Everyone's, or anyone's.
 		ib.q?.team && (!forYou(i) || i.for_person === "*") ? `for <b>${esc(i.for_name || "")}</b>` : "",
+		askExplicit(i) ? "needs an answer" : "",
 		rec ? `recommends <b>${esc(rec.length > 36 ? `${rec.slice(0, 34).trimEnd()}…` : rec)}</b>` : n ? `${n} choices` : "",
+		i.where === "phone" ? "Phone" : i.where === "people" ? "With someone" : "",
 		i.kind === "check" && i.steps?.length ? `${i.steps.length} step${i.steps.length === 1 ? "" : "s"}` : "",
 		i.minutes ? `<span title="As its brief says">${ibTook(i.minutes)}</span>` : "",
 		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${due.what ? "goes ahead" : "closes"} ${ibDay(due.at)}`)}</span>`
 			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="It has no default and no date: it waits until you look">waits for you</span>` : `<span title="It has no default and no date: it waits until they look">waits for them</span>`) : "",
-		i.unblocks > 0 ? `unblocks ${i.unblocks}` : "",
+		i.unblocks > 0 && !i.unblocks_title ? `unblocks ${i.unblocks}` : "",
 	].filter(Boolean).join(" · ");
 }
 const ibTook = (min) => (min < 90 ? `${min} min` : `${Math.round(min / 60)} h`);
@@ -264,21 +266,14 @@ function ibLines() {
 	const lines = [];
 	const head = (key, text) => lines.push({ key: `h:${key}`, html: `<div class="ib-grp" role="presentation">${esc(text)}</div>` });
 	const rows = (list) => list.forEach((i) => lines.push({ key: `i:${i.id}`, item: i }));
-	if (holds.length) { head("holds", "Holds up agents"); rows(holds); }
-	if (ib.tab === "look") {
-		const reviews = rest.filter((i) => i.kind !== "notice"), notices = rest.filter((i) => i.kind === "notice");
-		if (reviews.length && (holds.length || notices.length)) head("reviews", "Reviews");
-		rows(reviews);
-		if (notices.length && (holds.length || reviews.length)) head("notices", "Notices · just so you know");
-		rows(notices);
-	} else if (ib.tab === "errands") {
-		for (const g of ibErrandGroups(rest)) {
+	if (holds.length) { head("holds", "Blocking work"); rows(holds); }
+	if (ib.tab === "errands") {		for (const g of ibErrandGroups(rest)) {
 			const folded = !ib.focus && ibFolded(g.key);
 			lines.push({ key: `h:${g.key}`, html: `<div class="ib-grp ib-grp-fold" role="presentation"><button type="button" data-ib-fold="${g.key}" aria-expanded="${!folded}">${IB_ARROW}${esc(g.label)}<i>${g.items.length}</i></button>${g.key === "old" ? '<button type="button" class="ib-sweep" data-ib-sweep title="One at a time: do it, put it off, give it back or drop it">Go through them</button>' : ""}</div>` });
 			if (!folded) rows(g.items);
 		}
 	} else {
-		if (rest.length && holds.length) head("rest", "Decide");
+		if (rest.length && holds.length) head("rest", ib.tab === "all" ? "Other actions" : IB_TABS.find(([key]) => key === ib.tab)[1]);
 		rows(rest);
 	}
 	const def = ibDeferred();
@@ -319,9 +314,10 @@ function ibRowHtml(line) {
 	const i = line.item;
 	const count = i.image_count;
 	const images = count ? `<span class="ib-images" aria-label="${count} pictures">${glyph("image")} ${count}</span>` : "";
-	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Test", setup: "Set up", notice: "For info" }[i.kind] || "To do";
+	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Check", setup: "Set up", notice: "For info" }[i.kind] || "To do";
 	const fresh = parseTime(i.created_at) >= ib.since ? '<b class="ib-new" title="Filed since your last visit">new</b>' : "";
-	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · "), right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
+	const resumes = i.unblocks_title ? `<span class="ib-resume">Unblocks ${esc(i.unblocks_title)}${i.unblocks > 1 ? ` and ${i.unblocks - 1} more` : ""}</span>` : "";
+	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · ") + resumes, right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
 }
 
 function inboxRender() {
@@ -422,10 +418,11 @@ function ibForward(key) {
 // Enter: the recommended answer, No objections or Got it.
 function ibTakePrimary() {
 	const i = ib.shown.find((x) => x.id === ib.sel);
+	if (askExplicit(i)) return toast("Choose an option or write an answer for this decision.");
 	const p = ibPrimary(i);
 	if (!p) return toast(i?.kind === "decision" ? "Nothing is recommended: pick one with 1–9, or answer in your words (O)." : "Press R to read the item. For a check, choose Start check.");
 	const r = ibPaneShows() ? ibPane : null;
-	if (r && r.item?.id === i.id) return p.ack ? r.ack() : r.answer(p.answer);
+	if (r && r.item?.id === i.id) return p.ack ? r.ack() : r.answer(p.answer, { shortcut: true });
 	ibTake(i, p);
 }
 // Answered from the list (Enter without the reader beside it, a swipe): one at a time per item, as the reader does, so
@@ -436,7 +433,7 @@ const ibSend = (id, call, said) => {
 	ibSending.add(id);
 	call().then((item) => (item?.kind === "decision" && item.answer ? toastAnswered(id, said) : toast(said))).catch((e) => toast(e.message)).then(() => inboxLoad()).finally(() => ibSending.delete(id));
 };
-const ibTake = (i, p) => ibSend(i.id, () => (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer)), p.label);
+const ibTake = (i, p) => ibSend(i.id, () => (p.ack ? act.ack(i.id) : act.answer(i.id, p.answer, { shortcut: true })), p.label);
 async function ibAcceptAll(btn) {
 	const list = ibAcceptable();
 	if (list.length < 2) return;
@@ -459,7 +456,7 @@ async function ibAcceptAll(btn) {
 	try {
 		for (const i of list) {
 			toast(`Answering ${done + 1} of ${list.length}…`);
-			try { await act.answer(i.id, what(i)); done++; ib.cleared++; } catch (e) { failed.push(`wb-${i.ref}: ${e.message}`); }
+			try { await act.answer(i.id, what(i), { shortcut: true }); done++; ib.cleared++; } catch (e) { failed.push(`wb-${i.ref}: ${e.message}`); }
 		}
 	} finally { ib.accepting = false; }
 	toast(failed.length ? `Answered ${done}; ${failed.length} didn't go: ${failed[0]}` : `Answered ${done} with the recommendation`);
@@ -470,7 +467,7 @@ async function ibAcceptAll(btn) {
 function ibSetTab(tab) {
 	if (!IB_TABS.some(([k]) => k === tab) || tab === ib.tab) return;
 	ib.tab = tab;
-	localSet("inbox.tab", tab);
+	ib.sweep = false;
 	ib.sel = null;
 	ib.selAt = 0;
 	inboxRender();
@@ -496,6 +493,7 @@ function ibToggleFocus() { go(ibHash(!ib.focus), { replace: true }); }
 inboxEl.addEventListener("click", (e) => {
 	if (ibPaneEl.contains(e.target)) return;
 	const t = e.target;
+	if (t.closest("[data-ib-retry]")) return inboxLoad();
 	const tab = t.closest("[data-ib-tab]");
 	if (tab) return ibSetTab(tab.dataset.ibTab);
 	const w = t.closest("[data-ib-who]");
@@ -582,7 +580,7 @@ ibListEl.addEventListener("pointermove", (e) => {
 		s.can = !!p;
 		s.under = document.createElement("div");
 		s.under.className = "ib-swipe";
-		s.under.innerHTML = `<span class="yes">${esc(p ? p.label : "Nothing recommended")}</span><span class="no">Later: tomorrow</span>`;
+		s.under.innerHTML = `<span class="yes">${esc(p ? p.label : askExplicit(s.item) ? "Open to answer" : "Nothing recommended")}</span><span class="no">Later: tomorrow</span>`;
 		s.under.style.top = `${s.row.offsetTop}px`;
 		s.under.style.height = `${s.row.offsetHeight}px`;
 		ibListEl.append(s.under);

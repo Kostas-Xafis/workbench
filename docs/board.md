@@ -11,35 +11,37 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 ## The frame
 
-- **The nav**, down the left: **Inbox** (where the board opens; its count is the asks that need you to do something), **Agents** (how many run now), then **Projects**, one row each with its logo and how many asks wait on you there. A tracker that runs low shows as a chip under the projects. At the foot: **Settings**, **Usage**, **Vault** and **Notifications**. Under 1100 px wide the nav keeps only its icons.
+- Use **Inbox** for decisions and checks, **Agents** for assignments and delivery, and **Projects** to set goals and priorities. Project counts show how many requests need you. The sidebar folds to icons on smaller windows. **Settings** stays at the bottom. **More** groups Jobs, Usage, Analytics, Vault and desktop notifications. Its badge counts running jobs even when the group is closed.
 - **Organizations** (Settings → Organizations, `wb org`): with any, the nav's projects are in groups, one per organization in their order, then **Personal**. A group's name folds it away (kept per browser); folded, it shows how many asks wait on you in it. The switch above the projects (**All**, each organization, **Personal**; kept per browser) narrows the board to one group: the nav, its counts, the Inbox, Agents, Jobs and the Pages sheet show only that group's projects (a job of no project shows under All only), and the tab's title takes the organization's name. A project opened from a link or a search shows whatever the switch says. On a phone the switch is at the top of the Projects sheet. With every project in one group there's nothing to switch, so it isn't there.
 - **The top bar:** the place you're in, search and **New**. Search (Ctrl K or `/`) finds items with their notes, goals, reports and links: on a project's page in that project, elsewhere in every project.
 - **It opens with what it showed last,** at once, and then asks what changed ([Settings → About → Opening](settings.md#about) says what's kept, and forgets it). While the board can't be reached, a line at the bottom says as of when it's shown ("Can't reach the board. Showing it as of 14:05."), and it catches up by itself. Answers and changes need the board.
-- **On a phone:** a bar at the bottom in place of the nav: Inbox, Agents, **Projects** (a sheet of them), **Pages** (a sheet of every project's reports, project by project; a tap opens one) and **More** (Settings, Usage, Vault, notifications). Controls are at least 40 px, and nothing hides under the status bar or the home indicator.
-- **Notifications:** the bell at the foot of the nav turns on desktop notifications for this browser; Settings → Notifications picks which. Before anything that can't be undone, the board asks in a small box beside the button.
+- The phone bar has **Inbox**, **Agents**, **Projects** and **More**. Open **More → Pages** for reports across projects, or **Projects** to open one project. Settings and optional tools are in **More**. Some tools are available only on the owner's computer.
+- Turn on desktop notifications from **More**. Choose what to receive in **Settings → Notifications**.
 
 ## Inbox
 
 `#inbox`, where the board opens (the T key from anywhere): what waits on you across every project, as a list beside the item you're reading. The old addresses `#board` and `#today` open it too.
 
-- **Catch up**, at the top when agents finished something: how much and since when. It opens the walk through it ([Catch up](#catch-up)).
+- Open **Catch up** at the bottom of the list for project updates and recently finished work.
 - **N ready to start:** one quiet line that unfolds to the first item of each project's Next up that an agent could start, as many as the limits leave room for. **Start these N** starts them one after another, each with its own model, effort and mode, and says how many started and why the rest didn't. Only where the board starts agents from (as Run); a project on autopilot is left out.
 - Choose **All projects** or a project in the dropdown (`#inbox/<slug>`).
-- **Three tabs**, each with its count:
+- **All** opens first and shows every action. Use **Decide**, **Do** or **Review** to narrow the list.
   - **Decide** lists decisions.
   - **Do** lists checks, setup and other tasks for you, by where you do them: **On your phone**, **At the computer**, **With someone else**. A brief says it in its first lines (`**Where:** phone`, `**Takes:** 10 minutes`); without that, its words decide. Each group folds. What has waited over a month (not priority 1, and nobody waits on it) is one folded group at the end, and **Go through them** takes you through just those in focus mode: do it, put it off, give it back or drop it.
-  - **Review** groups reviews and notices. Each row says when ("goes ahead on Thu", "closes tomorrow"), or "waits for you" with no default and no date.
-- **The order:** first **Holds up agents** (what an agent's waiting item waits on: "unblocks N"). Then priority 1, what unblocks the most, the active goal's items, deadlines in the next three days, P2 before P3, the oldest, with similar asks together. Notices come last. Deferred items aren't listed; a quiet line says how many and until when.
+  - **Review** shows work that needs your judgment. Informational notices appear in Catch up.
+- The biggest blocker comes first. The list sorts by the number of tasks unblocked, priority, near deadlines, the active goal and age. Deferred items return on their chosen day.
 - **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. **new** marks what was filed since your last visit (an hour away starts a new one). Rows have no buttons: you answer in the item.
 - **The reader beside it:** wider than 1100 px the selected item shows beside the list; narrower, a row opens it as a sheet. Whatever you do there, the selection moves on to the next item.
-- **Keys:** J/K or ↓/↑ move; 1–9 pick a choice; Enter takes the recommended answer (or No objections, Got it) when you're not typing; D later, G give back, X drop, E edit the brief, R read, O your own words, M done; `/` searches. Settings → About lists them all.
+- **J/K** or ↓/↑ move through the Inbox. Press 1–9 to choose an option. Enter accepts a routine recommendation, No objections or Got it when you are outside a text box. D defers, G gives back, X drops, E edits, R opens the reader, O opens the reply box and M marks work done. Press `/` to search.
 - **Focus mode** (F or Q; `#queue`): the list goes and one item fills the width, with "12 cleared · 30 to go" and a thin bar. F again, or **Show the list**, brings the list back.
-- **Accept N recommendations:** on Decide, when more than one decision in view has a recommended choice, one quiet button answers each with it, after listing them and asking once.
-- **On a phone:** a row opens the item full screen. Swipe a row right to take the recommendation (or No objections, Got it), left for later (back tomorrow).
+- **Accept N recommendations** appears when at least two routine decisions in view have recommendations. You can check the list before accepting. Questions requiring explicit answers stay out of this list.
+- **On a phone**, tap a row to read it. Swipe left to return to it tomorrow. Swipe right accepts a routine recommendation, No objections or Got it. To answer a decision requiring explicit approval, open it and choose an option or type a reply.
 
 ### Catch up
 
-`#catchup`: what agents finished since you last looked, one piece at a time, pictures first.
+**Project updates** (`#catchup/updates`) groups open notices by project. Open any update to read its history, see screenshots, acknowledge it or ask for changes. Closed updates stay searchable.
+
+**Finished work** (`#catchup`) shows what agents completed since you last looked, one piece at a time, pictures first.
 
 - It opens on a wall of the pictures. Then each piece of work with pictures fills the page: the screenshot large, what was done in a sentence, and whether its branch still waits to be merged. What has no picture is one list per project. The end says what waits on you.
 - **Next** (→, Enter, Space, or a swipe left) goes on, ← or a swipe right back; ↑ ↓ go through a piece's pictures, Z enlarges.
@@ -48,28 +50,24 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 ## Agents
 
-`#agents` (`#agents/<project>`): what every project's agents are doing, in three lanes side by side (stacked on a phone) with a log under them. It looks again every 5 seconds and draws only what changed.
+Open `#agents` for the board or `#agents/<project>` for one project. Pick a project from the menu. The view refreshes every five seconds while open. If a refresh fails, the last successful view stays on screen with its age and a retry button.
 
-- **Running now:** every run the board started that's still going, and every agent that called the board about its item in the last few minutes ([Is it running?](agents.md#is-it-running)). A card has the title, project, ref, branch, how long it's been going, a live dot and the last thing it said or did. **Stop** asks first, then stops the agent and what it started. **Open in Claude Desktop** shows when the session can be opened there. **Open** shows the item with its agent session.
-- **Waiting to be merged:** work that exists but isn't in the main branch yet, so nothing finished reads as not done. **One card per branch**, however many items were done on it: the newest finished item's title, the branch's other items as a list under it (each opens its item; more than three fold behind "and 2 more"), then the branch, its commits, changes and pull request once. The lane's count is branches. Two kinds of card:
-  - **Left on a branch:** an agent's item that is still to-do, doing or waiting, with nobody on it (no live agent; a doing one stalled, or its run ended), whose branch has commits the main branch hasn't. The card says "3 commits not merged" and "still marked doing". **Mark finished** closes the item (all of the branch's open ones, after a list to confirm), and it becomes a card of the second kind. A branch that holds finished work too is one card: the open items are listed first, marked "still in to-do" or the like, with Mark finished beside Merge it, which waits until nothing on the branch is open and says so. When a commit in the main branch already names the item, the card says "in main already" with that commit, and **Mark done** closes it. An item whose run failed stays under Stuck, with "2 commits on <branch> aren't merged" added to its reason.
-  - **Finished:** agents' work finished in the last 60 days (Lost, below, looks back 14) whose branch isn't merged into the project's main branch, nor into the branch the project's folder is on (an integration branch such as `overnight` counts as landed). A card has the branch, how many commits it's ahead, its pull request's state, and one line on what it changes: files, lines added and removed, the last commit (or, without that, what was done). A branch that wouldn't merge cleanly says "conflicts with main". **Merge it** starts an agent that merges the branch the way the project's rules say ([Merge it](agents.md#merge-it)); the card then moves to Running now. **See the note** opens the item, which lists every file the branch changes. **Land N clean**, at the top of the lane, starts a merge run for each branch that merges without conflicts (one per branch), after a list to confirm, as far as the limits allow; it says how many started, and the rest wait for a free slot.
-  - **It settles by itself** ([The landing desk](agents.md#the-landing-desk)): work found in the main branch leaves the lane with a "Landed: found in main as …" line in its history, and a branch that's gone with nothing in main is **Lost**, a small group under the lane, with **Ask the agent** (a note asking where the work is, or to do it again, and back on its to-do) and **Drop**, both for every item that was on the branch.
-- **Stuck:** what broke first (a run that failed or was stopped; a merge that did is one card for its branch), then what went quiet (doing with no sign of life for a day, or waiting a week). Each says why, with **Run again** (or **Merge it again**) when the board would start one, or why not. Work that waits on your answer isn't stuck: the asks are in the Inbox, so it's one line under the title, "5 more wait on your answers", that goes there.
-- **Jobs:** long work running on your computers (a build, a training run), per computer: how long it's been going, how far it is, when it should end and its last line, then what finished in the last day. Agents report them with `wb job run` ([Jobs](agents.md#jobs)).
-- **Finished**, under the lanes: what agents finished since your last visit, newest first: when, the project, the title, what was done in plain words (the note written as it finished, without the branch, commits and pull request it opens with), its pictures, and whether its branch is merged. A picture is a small thumbnail at the right, with how many there are when there's more than one: a click on it shows them, a click on the row opens the item.
-- **Jobs**, between the lanes and Finished: long local work run with `wb job run`, one block per computer, each running job a row with how long it has run, when it should end, a progress bar and what it's at now, and what finished today folded under "Finished today". It follows the project chips, and says nothing when the board has no jobs route. After the computers, a GitHub block shows each project's CI and build runs the same way (running or queued ones with how long, a progress bar and when they should end; a failed run stays in view; finished ones folded), read-only.
-- A lane shows its first six cards (three on a phone), with "Show N more". J/K go through the cards in the order shown. The chips at the top pick a project. When the board couldn't read something (on the cloud board, git as a computer last sent it), a quiet line says so.
+- **Activity** separates runs the board started, recent external activity and quiet assignments. Each card shows the latest evidence, provider and computer when available. Stop requests remain visible while the computer confirms the outcome.
+- **Needs attention** links directly to the decision or check blocking work. It also shows dependencies, withdrawn answers and reasons a run needs recovery. Open a task to review the last update or retry an eligible run.
+- **Delivery** groups finished work by project and branch. Open a branch to inspect changes and checks. Mark unfinished items complete only after checking the work. **Merge it** starts a merge run under the project's rules. **Land N clean** asks you to confirm a batch of conflict-free branches. Missing branches without [delivery evidence](agents.md#the-landing-desk) stay separate.
+- **Finished** lists outcomes, checks, outstanding risks, pictures and merge status. It covers the period since the previous visit, starting with the last day. Pictures open in a viewer and the row opens the task.
+
+These sections stack on phones. Use the expansion controls to see more entries and J or K to move between tasks in the reader. **More → Jobs** shows computer jobs and GitHub runs. When a job names its task, each links to the other. See [Jobs](agents.md#jobs).
 
 ## Projects
 
 `#project/<slug>`: where you plan a project's work: write the next piece, put it in order, start agents on it.
 
-- **The header:** the logo and name; a quiet line with the repository (branch, uncommitted files, unpushed commits, unmerged branches, worktrees; point at it for the list) and "N in your inbox"; the **Autopilot** switch, with one line on what it does now ([agents.md](agents.md#autopilot)); the active goal with its progress and target date; and, on a line of their own, its trackers and the global ones, a block each with a row per meter ([trackers.md](trackers.md)).
+- The header links to the project's pending requests and **Agent activity**. It shows the repository, active goal, target date, [Autopilot](agents.md#autopilot) and [trackers](trackers.md) when configured.
 - **Tabs:** Work · Pages · Rulings · Done, with their counts. The page opens on the tab you used last.
 - **Work:**
   - **The composer:** "Write what needs doing…". Enter files it as an agent's task in this project (the first line is the title, Shift+Enter starts the details). Ctrl+Enter files it and starts an agent on it, when the board starts agents (Settings → Agents); when it can't, it only files it and the line under the box says why. Task, Bug or Idea picks the kind; **More…** opens the full form (details, pictures, who acts, priority). On a phone, **File it**.
-  - **In progress:** agents' items being worked on, with a pulsing dot while an agent is alive on one.
+  - **In progress** shows whether a run is active, an agent checked in recently, the assignment went quiet or work needs review.
   - **Next up:** the open agent to-dos, in your order. Drag one by its handle, or Alt+↑/↓ on a row; it's saved at once. Agents pick work in that order. **Run** starts an agent on it, when the board can.
   - **Waiting:** agents' items that wait, with why (their newest note), what they wait on, and for how long.
   - **Ideas**, folded, each with **Make it a task**.
@@ -106,13 +104,13 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 - one line of context: the ref, the kind, the project, who filed it and when, its status when it isn't to do; then the title, which you click to change;
 - The highlighted request shows what to decide, review or try. A review can start with `**What to judge**` followed by the exact question on the same line. Older items can show the opening of the brief.
 - Browse the captioned pictures, then open **Full brief** for longer instructions. **Edit** (E) always opens the complete markdown. Ctrl+Enter or clicking away saves it. Esc cancels the edit.
-- For an ask with a default, the line above the actions says what happens if you say nothing. You can change or remove the date.
+- An explicit decision waits for your answer at every priority. A routine decision with a timer shows what will happen and when. You can change or remove the date.
 - what it asks of you:
-  - a decision: its choices as big buttons numbered 1–9, the recommended one outlined; one click answers it. When several can be picked: ticks, then one **Answer**. **Or answer in your own words** goes to the reply box;
+  - For a decision, choose one of the numbered options, or tick several and press **Answer**. **Or answer in your own words** opens the reply box. An explicit decision shows recommendations with no boxes preselected.
   - a review or notice: **No objections** / **Got it** (A) and **Request changes…** (O);
   - a check: its steps and **Start check** ([Checks on the phone](#checks-on-the-phone));
   - on a phone the choices stay docked at the bottom, under your thumb;
-- **Done** (M), **Drop** (X), and for what's yours **Later** (D: tomorrow, in 3 days, next week or a day; out of the Inbox until then) and **Give back** (G: back to the agent with a line, or "You decide, with your recommendation" when empty);
+- Use **Later** (D) to defer an item or **Drop** (X) to cancel it. **Done** (M) and **Give back** (G) are unavailable on a decision that needs an explicit answer.
 - the agent session, when there is one ([agents.md](agents.md#agents-the-board-starts));
 - the history as a thread, oldest first: agents' notes, and yours set apart. Field changes are small grey lines, folded together. Long threads show the last few, with "Show N earlier";
 - one reply box: on an ask, Enter answers in your words (a decision) or objects (a review or notice); otherwise it adds a note. Shift+Enter is a new line. When the board starts agents and one can start now, **resume the agent** sends your answer and starts the agent in one go.
@@ -146,8 +144,8 @@ On a board with more than one person, **I'll take it** (under "Taken by" in the 
 An item that's blocked says what it waits on, so answering that item lets the work carry on by itself.
 
 - `wb wait <ref> "why" --on wb-xxxx` (repeat `--on` for more; `wait_item` takes `on`) marks it waiting and links it. When an agent needs something from you, `wb add "…" --kind decision --blocks <its item>` (or `add_item` with `blocks`) files your item and makes its own wait on it in one go.
-- When the item waited on is answered, finished or dropped, whatever waited only on it goes back to **todo**, with a note in its history. One that waits on several carries on when all are dealt with. An item that leaves waiting any other way waits on nothing.
-- The item lists "Waits on" and "Blocks" among its properties. A row for you says "unblocks N", and what unblocks the most comes first within a priority.
+- An answer closes a linked decision and returns the original work to **todo** after all its dependencies are resolved. **Answer and send** can then start an agent on a ready task in the same project. An unlinked decision goes to the agent to act on. **Undo** restores the dependency and cancels pending starts. If work has already started, the board flags it for review until you answer again.
+- The item lists "Waits on" and "Blocks" among its properties. A row for you says "unblocks N", and the biggest blocker comes first.
 - `wb edit <ref> --on wb-xxxx` / `--not-on wb-xxxx` and `update_item`'s `waits_on` / `not_waiting_on` add and remove links. An item can't wait on itself, on something already dealt with, or round a circle.
 
 ## Asks that don't block
@@ -155,18 +153,18 @@ An item that's blocked says what it waits on, so answering that item lets the wo
 Agents ask faster than anyone answers, so most of what they leave for you doesn't stop their work.
 
 - **Notices** (kind `notice`): "here's what changed, object if you want". They're yours by default but never count as waiting on you: not in the badges, the Inbox's count, the tray count, notifications or `wb ls --mine`. **Got it** closes one; **Request changes…** sends your line back to the agent as a to-do. `wb seen <ref>` and `wb object <ref> "why"` do the same from a terminal; a review has them too.
-- **A default and a deadline** on decisions, reviews and notices: what happens if you say nothing (`--default`, MCP `default`; for a decision with options, one of them), and by when (`--decide-by 2026-11-14` or `"in 3 days"`). With a default and no date, Settings → Agents' wait applies (3 days). When the time passes, the default goes ahead as if you had clicked it: a decision is answered with it and handed back, a review closes with no objections, a notice closes as seen, and the history says so. The board checks every minute, and `wb` and the MCP server before they read anything, so it happens with the board off too. Without a default nothing goes ahead by itself.
-- **Every ask from an agent has a way out.** A review filed without a default gets one (it closes with no objections at the usual wait), and so does a notice. A decision's recommendation becomes its default (pick many: the recommended list). A decision with neither is refused unless it's priority 1, and the agent is told to give a recommendation, or file it as priority 1 if it can't go ahead without you (money, accounts, something that can't be undone). The same holds when `update_item` or `wb edit` turns an item into one of these asks. Checks and setup don't change, nor do asks already on the board, nor anything you file yourself.
-- **Pick several:** a decision with `--pick many` is answered with ticks and one Answer button; the agent's recommended options start ticked.
+- **Decisions require an explicit answer by default.** Use this for money, accounts, store publishing, irreversible changes and anything with unclear risk. Priority only affects urgency. Recommendations remain visible. Deadlines, Enter, swiping and bulk acceptance cannot grant approval. Pending questions from earlier versions wait for review.
+- **Routine decisions** are reversible, low-risk choices. Set `--approval routine` (MCP `approval` = `routine`) to allow a timer. The agent supplies a recommendation or `--default`. Set `--decide-by "in 3 days"` to choose a deadline or use the wait in Settings → Agents. On expiry the board records that the default was used. Reviews from agents close with no objections and notices close as seen after the usual wait.
+- With **Pick several** (`--pick many`), only routine decisions start with the recommended options ticked.
 - **A cap:** a project takes at most 20 open asks (decisions, reviews, checks, setup) that agents filed for you. Past it, `add_item` and `wb add` are refused, with what to do instead: bundle into one pick-many decision, send a notice, decide with a default, or drop one. Notices, priority 1 and your own items always go on. Settings → Agents changes the number (0: no cap).
 
 ## Rulings
 
 What you already decided, one line each ("Traditional is the default melisma style"), so agents read it instead of asking again. They sit in a project's Rulings tab: search, Edit, Retire (it no longer holds; Retired brings it back), Add a ruling. The item shows the ruling its answer made.
 
-- **Drafts:** answering a decision drafts a ruling from its question and answer, marked "draft". The next agent that picks the item up rewrites it as one clear line.
+- **Drafts** come from a direct human answer. Agents can record an answer given in conversation. The board labels that as reported. Neither reported answers nor timed defaults create a ruling. The next agent that picks up a human draft rewrites it as one clear line.
 - **Agents read them** in `project_overview`, the `work-on` prompt (the ones that bear on the item), `list_rulings` and `wb://rulings/{slug}`, and write them with `add_ruling` and `update_ruling` (which also retires).
-- **Repeat questions:** when an agent files a decision or review that looks like one already ruled on, it's saved and the agent gets the ruling back: "Kostas already ruled: … If this is answered by that, drop the item." The match is by shared words (accents and case don't matter), tuned to fire rarely.
+- **Repeat questions** may already have a ruling. When an agent files a similar decision or review, the board saves the question and returns the ruling so the agent can check whether it applies.
 - **From a terminal:** `wb rulings`, `wb rule "text" [--item <ref>]`, `wb rule <id> "text"`, `wb unrule <id>`.
 
 ## Goals
@@ -187,7 +185,7 @@ A check is something you try on a device, so it runs one step at a time. **Start
 
 ## Usage
 
-Open **Usage** at the foot of the navigation to see tokens and estimated cost for the current project or all projects. Choose **ChatGPT (Codex)** in **All apps** to isolate Codex work. Compare projects, models or apps on the chart, or break the figures down by session or day. The address keeps those choices.
+Open **More → Usage** to see tokens and estimated cost for the current project or all projects. Choose **ChatGPT (Codex)** in **All apps** to isolate Codex work. Compare projects, models or apps on the chart, or break the figures down by session or day. The address keeps those choices.
 
 The board reads Claude Code transcripts in `~/.claude/projects` and Codex session files in `~/.codex/sessions` and `~/.codex/archived_sessions`. It respects `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. Codex session names come from `session_index.jsonl`. Ordinary ChatGPT web and mobile chats are outside this report. On a cloud board, a connected computer supplies the report, including session titles and project labels. Members cannot open Usage.
 

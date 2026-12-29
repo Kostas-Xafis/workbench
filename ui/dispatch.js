@@ -50,7 +50,7 @@ hooks.refresh.push(runsLoad);
 const runActive = (id) => { const r = runs.byItem.get(Number(id)); return r && !r.ended_at ? r : null; };
 /** How an item would be sent: "run" (an agent's to-do), "answer" (an ask of yours, answered first), or "". */
 function sendKind(i) {
-	if (!i || !OPEN.includes(i.status)) return "";
+	if (!i || i.needs_review || i.waiting_on || i.assigned || !OPEN.includes(i.status)) return "";
 	if (i.owner === "kostas") return RUN_ASKS.includes(i.kind) ? "answer" : "";
 	return i.status === "todo" && i.kind !== "idea" ? "run" : "";
 }
@@ -100,6 +100,7 @@ const sendItem = (id) => runAfter(id, {});
 /** Stops a run: the agent and everything it started. */
 async function stopAgent(runId) {
 	const r = await api(`/api/runs/${runId}/stop`, { method: "POST", body: "{}" });
+	toast(r.ended_at ? (r.status === "stopped" ? "Stopped" : "The run already ended") : "Stop requested. Waiting for the computer to confirm.");
 	await runsLoad();
 	return r;
 }
@@ -119,7 +120,8 @@ async function moveAgent(runId) {
 
 /* Words and bits shared by the reader and Settings. */
 const RUN_WORD = { running: "running", done: "done", failed: "failed", stopped: "stopped" };
-const runWord = (r) => (r.moved ? "moved to Desktop" : RUN_WORD[r.status]);
+const stoppingRun = (r) => r?.status === "stopped" && !r.ended_at;
+const runWord = (r) => stoppingRun(r) ? "stop requested" : r.moved ? "moved to Desktop" : r.incomplete ? "unfinished" : RUN_WORD[r.status];
 
 /* What runs start with: a model, an effort, a permission mode (dispatch.ts Choices). Settings → Agents has the board's;
    an item can have its own (the reader's choice line), and wb run --model … one run's. */
@@ -202,13 +204,16 @@ function continueWhy(item) {
 	if (!item?.id || !info) return "Loading…";
 	const r = runsOf(item)[0];
 	// While it runs, it gets it at once, or when it ends if it can't take it now (live.ts tellRun).
+	if (item.needs_review) return "Wait for a replacement answer.";
+	if (item.assigned) return "Arrange a handoff with the current agent first.";
+	if (runsOf(item).some(stoppingRun)) return "Wait for the computer to confirm the stop.";
 	if (runsOf(item).some((x) => !x.ended_at)) return "";
 	if (!r || !RUN_SESSION.test(r.session || "")) return "No agent session on it to continue.";
 	if (runLive(item)) return "The agent is still working: wait for it to finish, or stop it.";
 	if (!info.on) return "The board doesn't start agents: turn it on in Settings → Agents.";
 	if (!info.allowed) return info.why || "Agents start only from this computer.";
 	if (!info.folders.includes(item.project)) return "No computer that's online has its project's folder.";
-	if (info.continueCommand === "") return "The board can't make a continue command from yours: set one in Settings → Agents.";
+	if (info.continueCommand === "" && (!r.provider || info.kind === r.provider)) return "Set a continue command in Settings → Agents.";
 	if (info.limited) return info.why;
 	return "";
 }
@@ -237,7 +242,7 @@ const workRuns = (i) => runsOf(i).filter((r) => r.kind !== "explain");
 /** Run again: an agent's to-do, or one whose last run failed or was stopped, or that stalled while doing. "take":
  * one of yours (or an idea) that Run with an agent hands over first. */
 function restartKind(i) {
-	if (!i?.id || !OPEN.includes(i.status) || runLive(i)) return "";
+	if (!i?.id || i.needs_review || i.waiting_on || i.assigned || !OPEN.includes(i.status) || runLive(i)) return "";
 	if (takesItem(i)) return i.owner === "kostas" || i.status === "todo" ? "take" : "";
 	if (i.owner !== "agent") return "";
 	if (i.status === "todo") return "run";
@@ -297,13 +302,13 @@ function feedHtml(r) {
 }
 function headHtml(item, r, list) {
 	const live = !r.ended_at;
-	const state = live ? `<span class="run-chip running">${r.kind === "explain" ? "explaining" : "running"} · ${esc(took(r.started_at))}</span>`
-		: `<span class="run-chip ${r.moved ? "moved" : r.status}">${r.status === "done" ? "finished" : runWord(r)}</span>`;
+	const state = live ? `<span class="run-chip running">${stoppingRun(r) ? "stop requested" : r.kind === "explain" ? "explaining" : "running"} · ${esc(took(r.started_at))}</span>`
+		: `<span class="run-chip ${r.moved ? "moved" : r.incomplete ? "stopped" : r.status}">${r.status === "done" && !r.incomplete ? "finished" : runWord(r)}</span>`;
 	const facts = [!live && took(r.started_at, r.ended_at), runCost(r)].filter(Boolean).join(" · ");
 	const where = runWhere(r);
-	const pick = list.length > 1 ? `<span class="run-pick" role="group" aria-label="The item's runs">${list.slice(0, 6).map((x) => `<button type="button" class="${x.id === r.id ? "on" : ""}${x.ended_at ? "" : " live"}" data-run-pick="${x.id}" title="${esc(`${RUN_WORD[x.status]} · ${ago(x.started_at)}`)}"${x.id === r.id ? ' aria-current="true"' : ""}>#${x.id}</button>`).join("")}</span>` : "";
+	const pick = list.length > 1 ? `<select class="run-pick" data-run-pick aria-label="The item's runs">${list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join("")}</select>` : "";
 	return `<div class="run-top"><h3>Agent</h3>${state}${facts ? `<span class="run-muted">${esc(facts)}</span>` : ""}${where ? `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>` : ""}<span class="spacer"></span>${pick}</div>
-		<div class="run-sub">${esc([`#${r.id}`, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, `${ago(r.started_at)} from ${r.started_from}`, r.uses].filter(Boolean).join(" · "))}</div>`;
+		<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
 }
 /* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
    saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
@@ -331,6 +336,7 @@ function choiceHtml(item) {
 	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
+	if (stoppingRun(r)) return '<div class="run-acts" role="status">Waiting for the computer to confirm the stop. Reconnect it to finish.</div>';
 	// A member's device: Run on items they see (the cloud board runs it on their own computer) and Stop on their own
 	// runs; steering one stays the owner's (access.ts). A guest's Run shows disabled, with why.
 	if (MEMBER) return memberActsHtml(item, r);
@@ -556,8 +562,6 @@ function wireRunPanel(el, item) {
 }
 async function runPanelClick(e, p) {
 	const q = (s) => e.target.closest(s);
-	const pick = q("[data-run-pick]");
-	if (pick) { runView.sel = Number(pick.dataset.runPick); runPanelDraw(); return runPanelPoll(p); }
 	if (q("[data-run-all]")) { runView.all.add(runOf(p.item)?.id); return runPanelDraw(); }
 	if (q("[data-agents-ok]")) {
 		try {
@@ -582,7 +586,7 @@ async function runPanelClick(e, p) {
 		try {
 			const r = await moveAgent(move.dataset.runMove);
 			rvTake(r);
-			toast(r.desktop ? "Moved: it opens in Claude Desktop. If it doesn't, Open in Claude Desktop is here." : "Stopped, but it has no session to open in Claude Desktop.");
+			toast(stoppingRun(r) ? "Waiting for confirmation. Open the session in Claude Desktop once it stops." : r.desktop ? "Opening in Claude Desktop." : "The run stopped without a session to open.");
 			if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		} catch (err) { toast(err.message); }
 		runPanelDraw();
@@ -611,6 +615,13 @@ async function runPanelClick(e, p) {
 }
 /** A select of the choice line changed: saved on the item at once. */
 async function runChoiceChange(e, p) {
+	const pick = e.target.closest("[data-run-pick]");
+	if (pick) {
+		runView.sel = Number(pick.value);
+		pick.blur();
+		runPanelDraw();
+		return runPanelPoll(p);
+	}
 	const sel = e.target.closest("[data-run-ch]");
 	if (!sel) return;
 	const k = sel.dataset.runCh;
@@ -636,9 +647,9 @@ function runRow(r) {
 	const howLong = r.ended_at ? `after ${took(r.started_at, r.ended_at)}` : `for ${took(r.started_at)}`;
 	return `<div class="so-wide run-row"><div class="run-row-main">
 		<button type="button" class="run-link" data-run-item="${r.item_id}"><code>wb-${esc(r.ref)}</code> ${esc(r.title)}</button>
-		<small>${esc([`#${r.id}`, ago(r.started_at), `from ${r.started_from}`, howLong, r.uses, runCost(r), r.error, r.refused && `refused ${r.refused}`].filter(Boolean).join(" · "))}</small></div>
+		<small>${esc([`#${r.id}`, ago(r.started_at), r.started_from && `from ${r.started_from}`, howLong, r.uses, runCost(r), r.error, r.refused && `refused ${r.refused}`].filter(Boolean).join(" · "))}</small></div>
 		<span class="run-chip ${r.moved ? "moved" : r.status}">${runWord(r)}</span>
-		${r.ended_at ? "" : `<button type="button" class="ghost sm danger" data-run-stop-set="${r.id}">Stop</button>`}</div>`;
+		${r.ended_at || stoppingRun(r) ? "" : `<button type="button" class="ghost sm danger" data-run-stop-set="${r.id}">Stop</button>`}</div>`;
 }
 /** Settings → Agents → Agents start with: the board's model, effort and mode. '' (the setting's default) is "as the
  * command says": its option is named after what the command says, so an untouched board shows what it runs with. */

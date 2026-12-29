@@ -91,3 +91,21 @@
 	.cu-foot span { order: -1; }
 	.cu-cover .cu-acts button { min-height: 44px; }
 }
+
+.ib-updates:not(:empty) { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); }
+.cu-digest { overflow: auto; overscroll-behavior: contain; }
+.cu-digest > div { max-width: 720px; margin: auto; padding: var(--sp-5) var(--sp-4) var(--sp-6); }
+.cu-digest header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-13); }
+.cu-digest header a, .cu-top a { color: var(--accent); font-weight: 550; text-decoration: none; padding-block: 10px; white-space: nowrap; }
+.cu-digest h2 { font-size: var(--fs-24); margin: var(--sp-4) 0 var(--sp-1); }
+.cu-digest p { margin: 0; color: var(--muted); font-size: var(--fs-14); }
+.cu-digest section { margin-top: var(--sp-5); }
+.cu-digest section header { padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line); }
+.cu-digest .cu-proj { margin: 0; }
+.cu-update { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: 14px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink); background: transparent; font-size: var(--fs-14); text-align: left; white-space: normal; }
+.cu-update:hover, .cu-update:focus-visible { background: var(--hover); }
+.cu-update span { min-width: 0; overflow-wrap: anywhere; }
+.cu-update b { font-weight: 550; }
+.cu-update small { color: var(--muted); display: block; font-size: var(--fs-12); white-space: nowrap; }
+.cu-update span small { overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+.cu-update svg { width: 14px; height: 14px; vertical-align: middle; }

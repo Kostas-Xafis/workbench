@@ -231,10 +231,15 @@ const RD_PROPS = [
 		// The field is the session an agent recorded on the item (start_item); the board's own runs keep theirs on the
 		// run, so with none recorded it shows the newest run's, greyed (dispatch.js runsOf), and that run's link.
 		const run = rdRun(i);
-		const href = i.desktop || sessionHref(i.session || "") || run?.desktop || "";
+		const href = i.session ? i.desktop || ((!i.session_provider || i.session_provider === "claude") && sessionHref(i.session)) : run?.desktop || "";
 		const more = run ? ` title="${esc(`From its run of ${ago(run.started_at)}`)}"` : "";
 		return readerProp("Session", (MEMBER ? esc(i.session || "—") : rdInput("session", i.session, "Session", more, run?.session)) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
 	} },
+	{ order: 81, html: (i, r) => r.compose ? "" : [
+		["Agent", [{codex:"Codex",claude:"Claude Code",dsh:"DeepSeek Harness",external:"External session",board:"Board"}[i.session_provider], i.session_device].filter(Boolean).join(" · ")],
+		["Acceptance", i.acceptance], ["Revision", i.revision], ["Merge into", i.merge_target],
+		["Checks", i.verification], ["Remaining", i.remaining],
+	].map(([label, text]) => text ? readerProp(label, `<span class="rd-text">${esc(text)}</span>`) : "").join("") },
 	// A decision's choices, one per line.
 	{ order: 85, html: (i, r) => i.kind !== "decision" || rdMore(i, r).includes("choices") ? "" : readerProp("Choices", `<textarea class="rd-val" data-field="options" rows="${Math.max(2, optionsOf(i).length)}" placeholder="One per line" aria-label="Choices, one per line">${esc(optionsOf(i).join("\n"))}</textarea>`) },
 	{ order: 110, html: (i, r) => {
@@ -335,7 +340,8 @@ function createReader(host, opts = {}) {
 		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs doing?" aria-label="Title">${esc(item.title)}</textarea>`);
 		slot("lead", r.compose ? [] : hooks.readerDoc.filter((s) => s.slot === "lead"));
 		const focus = !r.compose && !r.briefEdit && rdFocus(item);
-		part("focus", focus ? `<section class="rd-focus"><h2>${focus.label}</h2>${focus.text ? `<div class="rd-md">${md(focus.text)}</div>` : ""}</section>` : "");
+		const hold = item.needs_review ? '<p class="rd-err" role="alert">An answer was withdrawn. Pause work until the decision is answered again.</p>' : "";
+		part("focus", hold + (focus ? `<section class="rd-focus"><h2>${focus.label}</h2>${focus.text ? `<div class="rd-md">${md(focus.text)}</div>` : ""}</section>` : ""));
 		part("gallery", !r.compose && !r.manage ? galleryHtml(item) : "");
 		part("brief", briefHtml(item, focus));
 		part("images", imagesHtml(item));
@@ -414,14 +420,14 @@ function createReader(host, opts = {}) {
 	}
 	function quietHtml(i) {
 		if (r.compose) return `<div class="rd-quiet rd-create"><button type="button" class="primary" data-rd-create>Create</button><button type="button" class="rd-link" data-rd-cancel>Cancel</button><span class="rd-muted rd-keyhint">${rdKey("Ctrl")} ${rdKey("Enter")} creates it</span></div>`;
-		if (!i.id || !OPEN.includes(i.status)) return "";
+		if (!i.id || !OPEN.includes(i.status) || (i.assigned && i.session_provider !== "board") || i.needs_review || (typeof runActive === "function" && runActive(i.id))) return "";
 		const b = (what, label, key, title) => `<button type="button" class="rd-q" data-rd-act="${what}" title="${esc(title)}">${label} ${rdKey(key)}</button>`;
 		if (r.later) return `<div class="rd-quiet rd-later"><span class="rd-muted">Out of the queue until</span>
 			<button type="button" class="rd-q" data-rd-later="tomorrow">Tomorrow ${rdKey("D")}</button><button type="button" class="rd-q" data-rd-later="in 3 days">In 3 days ${rdKey("3")}</button>
 			<button type="button" class="rd-q" data-rd-later="next week">Next week ${rdKey("W")}</button><label class="rd-q">Another day <input type="date" data-rd-later-date min="${rdLocalDate(new Date(Date.now() + 86400e3))}"></label>
 			<button type="button" class="rd-link" data-rd-later-off>Cancel</button></div>`;
 		const yours = i.owner === "kostas";
-		return `<div class="rd-quiet">${yours && ASK_KINDS.includes(i.kind) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Drop it: nobody does it")}${yours ? b("later", "Later", "D", "Out of the queue until a day you pick; it still waits on you") : ""}${yours ? b("giveback", "Give back", "G", "Back to the agent: it decides") : ""}</div>`;
+		return `<div class="rd-quiet">${i.waiting_on || (yours && ASK_KINDS.includes(i.kind)) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Drop it: nobody does it")}${yours ? b("later", "Later", "D", "Out of the queue until a day you pick; it still waits on you") : ""}${yours && !askExplicit(i) ? b("giveback", "Give back", "G", "Back to the agent: it decides") : ""}</div>`;
 	}
 	function threadHtml(i) {
 		if (!i.id) return "";
@@ -467,7 +473,8 @@ function createReader(host, opts = {}) {
 	function resumeHtml(i) {
 		if (!canResumeIt(i)) return "";
 		const folder = state.allProjects.find((p) => p.slug === i.project)?.path ?? "its folder";
-		return `<label class="rd-resume" title="${esc(`Then start an agent on it in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> resume the agent</label>`;
+		const linked = i.kind === "decision" && i.unblocks > 0;
+		return `<label class="rd-resume" title="${esc(`Then start an agent on it in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> ${linked ? "start the unblocked task" : "start an agent"}</label>`;
 	}
 	const sending = (i) => r.resume.has(i.id) && canResumeIt(i);
 	r.resumeHtml = resumeHtml;
@@ -479,7 +486,7 @@ function createReader(host, opts = {}) {
 			if (!i.id || !ASK_KINDS.includes(i.kind)) return "";
 			// Sent, and on its way: say so at once; nothing here can be clicked again meanwhile.
 			if (r.busy?.id === i.id && r.busy.shows) return `<div class="rd-answered"><span class="rd-label">Your answer</span><div>${esc(r.busy.shows)}</div></div>`;
-			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : "Your answer"}</span><div>${esc(i.answer)}</div>${i.kind === "decision" ? `<button type="button" class="rd-link rd-reopen" data-rd-reopen title="Open the decision again and pick another answer">Change answer</button>` : ""}</div>` : "";
+			if (!askOpen(i)) return i.answer ? `<div class="rd-answered"><span class="rd-label">${i.answer_source === "default" ? "Timed default" : i.answer_source === "reported" ? "Answer recorded by agent" : rdAnsweredBy(i) ? `${esc(rdAnsweredBy(i))}'s answer` : i.answer_source === "human" ? "Your answer" : "Recorded answer"}</span><div>${esc(i.answer)}</div>${i.kind === "decision" ? `<button type="button" class="rd-link rd-reopen" data-rd-reopen title="Open the decision again and pick another answer">Change answer</button>` : ""}</div>` : "";
 			if (i.kind !== "decision") {
 				return `<div class="rd-act"><div class="rd-acts"><button type="button" class="rd-choice rd-ok" data-rd-ack>${i.kind === "review" ? "No objections" : "Got it"} ${rdKey("A")}</button>
 					<button type="button" class="rd-choice rd-no" data-rd-object>Request changes… ${rdKey("O")}</button></div>${resumeHtml(i) ? `<div class="rd-act-foot">${resumeHtml(i)}</div>` : ""}</div>`;
@@ -585,7 +592,7 @@ function createReader(host, opts = {}) {
 		const id = r.item?.id;
 		if (!id) return;
 		try {
-			const item = await act.update(id, patch);
+			const item = await act.update(id, { ...patch, version: r.item.version });
 			// Moved on to another item meanwhile: it stays there (take would show this one again).
 			if (r.item?.id !== id) return item;
 			r.err = "";
@@ -609,7 +616,15 @@ function createReader(host, opts = {}) {
 			r.err = "";
 			if (r.item?.id === id) { r.mode = ""; r.later = false; r.item = item; r.full = item; }
 			if (said) undo && item?.kind === "decision" && item.answer ? toastAnswered(id, said) : toast(said);
-		} catch (e) { r.err = e.message; }
+		} catch (e) {
+			r.err = e.message;
+			if (/^Answer saved[.]/.test(e.message)) {
+				const ref = e.message.match(/wb-[a-z0-9]{4}\b/)?.[0];
+				await inboxLoad();
+				toast(e.message);
+				if (ref) await openItemById(ref).catch(() => {});
+			}
+		}
 		finally {
 			r.busy = null;
 			host.classList.remove("rd-busy");
@@ -619,7 +634,7 @@ function createReader(host, opts = {}) {
 	}
 	const picksWord = (a) => Array.isArray(a) ? (a.length ? a.join("; ") : "none of them") : a;
 	const sentWord = (i) => (sending(i) ? ". The agent is on it" : "");
-	r.answer = (answer) => { const i = r.item; const send = sending(i); return settle((id) => act.answer(id, answer, { send }), `Answered${sentWord(i)}`, picksWord(answer), { undo: true }); };
+	r.answer = (answer, { shortcut = false } = {}) => { const i = r.item; const send = sending(i); return settle((id) => act.answer(id, answer, { send, shortcut }), `Answered${sentWord(i)}`, picksWord(answer), { undo: true }); };
 	r.reopen = () => settle((id) => act.reopen(id), "Answer taken back: pick again");
 	r.ack = () => { const said = r.item.kind === "review" ? "No objections" : "Got it"; return settle((id) => act.ack(id), said, said); };
 	r.object = (text) => { const i = r.item; const send = sending(i); return settle((id) => act.object(id, text, { send }), `Sent back to the agent${sentWord(i)}`, `Objection: ${text}`); };
@@ -725,10 +740,10 @@ function createReader(host, opts = {}) {
 	function quiet(what) {
 		const i = r.item;
 		if (!i?.id || !OPEN.includes(i.status)) return;
-		if (what === "done") return r.done();
+		if (what === "done" && !(askOpen(i) && i.kind === "decision")) return r.done();
 		if (what === "drop") return r.drop();
 		if (what === "later" && i.owner === "kostas") { r.later = true; return r.render(); }
-		if (what === "giveback" && i.owner === "kostas") return replyIn("giveback");
+		if (what === "giveback" && i.owner === "kostas" && !askExplicit(i)) return replyIn("giveback");
 	}
 	function choose(n) {
 		const i = r.item;

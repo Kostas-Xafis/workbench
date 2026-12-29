@@ -3,10 +3,8 @@
 // From the top: the brand, the entries views ask for (defineView's `entry`, router.js), "Projects" with one row per
 // project (its logo, name and how many asks wait on Kostas there; in groups by organization, with the switch that
 // narrows the board to one, when the board has organizations: orgs.js), a chip for each tracker at warn or worse, and at
-// the foot Jobs, Settings, Usage, Analytics, Vault and notifications (their markup is index.html's, their clicks the files that own
-// them). Between 760 and 1100 px it folds to icons, each with its tooltip. On a phone the bar at the bottom has the
-// entries, Projects (a sheet of them), Pages (a sheet of every project's reports) and More (Jobs, Settings, Usage, Analytics,
-// Vault, notifications).
+// the foot Settings and More. Optional tools keep their own routes and keyboard access. On phones More also opens
+// the cross-project Pages sheet. Jobs in progress stay visible on the closed group.
 // navCount(name, n, state): the count beside a view's entry ("inbox", "agents", …), in a state's colour ("yours",
 // "running", "stuck", "failed", "done", or nothing for neutral); 0, "" or null hides it.
 const NAV_IC = {
@@ -85,22 +83,25 @@ function renderNav() {
 	paint($("#nav-scope"), scopeSwitch());
 	paint($("#nav-projects"), navGroups(state.projects, on) || `<div class="nav-none">${state.projects.length ? "No projects here" : "No projects yet"}</div>`);
 	paint($("#nav-warn"), navWarnings());
-	for (const b of document.querySelectorAll("#nav .nav-foot [data-nav]")) {
+	const tools = $("#nav-tools");
+	const activeTool = ["jobs", "vault", "usage", "analytics"].includes(on);
+	if (activeTool && tools.dataset.page !== on) tools.open = true;
+	tools.dataset.page = on || "";
+	for (const b of document.querySelectorAll("#nav .nav-foot [data-nav], #nav-tools summary")) {
 		if (b.dataset.nav === on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
 		// A foot row's count (Jobs: how many run), after its label.
-		const n = navN(navCounts.get(b.dataset.nav));
+		const n = navN(navCounts.get(b.dataset.nav || "jobs"));
 		const was = b.querySelector(".nav-n");
 		if (was?.outerHTML !== n) { was?.remove(); if (n) b.insertAdjacentHTML("beforeend", n); }
 	}
-	const foot = ["jobs", "settings", "vault", "usage", "analytics"].includes(on);
+	const foot = activeTool || on === "settings";
 	const tab = (attrs, icon, label, current, n = "") => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="tab" ${attrs}${current ? ' aria-current="page"' : ""}>
 		<span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span>${n}</${attrs.startsWith("href") ? "a" : "button"}>`;
 	// A report highlights its project (the nav's row); in the bar it's a page, so one tab is current, not two.
 	const page = router.view?.name === "report";
 	paint($("#tabbar"), navEntries().map((v) => tab(`href="${esc(entryHref(v))}"`, navSvg(v.entry.icon ?? ""), v.entry.label, on === v.name, navN(navCounts.get(v.name)))).join("")
 		+ tab('data-sheet="projects"', navSvg(NAV_IC.projects), "Projects", !page && on?.startsWith("project:"))
-		+ tab('data-sheet="pages"', navSvg(NAV_IC.pages), "Pages", page)
-		+ tab('data-sheet="more"', navSvg(NAV_IC.more), "More", foot));
+		+ tab('data-sheet="more"', navSvg(NAV_IC.more), "More", foot || page, navN(navCounts.get("jobs"))));
 	if (navSheet.open) navSheetFill(navSheet.dataset.what);
 }
 // The older name, from when the projects were a strip.
@@ -131,14 +132,20 @@ function navPages() {
 }
 function navSheetFill(what) {
 	const on = currentNav();
-	const row = (attrs, icon, label) => `<${attrs.startsWith("href") ? "a" : "button type=\"button\""} class="nav-row" ${attrs}><span class="nav-ic">${icon}</span><span class="nav-t">${esc(label)}</span></${attrs.startsWith("href") ? "a" : "button"}>`;
+	const row = (attrs, name, label) => {
+		const tag = attrs.startsWith("href") ? "a" : "button";
+		const active = on === name || (name === "pages" && router.view?.name === "report");
+		return `<${tag} class="nav-row" ${attrs}${tag === "button" ? ' type="button"' : ""}${active ? ' aria-current="page"' : ""}><span class="nav-ic">${navSvg(NAV_IC[name])}</span><span class="nav-t">${esc(label)}</span>${navN(navCounts.get(name))}</${tag}>`;
+	};
 	const body = what === "projects"
 		? `<div class="nav-label">Projects</div>${scopeSwitch()}<div class="nav-list">${navGroups(state.projects, on) || `<div class="nav-none">No projects here</div>`}</div>${navWarnings()}`
 		: what === "pages" ? navPages()
-		: `<div class="nav-list">${row('href="#jobs"', navSvg(NAV_IC.jobs), "Jobs")}${row('href="#settings"', navSvg(NAV_IC.settings), "Settings")}${MEMBER ? "" : `${row('href="#usage"', navSvg(NAV_IC.usage), "Usage")}
-			${row('href="#analytics"', navSvg(NAV_IC.analytics), "Analytics")}
-			${row('data-more="vault"', navSvg(NAV_IC.vault), "Vault")}`}${$("#notify").hidden ? "" : row('data-more="notify"', navSvg(NAV_IC.bell), notifyOn() ? "Notifications: on" : "Notifications: off")}</div>`;
+		: `<div class="nav-label">More</div><div class="nav-list">
+			${row('data-sheet="pages"', "pages", "Pages")}${row('href="#jobs"', "jobs", "Jobs")}
+			${MEMBER ? "" : row('href="#usage"', "usage", "Usage") + row('href="#analytics"', "analytics", "Analytics") + row('data-more="vault"', "vault", "Vault")}
+			${row('href="#settings"', "settings", "Settings")}${$("#notify").hidden ? "" : row('data-more="notify"', "bell", notifyOn() ? "Notifications on" : "Notifications off")}</div>`;
 	navSheet.dataset.what = what;
+	navSheet.setAttribute("aria-label", ({ projects: "Projects", pages: "Pages", more: "More" })[what]);
 	paint(navSheet, `<div class="nav-sheet-in">${body}</div>`);
 }
 // Reports that load while the Pages sheet is open show in it (their loader draws again, but not the nav).
@@ -151,6 +158,11 @@ $("#tabbar").addEventListener("click", (e) => {
 });
 navSheet.addEventListener("click", (e) => {
 	if (e.target === navSheet) return navSheet.close();
+	if (e.target.closest('[data-sheet="pages"]')) {
+		navSheetFill("pages");
+		navSheet.querySelector("a, button")?.focus();
+		return;
+	}
 	const more = e.target.closest("[data-more]")?.dataset.more;
 	if (more) $(`#${more === "vault" ? "vault-btn" : "notify"}`).click();
 	if (more || e.target.closest("a")) navSheet.close();

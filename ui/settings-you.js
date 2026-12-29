@@ -12,7 +12,7 @@ const YOU_KIND_HINT = {
 	idea: "Later, maybe",
 };
 let youError = "";
-const youName = () => setting("name") || "Kostas";
+const youName = () => setting("name") || "Konstantinos";
 const youTime = (t) => t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 // The work day it is now with this start hour, worked out like day.ts does: before the hour, it's still the day before.
 function youToday(hour) {
@@ -33,7 +33,7 @@ function setYouRender() {
 			label: "Your name",
 			hint: "What agents, the <code>wb</code> command and day pages call you. In commands you stay <code>--owner kostas</code>.",
 			bind: { setting: "name" },
-			control: ctlText({ setting: "name" }, { placeholder: "Kostas", maxlength: 40, label: "Your name" }),
+			control: ctlText({ setting: "name" }, { placeholder: "Konstantinos", maxlength: 40, label: "Your name" }),
 		}),
 		optRow({
 			label: "A work day starts at",
