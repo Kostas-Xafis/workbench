@@ -23,8 +23,7 @@ extern service Data {
     fn pull() -> i32 = "data_pull"
     fn cancel() = "data_cancel"
     fn due() -> i32 = "data_due"
-    fn nightly() -> i32 = "data_nightly"
-    fn prune_days() = "data_prune_days"
+    fn nightly() = "data_nightly"
 }
 
 // Keep the writer lock for every schema step, including data migrations.
@@ -92,8 +91,7 @@ fn data_event() needs { Data } {
 }
 
 fn data_backup() needs { Data } {
-    if Data.due() == 1 && Data.nightly() == 0 { return }
-    Data.prune_days()
+    if Data.due() == 1 { Data.nightly() }
 }
 
 fn data_close() needs { Data } {

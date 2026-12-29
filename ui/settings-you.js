@@ -1,6 +1,6 @@
 /* ---------- Settings → About (name, day start) and Agents (asks, who gets new items) ---------- */
 // Board settings: `name` (what people and agents read for the owner "kostas", which stays as it is in the data),
-// `day.start` (the hour a work day turns over, for day pages) and `owner.<kind>` (who gets a new item of that kind).
+// `day.start` (the hour a work day turns over, for daily agent limits) and `owner.<kind>` (who gets a new item of that kind).
 const YOU_KIND_HINT = {
 	decision: "A question only you can answer",
 	setup: "Accounts, consoles, stores",
@@ -14,7 +14,7 @@ const YOU_KIND_HINT = {
 let youError = "";
 const youName = () => setting("name") || "Konstantinos";
 const youTime = (t) => t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-// The work day it is now with this start hour, worked out like day.ts does: before the hour, it's still the day before.
+// The work day it is now with this start hour. Before the hour, it's still the day before.
 function youToday(hour) {
 	const d = new Date(Date.now() - hour * 3600e3);
 	const from = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour);
@@ -31,13 +31,13 @@ function setYouRender() {
 	return optGroup("You", [
 		optRow({
 			label: "Your name",
-			hint: "What agents, the <code>wb</code> command and day pages call you. In commands you stay <code>--owner kostas</code>.",
+			hint: "What agents and the <code>wb</code> command call you. In commands you stay <code>--owner kostas</code>.",
 			bind: { setting: "name" },
 			control: ctlText({ setting: "name" }, { placeholder: "Konstantinos", maxlength: 40, label: "Your name" }),
 		}),
 		optRow({
 			label: "A work day starts at",
-			hint: `Late nights count as the day before. Pages already made keep their hours.<span class="you-today" aria-live="polite">${esc(youToday(hour))}</span>`,
+			hint: `Daily agent run and spending limits reset at this hour.<span class="you-today" aria-live="polite">${esc(youToday(hour))}</span>`,
 			bind: { setting: "day.start" },
 			control: ctlSelect({ setting: "day.start" }, hours, { label: "A work day starts at" }),
 		}),

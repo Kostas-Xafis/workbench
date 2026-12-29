@@ -10,7 +10,7 @@
  * - The commands that read and change the board's data (`wb ls`, `wb add`, `wb done`, `wb report`, …) run on the cloud
  *   board by the same code as here (cli.ts): they send the args, the folder `wb` runs in and the files they name, and
  *   print what comes back, so they print what they would on this computer.
- * - The few that need this computer (backups, `wb day`, `wb integrate`, …) say so and what to use instead.
+ * - The few that need this computer (backups, `wb integrate`, …) say so and what to use instead.
  */
 import { sessionIdentity } from "./session";
 import { existsSync } from "node:fs";
@@ -95,7 +95,6 @@ async function openBoard(cfg: SyncConfig) {
 const COMPUTER_ONLY_SAYS: Record<string, string> = {
 	backup: "the cloud board keeps 30 days of every change instead of backup files (Cloudflare's point-in-time recovery)",
 	backups: "the cloud board keeps 30 days of every change instead of backup files (Cloudflare's point-in-time recovery)",
-	day: "wb day reads each project's git history on this computer: the board publishes each day's page by itself, or run it after wb sync off",
 };
 
 /** Runs one board command on the cloud board and prints what it printed, as it would here. Returns its exit code. */

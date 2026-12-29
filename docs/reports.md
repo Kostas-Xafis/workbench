@@ -13,17 +13,8 @@ wb unreport <id>
 
 Publishing a file with the same name again adds a version. The viewer has a version picker and offers a newer version instead of reloading what you're looking at. The bar also has a zoom (− 100% +, or the keys `-`, `+` and `0`) that resizes the page's content for as long as that report is open; it is not saved, so every report opens at 100%. `--name` publishes under another name than the file's.
 
-- **Icons:** every report has its own icon, in colour. Agents have to give one: `report` with `publish`, and `wb report` run by an agent, refuse a report that would be left without, and the `icon` action changes it but won't remove it. Day pages keep their date. An icon is one emoji or a small SVG (up to 8 KB, with a viewBox, in its own colours rather than `currentColor`).
+- **Icons:** every report has its own icon, in colour. Agents have to give one: `report` with `publish`, and `wb report` run by an agent, refuse a report that would be left without, and the `icon` action changes it but won't remove it. An icon is one emoji or a small SVG (up to 8 KB, with a viewBox, in its own colours rather than `currentColor`).
 - **Groups:** the pencil in the Pages tab puts arrows on each group heading. The order is kept per project. A new group starts at the bottom; reports without a group stay below.
-
-## Day pages
-
-Every project gets a page per work day, under "Days": every item that moved that day (added, started, noted, waiting, finished or dropped) grouped by where it ended up, each with that day's history, plus the project's commits and report versions, in a by-item view and a timeline.
-
-- The board makes them by itself: today's page is updated every 30 minutes, and once a day is over its page gets a last version (also for days missed while the board or the computer was off, up to a week back). A version is added only when something changed, only for projects that had something that day, and without notifications.
-- A group shows its 2 newest day pages and folds the rest. After 7 days a day page is archived: it leaves "Days" for "Archived days", where it can still be opened, and search still finds it. Nothing is deleted.
-- A work day runs 05:00 to 05:00 by default (Settings → About), so a late night counts as the day before.
-- `wb day [YYYY-MM-DD]` does it by hand (`--project P` for one); `--out file.html` writes one page of every project without publishing.
 
 ## What a page can use
 

@@ -1,7 +1,7 @@
 /**
  * The Today brief: what a person needs when they sit down, in one short read, as the MCP prompt `today` and `GET /api/today`
  * give it: what agents finished since a time, with the finishing note, and
- * the reports updated since (day pages left out, they're the full log). What waits on the person comes from the
+ * the reports updated since. What waits on the person comes from the
  * items the page already has. `briefText` is the same brief as plain text, for the MCP prompt `today`.
  */
 import { type Db, type Item, listItems, notesByItem } from "./db";
@@ -69,7 +69,7 @@ export function todayData(db: Db, project = "", since?: string | null, visible?:
 	const reports = db
 		.query(
 			`SELECT r.id, r.project, r.title, r.grp, r.updated_at, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version
-			 FROM reports r WHERE r.updated_at >= $since AND r.name NOT LIKE 'day-%' ${scope("r.project")}
+			 FROM reports r WHERE r.updated_at >= $since ${scope("r.project")}
 			 ORDER BY r.updated_at DESC`,
 		)
 		.all(args) as TodayReport[];

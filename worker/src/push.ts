@@ -142,14 +142,13 @@ export class Watch {
 			if (!first) ev("needs", `Agent asks · ${where(p.project)}`, `wb-${p.ref} wants to run: ${p.what}`, `perm-${p.id}`, { item: p.item }, p.project, "");
 		}
 		const reports = db
-			.query("SELECT r.id, r.project, r.name, r.title, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version FROM reports r")
-			.all() as { id: number; project: string; name: string; title: string; version: number | null }[];
+			.query("SELECT r.id, r.project, r.title, (SELECT MAX(n) FROM report_versions v WHERE v.report_id = r.id) AS version FROM reports r")
+			.all() as { id: number; project: string; title: string; version: number | null }[];
 		for (const r of reports) {
 			const was = this.reports.get(r.id);
 			const version = r.version ?? 0;
 			this.reports.set(r.id, version);
-			// Day pages are made by the board itself, so they don't ping.
-			if (first || r.name.startsWith("day-")) continue;
+			if (first) continue;
 			if (was === undefined) ev("reports", `New report · ${where(r.project)}`, r.title, `report-${r.id}`, { report: r.id }, r.project);
 			else if (version > was) ev("reports", `Report updated · ${where(r.project)}`, `${r.title} (v${version})`, `report-${r.id}`, { report: r.id }, r.project);
 		}

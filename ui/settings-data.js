@@ -111,7 +111,7 @@ function setDataRender() {
 			hint: `Gives back the room that removed things left behind, so the file is no bigger than what it holds.${compacted}`,
 			control: `<button type="button" class="ghost sm" data-data="compact"${busy("compact") || !canChangeBoard() ? " disabled" : ""}>${busy("compact") ? "Compacting…" : "Compact"}</button>`,
 		}),
-	], "Report versions are usually most of it: every day page and every report republished adds one.");
+	], "Republishing a report with changes adds a version.");
 
 	const tidy = optGroup("Keeping things tidy", [
 		optRow({

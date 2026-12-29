@@ -140,7 +140,7 @@ function pjHeader() {
 function pjCounts() {
 	const items = pjItems();
 	return {
-		pages: state.reports.filter((r) => r.project === pv.slug && !r.archived).length,
+		pages: state.reports.filter((r) => r.project === pv.slug).length,
 		rulings: liveRulings(pv.slug).length,
 		done: pv.doneFor === pv.slug && pv.done ? pv.done.length : items.filter((i) => i.status === "done" && i.owner !== "kostas").length,
 	};
@@ -323,11 +323,9 @@ const pjFit = (ta) => { if (!ta) return; ta.style.height = "auto"; ta.style.heig
 /* ---------- Pages, Rulings, Done ---------- */
 
 function pjPages() {
-	// Day pages, folded under their label, go after the pages people wrote.
-	const all = reportGroups(), days = (g) => g.reports.every(isDay);
-	const reports = [...all.filter((g) => !days(g)), ...all.filter(days)];
+	const reports = reportGroups();
 	const sources = sourceList();
-	const reportsHtml = reportList(reports, { foldDays: true });
+	const reportsHtml = reportList(reports);
 	return `<div class="pj-pages">
 		<section class="pj-col"><div class="pj-h"><h2>Pages</h2>${reportTools(reports)}</div>
 			<div class="pj-plain">${reportsHtml || `<p class="pj-none">${NO_REPORTS}</p>`}</div></section>

@@ -22,25 +22,21 @@ function reportOrder(slug) {
 	try { return JSON.parse(state.allProjects.find((p) => p.slug === slug)?.report_order || "[]"); } catch { return []; }
 }
 // A project's report groups as { label, grp, project, reports }: in the order set for them (the rest after those, by
-// name), reports without a group last. Under "All", project by project. Archived day pages aren't in here.
+// name), reports without a group last. Under "All", project by project.
 // `project`: whose ("" for every project's, whatever project shows: the phone's Pages sheet, nav.js).
 function reportGroups(project = state.project) {
 	const groups = new Map();
 	for (const r of state.reports) {
-		if (!inScope(r, project) || r.archived) continue;
+		if (!inScope(r, project)) continue;
 		const key = JSON.stringify([r.project, r.grp]);
 		if (!groups.has(key)) groups.set(key, { label: [!project ? projectName(r.project) : "", r.grp].filter(Boolean).join(" · "), grp: r.grp, project: r.project, reports: [] });
 		groups.get(key).reports.push(r);
 	}
-	// Day pages newest first (by name, day-YYYY-MM-DD), not by title.
-	for (const g of groups.values()) if (g.reports.every(isDay)) g.reports.sort((a, b) => b.name.localeCompare(a.name));
 	const projectAt = (slug) => state.allProjects.findIndex((p) => p.slug === slug);
 	const at = (g) => { const i = reportOrder(g.project).indexOf(g.grp); return i < 0 ? Infinity : i; };
 	return [...groups.values()].sort((a, b) => projectAt(a.project) - projectAt(b.project) || (a.grp === "") - (b.grp === "")
 		|| (at(a) === at(b) ? 0 : at(a) - at(b)) || a.grp.localeCompare(b.grp));
 }
-// Day pages a week or more old, newest first: out of the way, not gone.
-const archivedDays = () => state.reports.filter((r) => r.archived && inScope(r)).sort((a, b) => b.name.localeCompare(a.name));
 async function moveReportGroup(grp, dir, root) {
 	const order = reportGroups().filter((g) => g.grp).map((g) => g.grp);
 	const i = order.indexOf(grp), j = i + (dir === "up" ? -1 : 1);
@@ -56,7 +52,6 @@ async function moveReportGroup(grp, dir, root) {
 		(btn && !btn.disabled ? btn : head?.querySelector(`[data-move="${dir === "up" ? "down" : "up"}"]`))?.focus();
 	} catch (err) { toast(err.message); }
 }
-const isDay = (r) => /^day-\d{4}-\d{2}-\d{2}$/.test(r.name);
 // Each report group shows this many; the rest fold away.
 const GROUP_SHOWN = 2;
 // A report's own icon, if it has one: an emoji, or an SVG drawn as a picture so nothing in it can run (see db.ts).
@@ -67,15 +62,13 @@ function reportMark(r) {
 const reportHref = (r) => `#report/${r.id}`;
 const isCurrent = (r) => state.report?.id === r.id;
 
-const NO_REPORTS = "None yet. Agents publish pages here, such as a status, a plan or release notes (<code>wb report page.html</code>), and each day with activity gets a page of what moved.";
+const NO_REPORTS = "None yet. Agents publish pages here, such as a status, a plan or release notes (<code>wb report page.html</code>).";
 // A report as a line: its icon (or the page glyph), its title and how long ago it changed.
 const ritem = (r) => `<a class="ritem" href="${reportHref(r)}" title="${esc(r.title)} · v${r.version}" aria-current="${isCurrent(r)}">${reportMark(r) || DOC}<span>${esc(r.title)}</span><small>${esc(ago(r.updated_at).replace(" ago", ""))}</small></a>`;
 const canMoveGroups = (reports) => !!state.project && reports.filter((g) => g.grp).length > 1;
-// The report groups (reportGroups()) as lines, then the archived days. Each group shows its first few (a Days group
-// its newest days); the rest fold away, and the fold opens by itself when the report on screen is in it. With the
-// pencil on, a project's group headings get arrows to move them. `foldDays`: a group of day pages folds whole under
-// its label instead (the Projects page).
-function reportList(reports = reportGroups(), { foldDays = false } = {}) {
+// Groups show their first few pages and expand when the current report is in the rest.
+// When editing, a project's group headings get arrows to move them.
+function reportList(reports = reportGroups()) {
 	const named = reports.filter((g) => g.grp);
 	const moving = canMoveGroups(reports) && editingReports;
 	const moveBtn = (g, dir, off) => `<button type="button" class="icon-btn" data-move="${dir}" title="Move ${dir}" aria-label="Move ${esc(g.grp)} ${dir}"${off ? " disabled" : ""}>${svg16(dir === "up" ? '<path d="m4.5 10 3.5-3.5 3.5 3.5"/>' : '<path d="m4.5 6 3.5 3.5 3.5-3.5"/>')}</button>`;
@@ -85,29 +78,17 @@ function reportList(reports = reportGroups(), { foldDays = false } = {}) {
 		const i = named.indexOf(g);
 		return `<div class="glabel moving" data-group="${esc(g.grp)}"><span>${esc(g.label)}</span>${moveBtn(g, "up", !i)}${moveBtn(g, "down", i === named.length - 1)}</div>`;
 	};
-	const groupsHtml = reports.map((g) => {
+	return reports.map((g) => {
 		const rs = g.reports, label = g.label;
-		if (foldDays && rs.every(isDay)) {
-			const key = `days-${g.project}`;
-			return `<details class="lgroup fold more days" data-key="${esc(key)}"${rs.some(isCurrent) ? " open" : isOpen(key, false)}><summary><span>${esc(label || "Days")} (${rs.length})</span></summary>${rs.map(ritem).join("")}</details>`;
-		}
 		const head = heading(g);
 		if (rs.length <= GROUP_SHOWN) return head + rs.map(ritem).join("");
 		const rest = rs.slice(GROUP_SHOWN);
 		const key = `more-${label}`;
 		const open = rest.some(isCurrent) ? " open" : isOpen(key, false);
-		const what = rs.every(isDay) ? `Older days (${rest.length})` : `${rest.length} more`;
+		const what = `${rest.length} more`;
 		return head + rs.slice(0, GROUP_SHOWN).map(ritem).join("") +
 			`<details class="lgroup fold more" data-key="${esc(key)}"${open}><summary><span>${what}</span></summary>${rest.map(ritem).join("")}</details>`;
 	}).join("");
-	const archived = archivedDays();
-	// Under "All", the archive says whose day each one is.
-	const archiveRows = state.project ? archived.map(ritem).join("") : [...new Set(archived.map((r) => r.project))]
-		.map((slug) => `<div class="glabel">${esc(projectName(slug))}</div>` + archived.filter((r) => r.project === slug).map(ritem).join("")).join("");
-	const archive = archived.length
-		? `<details class="lgroup fold more archive" data-key="reports-archive"${archived.some(isCurrent) ? " open" : isOpen("reports-archive", false)}><summary><span>Archived days (${archived.length})</span></summary>${archiveRows}</details>`
-		: "";
-	return groupsHtml + archive;
 }
 // The pencil that moves report groups, when a project has groups to move.
 function reportTools(reports = reportGroups()) {

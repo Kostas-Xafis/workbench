@@ -396,12 +396,6 @@ static GString *report_html(Json *report,const char *version) {
 void catalog_reports(int action) {
     if (action==1) {
         Json *list=rows_sql(REPORTS "WHERE ?1='' OR project=?1 ORDER BY project,grp,title COLLATE NOCASE",param("project"));
-        g_autoptr(Json) day=one_sql("SELECT date('now','localtime','-'||coalesce((SELECT value FROM settings WHERE key='day.start'),5)||' hours','-7 days') AS d");
-        EACH(list,i) {
-            Json *r=AT(list,i);
-            const char *name=str(r,"name");
-            SET(r,"archived",BOOL(strlen(name)==14 && g_str_has_prefix(name,"day-") && strcmp(name+4,str(day,"d"))<=0));
-        }
         return respond(200,list);
     }
     g_auto(GStrv) parts=g_strsplit(board.path,"/",-1);

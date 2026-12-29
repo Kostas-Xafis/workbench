@@ -409,9 +409,8 @@ export function createSchema(db: Db) {
 		html TEXT NOT NULL,
 		PRIMARY KEY (version_id, i)
 	)`);
-	// Day pages keep their last DAY_PAGE_VERSIONS versions only: pruned after the startup backup (server.ts) and on each
-	// day page's write (day.ts), never here, before a backup could keep them. The cloud board prunes on writes only, and
-	// the rest with `wb tidy --day-pages` when asked (worker/src/board.ts says why).
+	// Older boards stored generated Day reports alongside manually published pages.
+	for (const sql of REMOVE_GENERATED_DAYS) db.run(sql);
 }
 
 export type Db = ReturnType<typeof open>;
@@ -1180,39 +1179,18 @@ export function publishReport(
 	})();
 }
 
-/** How many versions of a day page (a report in "Days" made by day.ts) are kept: it is rewritten all day. */
-export const DAY_PAGE_VERSIONS = 3;
-
-/** What every page day.ts makes carries in its head (dayPage): how a version is told from a report named like one. */
-export const DAY_PAGE_MARK = '<meta name="wb-day" content="';
-
-/**
- * Removes all but the newest DAY_PAGE_VERSIONS versions of day pages (`day-YYYY-MM-DD` in "Days"), of one report or
- * of all. Only versions day.ts made count (they carry DAY_PAGE_MARK): an agent's report named like a day page keeps
- * its history, and so does any version of one that someone else published. Other reports keep their history. Safe to
- * run again: it finds nothing once it has run. Returns how many versions it removed. (The file gives the room back
- * only after Settings → Data → Compact.)
- */
-export function pruneDayVersions(db: Db, reportId?: number): number {
-	const old = `SELECT id FROM (SELECT v.id, ROW_NUMBER() OVER (PARTITION BY v.report_id ORDER BY v.n DESC) AS k
-		FROM report_versions v JOIN reports r ON r.id = v.report_id
-		WHERE r.grp = 'Days' AND r.name GLOB 'day-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND instr(v.html, $mark) > 0${reportId === undefined ? "" : " AND r.id = $id"}) WHERE k > $keep`;
-	const p: Record<string, number | string> = { keep: DAY_PAGE_VERSIONS, mark: DAY_PAGE_MARK, ...(reportId === undefined ? {} : { id: reportId }) };
-	return db.transaction(() => {
-		db.query(`DELETE FROM report_parts WHERE version_id IN (${old})`).run(p);
-		return db.query(`DELETE FROM report_versions WHERE id IN (${old})`).run(p).changes;
-	})();
-}
-
-/** The day pages pruneDayVersions looks after, and how many of their versions there are: what `wb tidy --day-pages` keeps. */
-export function dayPageCounts(db: Db): { pages: number; versions: number } {
-	return db
-		.query(
-			`SELECT COUNT(DISTINCT r.id) AS pages, COUNT(v.id) AS versions FROM report_versions v JOIN reports r ON r.id = v.report_id
-			WHERE r.grp = 'Days' AND r.name GLOB 'day-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND instr(v.html, $mark) > 0`,
-		)
-		.get({ mark: DAY_PAGE_MARK }) as { pages: number; versions: number };
-}
+// Only the generator's marked versions go. If a date also has a manual version,
+// preserve the report and its saved state. Foreign keys cascade to the HTML parts.
+const datedReport = `grp = 'Days' AND name GLOB 'day-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+const generated = `instr(html, '<meta name="wb-day" content="') > 0`;
+const generatedOnly = `${datedReport}
+	AND EXISTS (SELECT 1 FROM report_versions WHERE report_id = reports.id)
+	AND NOT EXISTS (SELECT 1 FROM report_versions WHERE report_id = reports.id AND NOT (${generated}))`;
+export const REMOVE_GENERATED_DAYS = [
+	`DELETE FROM report_state WHERE (project, name) IN (SELECT project, name FROM reports WHERE ${generatedOnly})`,
+	`DELETE FROM reports WHERE ${generatedOnly}`,
+	`DELETE FROM report_versions WHERE report_id IN (SELECT id FROM reports WHERE ${datedReport}) AND ${generated}`,
+];
 
 export function removeReport(db: Db, id: number) {
 	db.transaction(() => {

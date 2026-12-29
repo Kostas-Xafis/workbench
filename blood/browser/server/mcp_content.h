@@ -33,7 +33,7 @@ static int publish(void) {
     AUT r=one_sql("INSERT INTO reports(project,name,title,grp,icon) VALUES(?1,?2,?3,coalesce(?4,''),coalesce(?5,''))"
         " ON CONFLICT(project,name) DO UPDATE SET title=?3,grp=coalesce(?4,grp),icon=coalesce(?5,icon) RETURNING id,icon",
         project,name,*title?title:name,HAS(m.args,"group")?group:NULL,*icon?icon:NULL);
-    if(!r||(!*field(r,"icon")&&!g_str_has_prefix(name,"day-"))) {
+    if(!r||!*field(r,"icon")) {
         run_sql("ROLLBACK"); return fail("Every report needs its own icon in the sidebar. Pass icon. Nothing was published.");
     }
     const char *id=field(r,"id");
@@ -76,7 +76,7 @@ static int report(void) {
     if(!by_id&&!project_arg(!DO("list"),TRUE)) return 0;
     if(DO("publish")) return publish();
     if(DO("list")) {
-        AUT list=rows_sql(REPORTS "WHERE (?1='' OR project=?1) AND (?2='1' OR name NOT LIKE 'day-%') ORDER BY project,grp,title",ARG("project"),YES(GET(m.args,"include_days"))?"1":"0");
+        AUT list=rows_sql(REPORTS "WHERE (?1='' OR project=?1) ORDER BY project,grp,title",ARG("project"));
         g_autoptr(GString) t=g_string_new(COUNT(list)?"":"no reports");
         EACH(list,i) {
             Json *r=AT(list,i);
@@ -112,7 +112,7 @@ static Json *resource(const char *kind,const char *id,const char *name,const cha
 }
 void mcp_resources(void) {
     AUT list=ARR(),projects=rows_sql(PROJECTS),items=rows_sql("SELECT ref,title,project,kind,status,owner FROM items WHERE status IN " OPEN " ORDER BY priority,id"),
-        reports=rows_sql(REPORTS "WHERE name NOT LIKE 'day-%' ORDER BY project,grp,title");
+        reports=rows_sql(REPORTS "ORDER BY project,grp,title");
     ADD(list,resource("projects","","projects","Projects","Every project with its folder.","application/json"));
     ADD(list,resource("trackers","","trackers","Status trackers","Every tracker with its reading.","application/json"));
     EACH(projects,i) {
@@ -157,7 +157,7 @@ void mcp_complete(void) {
     if(p?EQ(name,"ref"):EQ(uri,"wb://item/{ref}")) pool=rows_sql("SELECT 'wb-'||ref value FROM items WHERE status IN " OPEN " ORDER BY project=? DESC,priority,id",m.project);
     else if(p?EQ(name,"project"):(EQ(uri,"wb://project/{project}")||EQ(uri,"wb://trackers/{project}")||EQ(uri,"wb://rulings/{project}")))
         pool=rows_sql("SELECT slug value FROM projects ORDER BY sort,name");
-    else if(!p&&EQ(uri,"wb://report/{id}")) pool=rows_sql("SELECT id value FROM reports WHERE name NOT LIKE 'day-%' ORDER BY project,grp,title");
+    else if(!p&&EQ(uri,"wb://report/{id}")) pool=rows_sql("SELECT id value FROM reports ORDER BY project,grp,title");
     TMP *want=g_utf8_strdown(field(arg,"value"),-1);
     Json *values=ARR(),*out=box("values",values);
     int total=0;
@@ -223,7 +223,7 @@ static int overview(void) {
         if(next) g_string_append_printf(t,"\n\n%s",str(tracking));
         else {
             if(p) { g_string_append(t,"\n\nRulings"); print_rules(t,slug); }
-            AUT reports=rows_sql("SELECT id,title FROM reports WHERE (?1='' OR project=?1) AND name NOT LIKE 'day-%' ORDER BY updated_at DESC LIMIT 20",slug);
+            AUT reports=rows_sql("SELECT id,title FROM reports WHERE (?1='' OR project=?1) ORDER BY updated_at DESC LIMIT 20",slug);
             AUT trackers=rows_sql("SELECT title,reading,error FROM trackers WHERE ?1='' OR project IN('',?1)",slug);
             AUT links=rows_sql("SELECT label,url FROM links WHERE ?1='' OR project IN('',?1)",slug);
             EACH(trackers,i) g_string_append_printf(t,"\nTracker: %s %s %s",field(AT(trackers,i),"title"),field(AT(trackers,i),"reading"),field(AT(trackers,i),"error"));

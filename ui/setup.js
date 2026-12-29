@@ -132,7 +132,7 @@ const WL_BODY = {
 	name() {
 		const d = setup.data;
 		const value = setup.nameDraft ?? (d?.name.set ? d.name.value : "");
-		return `<p class="wl-lede">The board is yours: it's where agents leave what waits on you. They call you by name in what they write for you, and so do day pages and the <code>wb</code> command.</p>
+		return `<p class="wl-lede">The board is yours: it's where agents leave what waits on you. They call you by name in what they write for you, and so does the <code>wb</code> command.</p>
 			<div class="wl-body"><label class="wl-field"><span class="hint">Your name</span><input id="wl-name" value="${esc(value)}" placeholder="${esc(d?.name.value ?? "Your name")}" maxlength="40" autocomplete="given-name" spellcheck="false"></label>
 			<p class="hint">Only the words change: in commands, items for you keep the owner <code>kostas</code> whatever your name. When your work day starts is in Settings → About; who gets new items, in Settings → Agents.</p></div>`;
 	},
@@ -227,7 +227,7 @@ const WL_BODY = {
 			<div class="wl-sample" aria-hidden="true">${sample}</div>
 			<p>Every item has a short name like <code>wb-k3f9</code>. Click it on a card to copy it, and tell an agent “Do wb-k3f9”: it reads the item and works on it. Put it in commit messages and pull request titles, and they show on the item.</p>
 			<h4>Also on the board</h4>
-			<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:3px"><li><b>Reports</b> in the sidebar: pages agents publish (a status, a plan, release notes), and a page for each day of what moved.</li>
+			<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:3px"><li>The <b>Pages</b> tab in each project shows reports agents publish, such as plans and release notes.</li>
 				<li><b>Search</b> with ${esc(MOD)} K: items and their notes, reports, links.</li><li><b>Vault</b> (the lock at the top): secrets, encrypted in your browser.</li>
 				<li>This guide comes back from Settings → About.</li></ul></div>`;
 	},

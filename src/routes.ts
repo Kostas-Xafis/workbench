@@ -70,7 +70,6 @@ import {
 import { addPerson, authorOf, checkPersonName, findPerson, getPerson, moveDevice, OWNER_ID, ownerOnly, peopleWithDevices, personNamed, removePerson, renamePerson, setAgentLimits, setGuest, setOrgsOf, orgsOf, visibleProjects, type Asker } from "./people";
 import { guardRoutes, MemberView } from "./access";
 import { qrSvg } from "./qr";
-import { archivedDay, currentDay } from "./day";
 import { catchUp, caughtUp, todayData } from "./today";
 import { nextUp } from "./plan";
 import { buildQueue, deferItem, giveBack } from "./queue";
@@ -1056,7 +1055,7 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		// What the Inbox and Agents pages can't build alone: what agents finished since `since` (with the finishing
-		// note's first line) and the reports updated since, day pages left out. ?project= (default all), ?since= (any time).
+		// note's first line) and the reports updated since. ?project= (default all), ?since= (any time).
 		"/api/today": (req, srv) => {
 			const u = new URL(req.url).searchParams;
 			return json(todayData(db, u.get("project") || "", u.get("since"), visibleProjects(db, who(req, srv))));
@@ -1171,10 +1170,7 @@ export function boardRoutes(h: BoardHost) {
 			}),
 		},
 		// end: Goals routes
-		"/api/reports": (req) => {
-			const today = currentDay(db);
-			return json(listReports(db, new URL(req.url).searchParams.get("project") || undefined).map((r) => ({ ...r, archived: archivedDay(r.name, today) })));
-		},
+		"/api/reports": (req) => json(listReports(db, new URL(req.url).searchParams.get("project") || undefined)),
 		// The order of a project's report groups in the sidebar: a rail convenience, so the phone can change it too.
 		"/api/projects/:slug/report-order": {
 			PUT: jsonOnly(async (req) => {

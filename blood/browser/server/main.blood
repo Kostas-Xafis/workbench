@@ -29,7 +29,6 @@ struct Schedule {
     asks: i64 = 0
     agents: i64 = 0
     trackers: i64 = 5
-    days: i64 = 10
     landing: i64 = 60
 }
 
@@ -48,12 +47,8 @@ fn service(mut s: Schedule, elapsed: i64) needs { Host, Access, Items, Data, Tra
         trackers_tick()
         s.trackers = elapsed + 30
     }
-    if elapsed >= s.days {
-        daily_tick(1)
-        s.days = elapsed + 1800
-    }
     if elapsed >= s.landing {
-        daily_tick(0)
+        daily_tick()
         s.landing = elapsed + 3600
     }
     if elapsed >= s.asks {

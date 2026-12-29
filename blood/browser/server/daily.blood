@@ -3,7 +3,6 @@ namespace localboard
 extern service Daily {
     fn now() -> i64 = "daily_now"
     fn last() -> i64 = "daily_last"
-    fn recent(days: i32) = "daily_recent"
     fn landed(at: i64) = "daily_landed"
 }
 
@@ -11,12 +10,7 @@ fn nightly_due(last: i64, now: i64) -> bool {
     last == 0 || now - last >= 86400
 }
 
-fn daily_tick(days: i32) needs { Daily } {
-    if days == 1 {
-        // Today's page plus the preceding week. Preserve already-final days.
-        Daily.recent(7)
-        return
-    }
+fn daily_tick() needs { Daily } {
     let now = Daily.now()
     if nightly_due(Daily.last(), now) { Daily.landed(now) }
 }

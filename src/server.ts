@@ -11,11 +11,10 @@ import maskable192Path from "../ui/icons/maskable-192.png" with { type: "file" }
 import maskable512Path from "../ui/icons/maskable-512.png" with { type: "file" };
 import badge96Path from "../ui/icons/badge-96.png" with { type: "file" };
 import pkg from "../package.json";
-import { backup, DB_PATH, listBackups, open, pruneDayVersions, tidy } from "./db";
+import { backup, DB_PATH, listBackups, open, tidy } from "./db";
 import { useLocalFolders } from "./folders";
 import { deviceCookie, Pairing, phoneGate } from "./devices";
 import { checkUi, uiFile, uiVersions } from "./ui";
-import { publishDays } from "./day";
 import { applyDue } from "./asks";
 import { lanUrls } from "./health";
 import { startUpdateChecks } from "./updates";
@@ -96,31 +95,6 @@ export function serve({ lan = false } = {}) {
 			.catch((e) => console.error(`landing: ${(e as Error).message}`));
 	setTimeout(landing, 60e3);
 	setInterval(landing, 3600e3);
-	// Day pages keep their last few versions (db.ts pruneDayVersions): settled once at start, after the backup above,
-	// so the backup still has what goes. Each day page's own write prunes it after that (day.ts).
-	try {
-		const n = pruneDayVersions(db);
-		if (n) console.log(`day pages: ${n} older version${n === 1 ? "" : "s"} removed`);
-	} catch (e) {
-		console.error(`day pages: ${(e as Error).message}`);
-	}
-
-	// Every project's day pages ("Days" in its sidebar): today's kept current every 30 min, and the last week's
-	// finished once their day is over (also after the board or the computer was off).
-	let daysRunning = false;
-	const days = async () => {
-		if (daysRunning) return;
-		daysRunning = true;
-		try {
-			for (const d of await publishDays(db)) console.log(`day: ${d.project} ${d.day} v${d.n}`);
-		} catch (e) {
-			console.error(`day pages failed: ${(e as Error).message}`);
-		} finally {
-			daysRunning = false;
-		}
-	};
-	setTimeout(days, 10e3);
-	setInterval(days, 30 * 60e3);
 
 	// Status trackers that read themselves: every half minute, the ones whose interval has passed (trackers.ts).
 	let trackersRunning = false;

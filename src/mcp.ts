@@ -596,14 +596,9 @@ async function overview(c: Conn, slug: string) {
 		if (g.worktrees.length) out.push(`worktrees: ${g.worktrees.map((w) => `${w.branch} at ${w.path}`).join(", ")}`);
 	}
 	const reports = listReports(c.db, slug);
-	const days = reports.filter((r) => r.name.startsWith("day-"));
 	out.push("", `## Reports (${reports.length})`);
-	for (const r of reports.filter((r) => !r.name.startsWith("day-")))
+	for (const r of reports)
 		out.push(`- #${r.id} ${r.title}${r.grp ? ` [${r.grp}]` : ""} v${r.version}, updated ${r.updated_at}`);
-	if (days.length) {
-		const last = [...days].sort((a, b) => b.name.localeCompare(a.name))[0];
-		out.push(`- ${days.length} day reports, newest #${last.id} ${last.title}`);
-	}
 	const links = listLinks(c.db).filter((l) => l.project === slug || !l.project);
 	if (links.length) out.push("", "## Links", ...links.map((l) => `- ${l.grp ? `${l.grp} · ` : ""}${l.label}: ${l.url}`));
 	const sources = listSources(c.db, slug);
@@ -1291,7 +1286,6 @@ const TOOLS: Tool[] = [
 				icon: { ...REPORT_ICON },
 				version: { type: "integer", minimum: 1, description: "read: default the latest." },
 				format: { type: "string", enum: ["text", "html"], description: "read: default text (script-drawn pages need html)." },
-				include_days: { type: "boolean", description: "list: with the day-* pages." },
 				project: ALL_PROJECTS,
 			},
 			["action"],
@@ -1301,10 +1295,10 @@ const TOOLS: Tool[] = [
 			list: {
 				run(a, c) {
 					const project = a.project === "*" ? undefined : projectOf(c, a.project, false);
-					const list = listReports(c.db, project).filter((r) => a.include_days || !r.name.startsWith("day-"));
+					const list = listReports(c.db, project);
 					return {
 						text: list.length
-							? list.map((r) => `#${r.id} ${r.project}/${r.name}: ${r.title}${r.grp ? ` [${r.grp}]` : ""}${r.icon || r.name.startsWith("day-") ? "" : " (no icon: give it one)"} v${r.version}, updated ${r.updated_at} · ${BOARD}/#report/${r.id}`).join("\n")
+							? list.map((r) => `#${r.id} ${r.project}/${r.name}: ${r.title}${r.grp ? ` [${r.grp}]` : ""}${r.icon ? "" : " (no icon: give it one)"} v${r.version}, updated ${r.updated_at} · ${BOARD}/#report/${r.id}`).join("\n")
 							: "no reports",
 						data: { reports: list.map((r) => ({ ...r, url: `${BOARD}/#report/${r.id}` })) },
 					};
@@ -1686,7 +1680,7 @@ function allResources(c: Conn): Resource[] {
 		);
 	for (const i of listItems(c.db, { status: OPEN }))
 		out.push({ uri: `wb://item/wb-${i.ref}`, name: `wb-${i.ref}`, title: i.title, description: `${i.project} · ${i.kind} for ${WHO(c, i)} · ${i.status}`, mimeType: "text/markdown" });
-	for (const r of listReports(c.db).filter((r) => !r.name.startsWith("day-")))
+	for (const r of listReports(c.db))
 		out.push({ uri: `wb://report/${r.id}`, name: `${r.project}/${r.name}`, title: r.title, description: `Report in ${r.project}, v${r.version}`, mimeType: "text/html" });
 	return out;
 }
@@ -1857,7 +1851,7 @@ function complete(params: Json, c: Conn) {
 		const uri = String(ref.uri ?? "");
 		if (uri === "wb://item/{ref}") pool = refs();
 		else if (uri === "wb://project/{project}" || uri === "wb://trackers/{project}" || uri === "wb://rulings/{project}") pool = slugs();
-		else if (uri === "wb://report/{id}") pool = listReports(c.db).filter((r) => !r.name.startsWith("day-")).map((r) => String(r.id));
+		else if (uri === "wb://report/{id}") pool = listReports(c.db).map((r) => String(r.id));
 	} else throw new RpcError(-32602, "ref must be ref/prompt or ref/resource");
 	const uniq = [...new Set(pool)];
 	const hits = uniq.filter((v) => v.toLowerCase().startsWith(value)).concat(uniq.filter((v) => !v.toLowerCase().startsWith(value) && v.toLowerCase().includes(value)));

@@ -357,7 +357,7 @@ export class MemberView {
 		for (const m of line.matchAll(/wb-([a-z0-9]{4})\b/gi)) if (!this.seesRef(m[1])) return HIDDEN_LINE;
 		return line;
 	}
-	/** A page: each line, and each JSON string in it (a day page carries its notes as data), as text() has it. */
+	/** A page: each line, and each JSON string in it, as text() has it. */
 	html(page: string): string {
 		if (!/wb-[a-z0-9]{4}/i.test(page)) return page;
 		const strings = page.replace(/"(?:[^"\\\n]|\\.)*"/g, (q) => (q.includes("wb-") && this.text(q) === HIDDEN_LINE ? JSON.stringify(HIDDEN_LINE) : q));

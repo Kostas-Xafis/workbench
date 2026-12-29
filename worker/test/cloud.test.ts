@@ -1233,18 +1233,22 @@ describe("wb over the network", () => {
 		expect(help.out).toContain(`The board is in the cloud: ${BASE}`);
 		expect(help.out).toContain("wb ls [--mine | --agents]");
 		expect(help.out).toContain("wb sync on <url>");
+		expect(help.out).not.toContain("wb day ");
+		expect(help.out).not.toContain("--day-pages");
 		expect(help.out).toMatch(/need this computer/);
 		expect((await wb(["ls", "--help"])).out).toContain("wb ls [--mine");
 		// run, runs, stop and serve go to the computer helper (its tests above).
-		for (const cmd of ["backup", "backups", "day"]) {
+		for (const cmd of ["backup", "backups"]) {
 			const r = await wb([cmd, "x"]);
 			expect(r.code).toBe(1);
 			expect(r.err).toContain(`the board is in the cloud (${BASE})`);
 		}
 		// integrate reads the folder here, and the projects and your name from the cloud board.
-		const guide = await wb(["integrate", "/tmp/not-on-the-board"]);
+		const outside = join(dir, "not-on-the-board");
+		mkdirSync(join(outside, ".git"), { recursive: true });
+		const guide = await wb(["integrate", outside]);
 		expect(guide.code).toBe(0);
-		expect(guide.out).toContain("- Folder: /tmp/not-on-the-board");
+		expect(guide.out).toContain(`- Folder: ${outside}`);
 		expect(guide.out).toContain("- On the board: no");
 		expect(guide.out).toContain("<!-- workbench rules v");
 	});
@@ -1534,12 +1538,6 @@ describe("the export, streamed from the cloud board", () => {
 		for (const [t, n] of Object.entries(end)) expect([t, after[t]]).toEqual([t, n]);
 		expect(await (await api(`/r/${big}`, {}, cfgToken)).text()).toContain("version 5");
 	}, 60e3);
-
-	test("wb tidy --day-pages runs on the cloud board, when asked", async () => {
-		const r = await wb(["tidy", "--day-pages"]);
-		expect(r).toMatchObject({ code: 0, err: "" });
-		expect(r.out).toMatch(/^day pages: removed \d+ older versions?, kept \d+/);
-	});
 });
 
 // A `wb mcp` session, and the local server, that were already running when `wb sync on` (or off) ran: the session

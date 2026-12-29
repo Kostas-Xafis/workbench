@@ -34,7 +34,6 @@ export const OPTION_SPEC = {
 	group: { type: "string" },
 	icon: { type: "string" },
 	name: { type: "string" },
-	out: { type: "string" },
 	yes: { type: "boolean" },
 	archive: { type: "boolean" },
 	unarchive: { type: "boolean" },
@@ -105,7 +104,6 @@ export const OPTION_SPEC = {
 	"per-day": { type: "string" },
 	cost: { type: "string" },
 	// wb tidy (cli.ts)
-	"day-pages": { type: "boolean" },
 	authors: { type: "boolean" },
 	// wb job (cli.ts, jobrun.ts)
 	eta: { type: "string" },
@@ -146,7 +144,6 @@ export const COMPUTER_ONLY = new Set([
 	"integrate",
 	"backup",
 	"backups",
-	"day",
 	// wb fills in a data source's {env:…} and {stdin} on the computer first, then runs it here or on the cloud board.
 	"source",
 	"mcp",

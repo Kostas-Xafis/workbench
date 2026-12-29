@@ -39,7 +39,7 @@ import {
 import { letGo, takeFor } from "./take";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import { DAY_PAGE_VERSIONS, dayPageCounts, pruneDayVersions, RESERVED_SLUGS, type Db } from "./db";
+import { RESERVED_SLUGS, type Db } from "./db";
 import { folderRows, forgetFolders, localPlaces, setProjectFolder, toBoard, type How } from "./folders";
 import { agentOrder, moveInOrder } from "./order";
 import {
@@ -76,7 +76,7 @@ import { staleLabel } from "./stale";
 import { authorPlan, authorsText, relabelAuthors } from "./authorfix";
 import { linkRefusal, removeLinks, waitOn } from "./links";
 import { addImage, imageData, imageInfo, imageSummary, prepareImage, removeImage } from "./images";
-import { askCap, askDays, dayStartHour, ownerDefaultsText, yourName } from "./settings";
+import { askCap, askDays, ownerDefaultsText, yourName } from "./settings";
 import {
 	addTracker,
 	cleanReading,
@@ -110,12 +110,11 @@ const ATTACH_CLI = 'wb image add <ref> <file> "what to look at"';
 const askDaysText = (db: Db) =>
 	askDays(db) ? `${askDays(db)} day${askDays(db) > 1 ? "s" : ""} for one with a default` : "none";
 
-/** Says the board's name for the owner "kostas", day start and owner defaults as they are set now. */
+/** Says the board's name for the owner "kostas", and owner defaults as they are set now. */
 export const help = (
 	db: Db,
 	port: number,
 	name = yourName(db),
-	start = `${String(dayStartHour(db)).padStart(2, "0")}:00`,
 ) => `wb — the workbench. Tasks for agents, checks and decisions for ${name}, across projects.
 Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an old number.
 
@@ -175,10 +174,6 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb reports [--project P]         reports and their versions
   wb report-icon <id> <emoji | file.svg | none>
                                    change a report's icon in the sidebar
-  wb day [YYYY-MM-DD] [--project P] [--out file.html]
-                                   publish each project's page of everything that moved that work day
-                                   (${start} to ${start} next morning; default: the current one), in its
-                                   group Days. The board does this by itself; --out writes one page of every project
   wb unreport <id>                 delete a report with all its versions
   wb source add <name> <baseUrl> [--project P] [--write] --header "Name: value" ...
                                    a data source report pages call with wb.fetch(name, path); the board adds
@@ -207,8 +202,6 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    stays encrypted. From the cloud board too, while this computer syncs
   wb import <export> [--replace]   put an export (or an old one-JSON export) in place of an empty board;
                                    --replace: in place of one that has items (everything on it goes)
-  wb tidy --day-pages              remove day pages' older versions now, keeping the newest ${DAY_PAGE_VERSIONS} of each
-                                   (the cloud board never does it by itself: wb export first)
   wb tidy --authors [--yes]        history signed as ${name} that an agent wrote with wb, from before wb knew any
                                    agent but Claude Code: lists it, and what it can't tell; --yes signs it "agent"
   wb vault                         whether the vault is set up, and how many secrets it holds
@@ -927,18 +920,10 @@ export async function runCli(given: CliCtx): Promise<number> {
 				// Only a wb older than the cloud board gets here, and its buffered answer couldn't hold a whole board.
 				die("wb export streams the board now: update wb on this computer to this version");
 			case "tidy": {
-				if (o.authors) {
-					// Only says what it would do unless --yes: who wrote a line can't be read back once it's signed over.
-					const plan = authorPlan(db);
-					out(authorsText(plan, yourName(db), o.yes ? relabelAuthors(db, plan) : undefined));
-					break;
-				}
-				if (!o["day-pages"]) die("usage: wb tidy --day-pages | wb tidy --authors [--yes]");
-				// Never by itself on the cloud board, which has no backup: run it once an export has kept a copy.
-				const removed = pruneDayVersions(db);
-				const { pages, versions } = dayPageCounts(db);
-				out(`day pages: removed ${removed} older version${removed === 1 ? "" : "s"}, kept ${versions} (the newest ${DAY_PAGE_VERSIONS} of each of ${pages} day page${pages === 1 ? "" : "s"})`);
-				if (removed) out("The database gives the room back after Settings → Data → Compact (the cloud board compacts by itself).");
+				if (!o.authors) die("usage: wb tidy --authors [--yes]");
+				// Only says what it would do unless --yes: who wrote a line can't be read back once it's signed over.
+				const plan = authorPlan(db);
+				out(authorsText(plan, yourName(db), o.yes ? relabelAuthors(db, plan) : undefined));
 				break;
 			}
 			case "note": {

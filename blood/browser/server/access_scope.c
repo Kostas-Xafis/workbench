@@ -156,8 +156,7 @@ static gboolean hidden(const char *s) {
     return FALSE;
 }
 #define MASK "Something you don't see changed this."
-// Redact embedded JSON strings first (a day page can carry all its notes
-// on a single line), then visible text. If a hidden ref still occurs in
+// Redact embedded JSON strings first, then visible text. If a hidden ref still occurs in
 // markup, withhold that line rather than attempting to rewrite the tag.
 static gboolean redact_piece(const GMatchInfo *m,GString *out,gpointer unused) {
     g_autofree char *s=g_match_info_fetch(m,0);

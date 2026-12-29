@@ -571,24 +571,14 @@ int data_due(void) {
     gint64 newest_ms=json_object_get_int64(value(json_object_array_get_idx(list,0),"at"));
     return g_get_real_time()/1000-newest_ms>=23*3600000;
 }
-int data_nightly(void) {
+void data_nightly(void) {
     g_autofree char *name=save_backup();
     if (!name) {
         g_printerr("Could not save an automatic board backup. Retention was skipped.\n");
-        return 0;
+        return;
     }
     g_autoptr(Json) keep=retention(FALSE),gone=tidy_counts(keep,TRUE,0);
     if (!gone) g_printerr("Could not apply board retention settings.\n");
-    return gone!=NULL;
-}
-void data_prune_days(void) {
-    static gboolean done;
-    if (done) return;
-    done=run_sql("DELETE FROM report_versions WHERE id IN (SELECT id FROM ("
-        " SELECT v.id,row_number() OVER(PARTITION BY v.report_id ORDER BY v.n DESC) AS k"
-        " FROM report_versions v JOIN reports r ON r.id=v.report_id WHERE r.grp='Days'"
-        " AND r.name GLOB 'day-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
-        " AND instr(v.html,'<meta name=\"wb-day\" content=\"')>0) WHERE k>3)")>=0;
 }
 void data_compact(void) {
     gint64 before=bytes(db_file())+wal_bytes();

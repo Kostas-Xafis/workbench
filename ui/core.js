@@ -20,7 +20,6 @@ const needsYou = (i) => forYou(i) && OPEN.includes(i.status) && i.kind !== "noti
 // The kinds with their names, in the order lists of them go (Settings → Agents, the setup guide).
 const KIND_NAMES = [["decision", "Decisions"], ["setup", "Setup"], ["check", "Checks"], ["review", "Reviews"],
 	["notice", "Notices"], ["bug", "Bugs"], ["task", "Tasks"], ["idea", "Ideas"]];
-// Same line glyphs as the day reports (day.ts).
 const RING = '<circle cx="8" cy="8" r="6.25"/>';
 const GLYPH = {
 	image: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.75" cy="6.5" r="1"/><path d="m2.5 11.5 3-2.75 2.25 2 2.75-3 3 3.25"/>',

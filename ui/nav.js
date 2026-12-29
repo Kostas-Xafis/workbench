@@ -115,19 +115,15 @@ document.body.append(navSheet);
 // A report as a row (pages.js has what it's drawn with): its icon (or the page glyph), its title, how long ago it changed.
 const navPageRow = (r) => `<a class="nav-row" href="${reportHref(r)}"${isCurrent(r) ? ' aria-current="page"' : ""}>
 	<span class="nav-ic">${reportMark(r) || navSvg(NAV_IC.pages)}</span><span class="nav-t">${esc(r.title)}</span><small class="nav-age">${esc(ago(r.updated_at).replace(" ago", ""))}</small></a>`;
-// Every project's reports, whatever project shows: project by project, each as on its Pages tab (its groups in its own
-// order, the days after the pages people wrote), except that pages without a group go first, right under the project,
-// where nobody takes them for the last group's.
-// Of a project's day pages, the newest two: the rest are on its Pages tab, and a week of them per project is a long sheet.
-const NAV_DAYS = 2;
+// Keep each project's group order, with ungrouped pages first so they sit under the project name.
 function navPages() {
-	const all = reportGroups("").filter((g) => inGroup(g.project)), days = (g) => g.reports.every(isDay);
-	if (!all.length) return emptyState("No pages yet", "Agents publish them, such as a status, a plan or release notes, and each day with activity gets a page of what moved.");
+	const all = reportGroups("").filter((g) => inGroup(g.project));
+	if (!all.length) return emptyState("No pages yet", "Agents publish them, such as a status, a plan or release notes.");
 	return [...new Set(all.map((g) => g.project))].map((slug) => {
 		const p = state.projects.find((x) => x.slug === slug), gs = all.filter((g) => g.project === slug);
 		return `<div class="nav-head">${p ? `<span class="nav-ic">${logo(p)}</span>` : ""}<span class="nav-t">${esc(projectName(slug))}</span></div>
-			<div class="nav-list">${[...gs.filter((g) => !g.grp), ...gs.filter((g) => g.grp && !days(g)), ...gs.filter((g) => g.grp && days(g))]
-				.map((g) => (g.grp ? `<div class="nav-label">${esc(g.grp)}</div>` : "") + (days(g) ? g.reports.slice(0, NAV_DAYS) : g.reports).map(navPageRow).join("")).join("")}</div>`;
+			<div class="nav-list">${[...gs.filter((g) => !g.grp), ...gs.filter((g) => g.grp)]
+				.map((g) => (g.grp ? `<div class="nav-label">${esc(g.grp)}</div>` : "") + g.reports.map(navPageRow).join("")).join("")}</div>`;
 	}).join("");
 }
 function navSheetFill(what) {

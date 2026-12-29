@@ -59,12 +59,12 @@ describe("todayData", () => {
 		expect(todayData(db, "demo", ago(24)).done.length).toBe(1);
 	});
 
-	test("reports updated since, day pages left out", () => {
+	test("reports updated since, including manually published dated reports", () => {
 		const db = freshDb();
 		publishReport(db, { project: "demo", name: "plan", html: "<p>x</p>", title: "The plan", grp: "Plans" }, "agent");
 		publishReport(db, { project: "demo", name: "day-2026-11-12", html: "<p>x</p>", title: "Day", grp: "Days" }, "agent");
 		const t = todayData(db, "", ago(1));
-		expect(t.reports.map((r) => r.title)).toEqual(["The plan"]);
+		expect(t.reports.map((r) => r.title).sort()).toEqual(["Day", "The plan"]);
 		expect(t.reports[0].version).toBe(1);
 		expect(todayData(db, "", new Date(Date.now() + 3600e3).toISOString()).reports).toEqual([]);
 	});

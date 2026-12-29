@@ -174,7 +174,6 @@ async function notifyCheck() {
 			else if (i.owner === "agent" && i.status === "todo" && was && was.status === "waiting" && was.waiting_on > 0) ev("resumed", `Can carry on · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 		}
-		// Day pages are made by the board itself every 30 min, so they don't ping.
 		// A tracker that starts to warn, turns bad, or stops reading.
 		const RANK = { "": 0, ok: 1, warn: 2, bad: 3 };
 		for (const t of trackers) {
@@ -185,7 +184,7 @@ async function notifyCheck() {
 			if (RANK[t.level] > RANK[was.level] && RANK[t.level] >= 2) ev("trackers", `${t.level === "bad" ? "Tracker bad" : "Tracker warning"} · ${where}`, `${t.title}: ${worst}`, `trk-${t.id}`, { tracker: t.id });
 			else if (t.error && !was.error) ev("trackers", `Tracker failing · ${where}`, `${t.title}: ${t.error}`, `trk-${t.id}`, { tracker: t.id });
 		}
-		for (const r of reports.filter((r) => !r.name.startsWith("day-"))) {
+		for (const r of reports) {
 			const was = notify.reports.get(r.id);
 			if (was !== undefined && r.version > was) ev("reports", `Report updated · ${projectName(r.project)}`, `${r.title} (v${r.version})`, `report-${r.id}`, { report: r.id });
 			else if (was === undefined) ev("reports", `New report · ${projectName(r.project)}`, r.title, `report-${r.id}`, { report: r.id });

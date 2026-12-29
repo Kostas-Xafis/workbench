@@ -6,7 +6,6 @@ import { resolve as resolvePath } from "node:path";
 import { backup, BACKUP_DIR, backupsKeep, listBackups, open, projects, pruneBackups } from "./db";
 import { applyDue } from "./asks";
 import { mayNotStart, wbAuthor, wbJobBy } from "./author";
-import { currentDay, dayData, dayPage, publishDay } from "./day";
 import { PORT } from "./server";
 import { cloudCommand, cloudFirst } from "./cloudcli";
 import { parseWb, needsComputer, runChoicesOf } from "./cliargs";
@@ -164,26 +163,6 @@ else
 						`${b.at.toISOString().slice(0, 16).replace("T", " ")}  ${(b.bytes / 1024).toFixed(0).padStart(6)} KB  ${b.file}`,
 					);
 				if (list.length) console.log(`${list.length} of at most ${backupsKeep(db)} kept (Settings → Data)`);
-				break;
-			}
-			case "day": {
-				const day = args[1] ?? currentDay(db);
-				if (o.out) {
-					await Bun.write(o.out, dayPage(await dayData(db, day, o.project)));
-					console.log(o.out);
-					break;
-				}
-				// One page per project, in its own "Days" (the board also does this by itself every 30 min).
-				let any = false;
-				for (const slug of o.project ? [o.project] : projects(db).map((p) => p.slug)) {
-					const r = await publishDay(db, day, slug, author, true);
-					if (!r) continue;
-					any = true;
-					console.log(
-						`${slug.padEnd(14)} report #${r.id} v${r.n}${r.changed ? "" : " (unchanged)"}  ${r.items} items, ${r.commits} commits  http://localhost:${PORT}/#report/${r.id}`,
-					);
-				}
-				if (!any) console.log(`nothing new for ${day}`);
 				break;
 			}
 			case "source": {

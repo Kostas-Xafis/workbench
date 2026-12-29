@@ -4,7 +4,6 @@
 .glabel.moving > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .glabel .icon-btn { width: 24px; height: 24px; flex: none; }
 .glabel .icon-btn:disabled { opacity: .25; cursor: default; background: transparent; }
-.lgroup.archive { margin-top: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-1); }
 .lgroup > summary { display: flex; align-items: center; gap: 7px; font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 5px 8px 3px 10px; }
 .lgroup > summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lgroup > summary:hover { color: var(--ink); }

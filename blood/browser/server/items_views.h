@@ -143,7 +143,7 @@ void items_today(void) {
     if(catchup) return;
     PUT(req.result,"project",STR(project));
     PUT(req.result,"reports",rows_sql("SELECT r.id,r.project,r.title,r.grp,r.updated_at,(SELECT MAX(n) FROM report_versions WHERE report_id=r.id) version "
-        "FROM reports r WHERE r.updated_at>=?1 AND r.name NOT LIKE 'day-%' AND (project=?2 OR (?2='' AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL))) "
+        "FROM reports r WHERE r.updated_at>=?1 AND (project=?2 OR (?2='' AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL))) "
         "ORDER BY r.updated_at DESC,r.id DESC",since,project));
 }
 

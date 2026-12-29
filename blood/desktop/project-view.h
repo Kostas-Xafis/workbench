@@ -406,12 +406,12 @@ static int pj_count(const char *key) {
     for (size_t i=0;i<ed_count(list);i++) {
         json_object *v=ed_at(list,i);
         if (!pj_match(v) && !( !strcmp(key,"links") && !*strfield(v,"project"))) continue;
-        if (!intfield(v,"archived") && !*strfield(v,"retired_at")) count++;
+        if (!*strfield(v,"retired_at")) count++;
     }
     return count;
 }
 // Named groups use the project's saved order, then alphabetic order.
-// Ungrouped pages remain last; old day pages have a separate disclosure.
+// Ungrouped pages remain last.
 static int pj_group_rank(json_object *order,const char *name) {
     for (size_t i=0;i<ed_count(order);++i)
         if (!g_strcmp0(json_object_get_string(ed_at(order,i)),name)) return i;
@@ -421,9 +421,6 @@ static gint pj_group_compare(gconstpointer a,gconstpointer b,gpointer order) {
     const char *x=*(const char *const *)a, *y=*(const char *const *)b;
     int difference=pj_group_rank(order,x)-pj_group_rank(order,y);
     return difference ? difference : g_utf8_collate(x,y);
-}
-static gint pj_newest_day(gconstpointer a,gconstpointer b) {
-    return strcmp(strfield(*(json_object *const *)b,"name"),strfield(*(json_object *const *)a,"name"));
 }
 static void pj_move_group(GtkWidget *button,gpointer step) {
     GPtrArray *names=g_object_get_data(G_OBJECT(button),"groups");
@@ -440,10 +437,6 @@ static void pj_move_group(GtkWidget *button,gpointer step) {
     request_api("saved","PUT",path,body);
 }
 static void pj_page_rows(GtkWidget *box,GPtrArray *pages) {
-    gboolean days=TRUE;
-    for (guint n=0;n<pages->len;++n)
-        if (!g_str_has_prefix(strfield(g_ptr_array_index(pages,n),"name"),"day-")) days=FALSE;
-    if (days) g_ptr_array_sort(pages,pj_newest_day);
     for (guint n=0;n<pages->len;++n) {
         json_object *v=g_ptr_array_index(pages,n);
         GtkWidget *row=group(box,"pj-row",GTK_ORIENTATION_HORIZONTAL,6,FALSE);
@@ -459,12 +452,10 @@ static void pj_page_rows(GtkWidget *box,GPtrArray *pages) {
 static void pj_pages(GtkWidget *parent) {
     json_object *list=PJ(pj.extra,"reports");
     g_autoptr(GPtrArray) names=g_ptr_array_new_with_free_func(g_free);
-    g_autoptr(GPtrArray) archive=g_ptr_array_new();
     g_autoptr(GHashTable) groups=g_hash_table_new_full(g_str_hash,g_str_equal,NULL,(GDestroyNotify)g_ptr_array_unref);
     for (size_t i=0;i<ed_count(list);++i) {
         json_object *page=ed_at(list,i);
         if (!pj_match(page)) continue;
-        if (intfield(page,"archived")) { g_ptr_array_add(archive,page); continue; }
         const char *name=strfield(page,"grp");
         GPtrArray *rows=g_hash_table_lookup(groups,name);
         if (!rows) {
@@ -491,12 +482,7 @@ static void pj_pages(GtkWidget *parent) {
         }
         pj_page_rows(group(parent,"pj-list",GTK_ORIENTATION_VERTICAL,0,FALSE),rows);
     }
-    if (archive->len) {
-        GtkWidget *old=pack(parent,gtk_expander_new("Earlier days"),FALSE);
-        GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,0);
-        gtk_container_add(GTK_CONTAINER(old),box);
-        pj_page_rows(box,archive);
-    } else if (!g_hash_table_size(groups)) pj_label(parent,"pj-empty",list ? "No published pages yet." : "Loading…",FALSE);
+    if (!g_hash_table_size(groups)) pj_label(parent,"pj-empty",list ? "No published pages yet." : "Loading…",FALSE);
 }
 static void pj_resources(GtkWidget *parent,const char *key,const char *heading) {
     gboolean links = !strcmp(key,"links"), rules = !strcmp(key,"rulings");

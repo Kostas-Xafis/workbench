@@ -5,7 +5,6 @@ import {
 	addItem,
 	addLink,
 	addNote,
-	DAY_PAGE_MARK,
 	open,
 	publishReport,
 	reportHtml,
@@ -20,7 +19,6 @@ import { addGoal } from "../src/goals";
 import { endJob, startJob } from "../src/jobs";
 import { getSettings, updateSettings } from "../src/settings";
 import { tableNames } from "../src/sync";
-import { runCli } from "../src/cli";
 import {
 	exportFileLines,
 	exportKind,
@@ -302,26 +300,6 @@ describe("the old export (format 1, one JSON)", () => {
 
 	test("v1Lines refuses what isn't one", () => {
 		expect(() => [...v1Lines({ format: 3 }, emptyBoard())]).toThrow("isn't a board export");
-	});
-});
-
-describe("wb tidy --day-pages", () => {
-	test("removes day pages' older versions, keeps the newest of each, and says how many", async () => {
-		const db = freshDb();
-		const page = (i: number) => `<html><head>${DAY_PAGE_MARK}open:x:${i}"></head><body>${i}</body></html>`;
-		for (const name of ["day-2026-11-10", "day-2026-11-11"]) for (let i = 1; i <= 5; i++) publishReport(db, { project: "demo", name, html: page(i), grp: "Days" });
-		for (let i = 1; i <= 5; i++) publishReport(db, { project: "demo", name: "plan", html: page(i) });
-		const run = async (args: string[], o: Record<string, unknown> = {}) => {
-			const out: string[] = [];
-			const err: string[] = [];
-			const code = await runCli({ db, args, o: o as never, cwd: "/tmp/demo", author: "kostas", tty: false, base: "", port: 0, out: (l) => out.push(l), err: (l) => err.push(l), read: async () => { throw new Error("no files"); }, write: async () => {} });
-			return { code, out, err };
-		};
-		expect((await run(["tidy"])).err).toEqual(["wb: usage: wb tidy --day-pages | wb tidy --authors [--yes]"]);
-		const first = await run(["tidy"], { "day-pages": true });
-		expect(first.out[0]).toBe("day pages: removed 4 older versions, kept 6 (the newest 3 of each of 2 day pages)");
-		expect((await run(["tidy"], { "day-pages": true })).out).toEqual(["day pages: removed 0 older versions, kept 6 (the newest 3 of each of 2 day pages)"]);
-		expect(db.query("SELECT COUNT(*) FROM report_versions v JOIN reports r ON r.id = v.report_id WHERE r.name = 'plan'").values()).toEqual([[5]]);
 	});
 });
 
