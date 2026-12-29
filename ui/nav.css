@@ -51,6 +51,10 @@ select.nav-scope { width: 100%; margin: 0 0 var(--sp-1); font-size: var(--fs-12)
 #nav-tools summary { cursor: pointer; list-style: none; }
 #nav-tools summary::-webkit-details-marker { display: none; }
 #nav-tools[open] summary .nav-n { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+	#nav-tools summary::after { transition: transform .16s var(--ease-out); }
+	#nav-tools[open] .nav-list { animation: drop-in .14s var(--ease-out); }
+}
 @media (min-width: 1101px) {
 	#nav-tools summary::after { content: ""; height: 6px; width: 6px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 4px; }
 	#nav-tools[open] summary::after { transform: rotate(225deg); }

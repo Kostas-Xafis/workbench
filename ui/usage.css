@@ -37,7 +37,7 @@ select.us-pick { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-2); max-
 .us-seg button { border: 0; background: transparent; padding: 3px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .us-seg button:hover { color: var(--ink); }
 .us-seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
-.us-spin svg { animation: us-spin .9s linear infinite; }
+.us-spin svg { animation: us-spin .9s linear 3; }
 @keyframes us-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .us-spin svg { animation: none; } }
 

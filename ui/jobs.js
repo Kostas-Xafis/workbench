@@ -78,8 +78,11 @@ const jbBits = (...bits) => `<div class="ag-meta"><div class="ag-bits">${bits.fi
 // The thin bar with its percent, and the quiet line under it; both only when there is something to say.
 function jbProgress(progress, note) {
 	const pct = progress == null ? null : Math.max(0, Math.min(100, Math.round(progress * 100)));
-	return `${pct == null ? "" : `<div class="jb-prog"><div class="jb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div><span class="jb-pct">${pct}%</span></div>`}
+	return `${pct == null ? "" : `<div class="jb-prog"><div class="jb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="transform:scaleX(${pct / 100})"></span></div><span class="jb-pct">${pct}%</span></div>`}
 		${note ? `<div class="jb-note" title="${esc(note)}">${esc(note)}</div>` : ""}`;
+}
+function jbAdvance(before, after) {
+	advanceBar($(".jb-bar span", before), $(".jb-bar span", after));
 }
 function jbRunning(j) {
 	const quiet = j.lost ? chip(`no word for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
@@ -156,7 +159,7 @@ function jbGhRender() {
 		if (!p) continue;
 		const proj = state.projects?.find((x) => x.slug === g.project);
 		paint(p.querySelector(".jb-ph"), `${proj ? `<span class="jb-logo">${logo(proj)}</span>` : ""}${jbLink(g, "jb-pn", esc(projectName(g.project)))}<small>${g.running.length ? `${g.running.length} running` : "idle"}</small>`);
-		keyedList(p.querySelector(".jb-run"), g.running, (r) => r.id, jbGhRunning);
+		keyedList(p.querySelector(".jb-run"), g.running, (r) => r.id, jbGhRunning, jbAdvance);
 		keyedList(p.querySelector(".jb-pin"), jbGhFailed(g.recent), (r) => r.id, jbGhFin);
 		jbFold(p, `gh:${g.project}`, g.recent, jbGhFin);
 	}
@@ -188,7 +191,7 @@ function jobsRender() {
 		if (!el) continue;
 		el.querySelector(".jb-name").textContent = d.device;
 		jbCount(el.querySelector("small"), d.running.length);
-		keyedList(el.querySelector(".jb-run"), d.running, (j) => j.id, jbRunning);
+		keyedList(el.querySelector(".jb-run"), d.running, (j) => j.id, jbRunning, jbAdvance);
 		jbFold(el, `dev:${d.device}`, d.recent, jbRecent);
 	}
 	jbGhRender();

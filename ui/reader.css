@@ -99,6 +99,9 @@
 .rd-q input[type=date] { border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font-size: var(--fs-12); padding: 1px 4px; }
 /* The words before the days sit as far in as the buttons' labels, so a wrapped line starts on the same edge. */
 .rd-later .rd-muted { font-size: var(--fs-13); padding: 4px 8px; }
+@media (prefers-reduced-motion: no-preference) {
+	.rd-later { animation: drop-in .14s var(--ease-out); }
+}
 .rd-create { gap: 14px; border-top: 0; }
 .rd-create .rd-muted { font-size: var(--fs-12); }
 

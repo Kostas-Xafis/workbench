@@ -1,5 +1,18 @@
 /* ---------- The kit: what every view draws with (kit.css; docs/development.md, "The board's page") ---------- */
 
+// Animate an actual change, never a render. The DOM already has its final state, even if motion is skipped.
+function playMotion(el, frames, duration = 160) {
+	if (!el?.animate || document.hidden || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+	el.animate(frames, { duration, easing: "cubic-bezier(.2, .75, .25, 1)" });
+}
+
+// A redraw replaces a progress bar, so CSS transitions on it never see the previous value.
+// Read the inline scales, without measuring either element or laying out each intermediate width.
+function advanceBar(before, after) {
+	const from = before?.style.transform, to = after?.style.transform;
+	if (from && to && from !== to) playMotion(after, [{ transform: from }, { transform: to }], 240);
+}
+
 // A kind is a small neutral glyph, never a colour: colour is kept for state (--st-*, base.css).
 const KIND_GLYPH = {
 	decision: '<path d="M8 14.25V8.75L4 4.25M8 8.75l4-4.5M3.75 7.25V4h3.25M12.25 7.25V4H9"/>',
@@ -65,9 +78,10 @@ function row(i, { meta, right = "", selected = false } = {}) {
  * drawn by renderFn(item) → HTML for exactly one element. A child whose HTML is the same as last time is left as it
  * is, so focus, a text selection and the scroll position stay; one whose HTML changed is replaced (and gets the focus
  * back if it had it); children are moved only when the order changed, and the ones whose item went are removed.
- * Headers and other lines go in as items of their own, with their own keys. Returns `el`.
+ * Headers and other lines go in as items of their own, with their own keys. onReplace(old, fresh) sees only
+ * replacements with the same key, never initial rows or moves. Returns `el`.
  */
-function keyedList(el, items, keyFn, renderFn) {
+function keyedList(el, items, keyFn, renderFn, onReplace) {
 	const old = new Map();
 	for (const c of [...el.children]) {
 		if (c.dataset.key !== undefined) old.set(c.dataset.key, c);
@@ -90,6 +104,7 @@ function keyedList(el, items, keyFn, renderFn) {
 			if (node) {
 				const hadFocus = node.contains(document.activeElement);
 				node.replaceWith(fresh);
+				onReplace?.(node, fresh);
 				if (hadFocus) (fresh.matches("[tabindex], a, button, input, textarea, select") ? fresh : fresh.querySelector("[tabindex], a, button, input, textarea, select") ?? fresh).focus({ preventScroll: true });
 				if (at === node) at = fresh;
 			}

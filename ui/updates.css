@@ -15,9 +15,10 @@
 .upd-how p { margin: 0; }
 .upd-how .cmd { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .upd-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
-.upd-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .2s; }
-.upd-bar.wait i { width: 30% !important; animation: upd-wait 1.1s ease-in-out infinite alternate; }
-@keyframes upd-wait { from { margin-left: 0; } to { margin-left: 70%; } }
+.upd-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transform-origin: left; }
+/* The install can wait indefinitely for a password. Sweep twice, then leave the status visible. */
+.upd-bar.wait i { width: 30%; animation: upd-wait 1.1s ease-in-out 2 alternate; }
+@keyframes upd-wait { to { transform: translateX(233.333%); } }
 #upd-note { position: fixed; right: 18px; bottom: 18px; z-index: 9; width: min(380px, calc(100vw - 36px)); background: var(--card); border: 1px solid var(--line);
 	border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 #upd-note .upd-notes { max-height: 30vh; }

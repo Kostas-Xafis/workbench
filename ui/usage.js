@@ -272,7 +272,6 @@ function render() {
 	if (!usOn()) return;
 	seg(el("metric"), METRICS, "metric");
 	const main = el("main");
-	main.classList.toggle("is-loading", loading && !!data);
 	if (!data) {
 		paint(main, loadErr ? emptyState("Couldn't read usage", loadErr, `<button type="button" class="ghost" data-us-retry>Try again</button>`)
 			: emptyState("Reading usage…", "The first scan reads local Claude Code and Codex sessions."));
@@ -583,8 +582,9 @@ async function load(fresh = false) {
 	if (loading) return;
 	let changed = false;
 	loading = true;
-	el("refresh").classList.add("us-spin");
-	if (data) el("main").classList.add("is-loading");
+	// A background poll should leave the chart still, including when a slow scan takes a few seconds.
+	if (fresh || !data) el("refresh").classList.add("us-spin");
+	if (fresh && data) el("main").classList.add("is-loading");
 	try {
 		const d = await api("/api/usage" + (fresh ? "?fresh=1" : ""));
 		if (d.error) throw new Error(d.error);

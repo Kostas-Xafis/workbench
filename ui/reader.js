@@ -1006,13 +1006,18 @@ async function closeSheet({ nav = true } = {}) {
 	sheetPushed = false;
 	hookRun(hooks.readerClosed);
 }
+// Follow the direction of a deliberate step. Keep the document, scroll position and action targets still.
+function rdStepIn(host, dir) {
+	const from = { transform: `translateY(${dir * 6}px)`, opacity: .4 };
+	for (const part of ["ctx", "title"]) playMotion($(`[data-part="${part}"]`, host), [from, { transform: "none", opacity: 1 }], 140);
+}
 // J and K: the next or previous item in the order the reader was opened from; nothing when it wasn't from a list.
 function sheetNav(dir) {
 	if (!sheetList) return;
 	const keys = [...new Set((typeof sheetList === "function" ? sheetList() : sheetList).map((k) => String(k).replace(/^wb-/i, "").toLowerCase()))];
 	const at = keys.findIndex((k) => k === String(sheet.item?.id) || k === sheet.item?.ref);
 	const next = at < 0 ? (dir > 0 ? keys[0] : undefined) : keys[at + dir];
-	if (next !== undefined) openItemById(next, { list: sheetList }).catch((e) => toast(e.message));
+	if (next !== undefined) openItemById(next, { list: sheetList }).then(() => rdStepIn(sheetDlg, dir)).catch((e) => toast(e.message));
 }
 /** route() asks this first (router.js): #item/wb-xxxx opens the reader over the view that's showing. */
 function readerRoute() {

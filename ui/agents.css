@@ -69,12 +69,14 @@
 .ag-acts .btn { display: inline-flex; align-items: center; text-decoration: none; }
 .ag-acts button:disabled { opacity: .55; cursor: default; }
 
-/* The live dot: a quiet pulse in the running colour. */
+/* Signal activity once at the heading. Pulsing every card keeps WebKit drawing at idle. */
 .ag-live { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--st-running); font-variant-numeric: tabular-nums; }
-.ag-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-running); flex: none; animation: ag-pulse 2s ease-in-out infinite; }
-@keyframes ag-pulse { 50% { opacity: .35; } }
-.ag-dot.idle { background: var(--faint); animation: none; }
-@media (prefers-reduced-motion: reduce) { .ag-dot { animation: none; } }
+.ag-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-running); flex: none; }
+.ag-dot.idle { background: var(--faint); }
+@keyframes ag-start { from { transform: scale(.6); opacity: .5; } 55% { transform: scale(1.35); } }
+@media (prefers-reduced-motion: no-preference) {
+	.ag-lane h2 .ag-dot:not(.idle) { animation: ag-start .32s ease-out; }
+}
 
 /* Finished: a compact log. */
 .ag-log { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-3) 0 var(--sp-1); }

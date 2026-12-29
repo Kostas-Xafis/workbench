@@ -353,10 +353,12 @@ function ibRenderPane() {
 		paint(empty, ib.shown.length ? "" : `<div class="ib-calm">${glyph("check")}</div>${emptyState(ib.cleared ? `${ib.cleared} cleared. ${title}.` : title, text, go)}`);
 	}
 	const left = ib.shown.length, all = left + ib.cleared;
-	paint($(".ib-focus-head", inboxEl), !ib.focus ? "" : `<div class="ib-fh">
+	const head = $(".ib-focus-head", inboxEl), before = $(".ib-bar i", head);
+	paint(head, !ib.focus ? "" : `<div class="ib-fh">
 		<b>${ib.sweep ? "Over a month" : esc(IB_TABS.find(([k]) => k === ib.tab)[1])}</b><span class="ib-fh-n" aria-live="polite">${ib.cleared} cleared · ${left} to go</span><span class="spacer"></span>
 		<button type="button" class="ghost sm" data-ib-focus title="Show the list again (F)">Show the list ${ibKey("F")}</button></div>
-		<div class="ib-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${ib.cleared}"><i style="width:${all ? (100 * ib.cleared) / all : 0}%"></i></div>`);
+		<div class="ib-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${ib.cleared}"><i style="transform:scaleX(${all ? ib.cleared / all : 0})"></i></div>`);
+	if (ib.focus) advanceBar(before, $(".ib-bar i", head));
 	if (!i) return;
 	// The reader shows the selected item: from the board's list at once (with its brief), then all of it.
 	if (ibPane.item?.id !== i.id) {
@@ -369,9 +371,11 @@ function ibRenderPane() {
 
 function ibSelect(id, { open = false, scroll = true } = {}) {
 	if (id == null) return;
+	const previous = ib.selAt;
 	ib.sel = id;
 	ib.selAt = Math.max(0, ib.shown.findIndex((i) => i.id === id));
 	inboxRender();
+	if (ibPaneShows() && ib.selAt !== previous) rdStepIn(ibPaneEl, Math.sign(ib.selAt - previous));
 	const el = ibListEl.querySelector(`[data-id="${id}"]`);
 	if (scroll) el?.scrollIntoView({ block: "nearest" });
 	if (open && !ibPaneShows()) ibOpenSheet(id);

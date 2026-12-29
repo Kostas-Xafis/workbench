@@ -67,6 +67,32 @@ test("Jobs keeps both counts fresh off screen without touching its rows", async 
 	expect(draws).toBeGreaterThan(0);
 });
 
+test("progress moves only between known, changed readings on a visible board with motion enabled", () => {
+	const page = { hidden: false };
+	let reduced = false;
+	const advance = new Function("document", "matchMedia", `
+		${ui("kit", "function playMotion", "const KIND_GLYPH")}
+		return advanceBar;`)(page, (query: string) => ({ matches: query === "(prefers-reduced-motion: no-preference)" && !reduced }));
+	const moves: unknown[] = [];
+	const bar = (scale: number) => ({
+		style: { transform: `scaleX(${scale})` },
+		animate: (frames: unknown) => moves.push(frames),
+	});
+	advance(null, bar(.4));
+	advance(bar(.4), null);
+	advance(bar(.4), bar(.4));
+	advance(bar(.4), { style: { transform: "scaleX(1)" } }); // no Web Animations API
+	page.hidden = true;
+	advance(bar(.4), bar(.5));
+	page.hidden = false;
+	reduced = true;
+	advance(bar(.5), bar(.6));
+	expect(moves).toEqual([]);
+	reduced = false;
+	advance(bar(0), bar(.75));
+	expect(moves).toEqual([[{ transform: "scaleX(0)" }, { transform: "scaleX(0.75)" }]]);
+});
+
 test("linked jobs include failed checks and preserve the board-wide count", () => {
 	const { jobs, link, jbView, jbGhView, jobsRunning, match } = new Function(`
 		let match;

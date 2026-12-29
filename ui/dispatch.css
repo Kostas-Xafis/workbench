@@ -5,12 +5,10 @@
 /* A run's state, wherever it shows. */
 .run-chip { display: inline-flex; align-items: center; gap: var(--sp-1); border-radius: var(--r-sm); padding: 0 6px; font-size: var(--fs-11); font-weight: 600; line-height: 18px; white-space: nowrap; background: var(--hover); color: var(--muted); }
 .run-chip.running { background: var(--st-running-bg); color: var(--st-running); }
-.run-chip.running::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: run-pulse 1.4s ease-in-out infinite; }
+.run-chip.running::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .run-chip.done { background: var(--st-done-bg); color: var(--st-done); }
 .run-chip.failed { background: var(--st-failed-bg); color: var(--st-failed); }
 .run-chip.stopped { background: var(--st-stuck-bg); color: var(--st-stuck); }
-@keyframes run-pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .run-chip.running::before { animation: none; } }
 
 /* On a card's meta line: small, so a list of them stays calm. */
 .run-go { display: inline-flex; align-items: center; gap: 3px; font: inherit; font-size: var(--fs-11); line-height: 18px; padding: 0 7px; border-radius: var(--r-sm); cursor: pointer;

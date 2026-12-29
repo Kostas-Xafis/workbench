@@ -5,6 +5,10 @@ header.top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520p
 header.top .here { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; overflow: hidden; }
 header.top .here .plogo { width: 24px; height: 24px; border-radius: var(--r-sm); padding: 1px; font-size: var(--fs-11); }
 header.top .here b { font-size: var(--fs-16); font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* retitle keeps this node through refreshes. Leave the contents of the view in place. */
+@media (prefers-reduced-motion: no-preference) {
+	.here b { --rise: var(--sp-1); animation: rise-in .16s var(--ease-out); }
+}
 /* The report view says its title in the top bar; its own bar keeps the version and the project. */
 body:not(.solo) #r-title { display: none; }
 /* The board can't be reached (kept.js): one line under the view, so nothing above it moves when it comes and goes. */
