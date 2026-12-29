@@ -70,12 +70,12 @@ hooks.refresh.push(() => { if (!goalDlg.open) loadGoals().catch(() => {}); });
 
 document.body.insertAdjacentHTML("beforeend", `<dialog id="goal-dlg" class="narrow"><form class="dlg" id="goal-form" autocomplete="off">
 	<b id="goal-heading">New goal</b>
-	<label class="field-col goal-field">What this work is for<input name="title" required maxlength="200" placeholder="First release"></label>
+	<label class="field-col goal-field">Goal name<input name="title" required maxlength="200" placeholder="First release"></label>
 	<div class="fields">
 		<label>Target date (optional)<input name="due" type="date"></label>
-		<label class="goal-check"><span><input name="active" type="checkbox"> The active goal</span><small>Agents pick its work first.</small></label>
+		<label class="goal-check"><span><input name="active" type="checkbox"> Make this the active goal</span><small>Agents prioritize work for this goal.</small></label>
 	</div>
-	<label class="field-col goal-field">Short description (markdown)<textarea name="body" rows="4" placeholder="What done looks like"></textarea></label>
+	<label class="field-col goal-field">Short description (markdown)<textarea name="body" rows="4" placeholder="How will you know the goal is complete?"></textarea></label>
 	<div class="row goal-order" id="goal-order"><span class="hint">Order</span><button type="button" class="ghost sm" data-move="-1">Earlier</button><button type="button" class="ghost sm" data-move="1">Later</button></div>
 	<div class="error" id="goal-err"></div>
 	<div class="row">
@@ -117,7 +117,7 @@ async function saveGoal(extra = {}) {
 		if (!goalEditing || f.active.checked !== goalEditing.is_active) patch.active = f.active.checked;
 		if (goalEditing) goals = await api(`/api/goals/${goalEditing.id}`, { method: "PATCH", body: JSON.stringify(patch) });
 		else {
-			if (!state.project) throw new Error("Pick a project first: goals belong to one.");
+			if (!state.project) throw new Error("Choose a project before adding a goal.");
 			goals = await api("/api/goals", { method: "POST", body: JSON.stringify({ ...patch, project: state.project }) });
 		}
 		goalDlg.close();

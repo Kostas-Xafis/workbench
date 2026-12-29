@@ -60,9 +60,9 @@ function renderShare() {
 			body.innerHTML = `<div class="share-live">${s.qr ? `<div class="share-qr" title="Scan to open the link">${s.qr}</div>` : ""}<div>
 				<div class="share-cmd"><input class="share-url" readonly value="${esc(s.url)}" aria-label="Link"></div>
 				<div class="row"><button type="button" class="ghost sm" data-act="copy-url">Copy link</button><a class="ghost sm" href="${esc(s.url)}" target="_blank" rel="noreferrer">Open ↗</a></div>
-				<p class="hint">${s.reachable ? "The link answers." : "Checking that the link answers (a new address can take a few seconds to work)…"}</p>
+				<p class="hint">${s.reachable ? "The link is live." : "Checking the link. This can take a few seconds…"}</p>
 				<p>Sharing v${s.version}${s.version !== viewing ? ` (you're looking at v${viewing})` : ""} until <b>${when(s.expiresAt)}</b>.</p>
-				<p class="hint">${atCap ? `That's the limit: a link runs at most ${hoursText(shareMax())}.` : `It can be extended up to ${when(s.maxAt)}.`}</p>
+				<p class="hint">${atCap ? `You’ve reached the sharing limit of ${hoursText(shareMax())}.` : `You can extend sharing until ${when(s.maxAt)}.`}</p>
 			</div></div>`;
 		}
 		actions.innerHTML = `${s.status === "ready" && !atCap ? `<button type="button" class="ghost" data-act="extend">Extend by 1 hour</button>` : ""}<button type="button" class="primary" data-act="stop">Stop sharing</button>`;
@@ -76,7 +76,7 @@ function renderShare() {
 	}
 	if (!shareCheck.ok) {
 		body.innerHTML = `<div class="caution">${shareCheck.problems.map(esc).join("<br>")}</div>
-			${shareCheck.install.length ? `<p>Install it with one of these, in a terminal, then check again:</p>
+			${shareCheck.install.length ? `<p>Run one of these commands in a terminal, then select Check again.</p>
 			${shareCheck.install.filter((g) => g.here).map(installGuide).join("")}
 			<details class="share-others"><summary>Other systems</summary>${shareCheck.install.filter((g) => !g.here).map(installGuide).join("")}
 				<p class="hint">Or download it from <a href="https://github.com/cloudflare/cloudflared/releases/latest" target="_blank" rel="noreferrer">cloudflared's releases</a>.</p></details>
@@ -86,11 +86,10 @@ function renderShare() {
 	}
 	if (!shareLengths().includes(shareHours)) shareHours = shareStartHours();
 	body.innerHTML = `${s?.status === "failed" ? `<div class="caution">The last attempt failed: ${esc(s.error)}</div>` : ""}
-		<p>Opens a temporary public link (a random <code>trycloudflare.com</code> address) to a read-only copy of this report. Anyone with the link can see:</p>
-		<ul><li>v${viewing} of this report</li><li>the ${project} items, notes and git state the report reads</li></ul>
-		<p>Nothing they do changes the board. The board itself, other projects, bookmarks and the vault stay off the link.
-		It ends at the time you pick (you can extend it while it runs, up to ${hoursText(shareMax())} in all) or when you stop it. Restarting the board or closing the laptop doesn't end it early, and it never outlives its time: a link that runs out while the computer sleeps closes as soon as it wakes.</p>
-		<label class="share-hours">Keep it up for <select id="share-hours">${shareLengths().map((h) => `<option value="${h}"${h === shareHours ? " selected" : ""}>${hoursText(h)}</option>`).join("")}</select></label>
+		<p>Workbench creates a temporary public link on <code>trycloudflare.com</code>. Anyone with the link can view version ${viewing} of this report and the items, notes and Git status it reads from ${project}.</p>
+		<p>Visitors can’t make changes or access the board, other projects, bookmarks or the vault.</p><p>
+		You can stop sharing at any time or extend it to a total of ${hoursText(shareMax())}. Restarting Workbench or closing your laptop won’t cancel the link. If it expires while the computer sleeps, it closes as soon as the computer wakes.</p>
+		<label class="share-hours">Share for <select id="share-hours">${shareLengths().map((h) => `<option value="${h}"${h === shareHours ? " selected" : ""}>${hoursText(h)}</option>`).join("")}</select></label>
 		<p class="hint">cloudflared ${esc(shareCheck.version)}</p>`;
 	$("#share-hours").onchange = (e) => { shareHours = Number(e.target.value); };
 	actions.innerHTML = `<button type="button" class="primary" data-act="start">Start sharing</button>`;

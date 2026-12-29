@@ -107,7 +107,7 @@ describe("autopilot", () => {
 		const [next] = await runAutopilot(db);
 		expect(next.item_id).toBe(a3);
 		expect(await runAutopilot(db)).toEqual([]);
-		expect((await autopilotStates(db)).find((s) => s.slug === "beta")!.why).toContain("the most at once");
+		expect((await autopilotStates(db)).find((s) => s.slug === "beta")!.why).toContain("Concurrent run limit reached");
 		end(next);
 		db.query("UPDATE items SET status = 'done' WHERE id = ?").run(a3);
 		expect((await runAutopilot(db)).map((r) => r.item_id)).toEqual([b2]);
@@ -122,7 +122,7 @@ describe("autopilot", () => {
 		for (const r of db.query("SELECT id, item_id FROM runs WHERE ended_at IS NULL").all() as Run[]) end(r);
 		set({ "agents.at-once": 5, "agents.per-day": 1 });
 		expect(await runAutopilot(db)).toEqual([]);
-		expect((await autopilotStates(db))[0].why).toContain("the most per day");
+		expect((await autopilotStates(db))[0].why).toContain("Daily run limit reached");
 		set({ "agents.per-day": 50, "agents.day-dollars": 3 });
 		// The sessions they ran in (a run started without WB_SESSION learns it later); each cost $5.
 		db.run("UPDATE runs SET session = 'session-' || id WHERE session = ''");
@@ -132,7 +132,7 @@ describe("autopilot", () => {
 		// Agents off: paused, said so.
 		set({ "agents.day-dollars": 0, "agents.on": false });
 		expect(await runAutopilot(db)).toEqual([]);
-		expect((await autopilotStates(db))[0].why).toBe("Paused: the board doesn't start agents (Settings → Agents)");
+		expect((await autopilotStates(db))[0].why).toBe("Autopilot paused. Turn on agent runs in Settings → Agents.");
 	});
 
 	test("its hours: outside them it waits, and says for what", async () => {
@@ -142,7 +142,7 @@ describe("autopilot", () => {
 		const noon = new Date("2026-11-26T12:00:00Z"), night = new Date("2026-11-26T23:30:00Z"), early = new Date("2026-11-27T07:59:00Z");
 		expect([inHours(db, noon), inHours(db, night), inHours(db, early)]).toEqual([false, true, true]);
 		expect(await runAutopilot(db, noon)).toEqual([]);
-		expect((await autopilotStates(db, noon))[0].why).toBe("Waits for its hours: 22:00–08:00");
+		expect((await autopilotStates(db, noon))[0].why).toBe("Autopilot runs from 22:00 to 08:00");
 		// Another zone moves them: 13:00 UTC is 22:00 in Tokyo.
 		set({ "agents.autopilot-zone": "Asia/Tokyo" });
 		expect(inHours(db, new Date("2026-11-26T13:00:00Z"))).toBe(true);
@@ -186,7 +186,7 @@ describe("autopilot", () => {
 		expect(next.item_id).toBe(b);
 		end(next, 1);
 		expect(await runAutopilot(db)).toEqual([]);
-		expect((await autopilotStates(db))[0].why).toBe("Nothing in Next up an agent can run");
+		expect((await autopilotStates(db))[0].why).toBe("No tasks in Next up are ready to start");
 		// A manual retry is allowed. A successful exit without resolving the task stays paused.
 		const again = await startRun(db, a, { where: "local", label: "this computer" });
 		end(again);

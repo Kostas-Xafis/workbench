@@ -53,7 +53,6 @@
 .wl-who > div { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
 .wl-who > div > b { font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
 .wl-who p { margin: 0; font-size: 13px; }
-.wl-who .owner { font-size: 11px; }
 .wl-who ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .wl-who li { display: flex; align-items: center; gap: 5px; font-size: 13px; }
 .wl-kinds { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 14px; margin: 0; align-items: center; }
@@ -62,7 +61,6 @@
 .wl-kinds .gl { width: 15px; height: 15px; }
 .wl-ref { display: flex; gap: 12px; align-items: center; }
 .wl-ref .ref { font-size: 13px; padding: 3px 8px; }
-.wl-sample { pointer-events: none; max-width: 420px; }
 @media (max-width: 760px) {
 	#welcome-view { padding: 12px 12px 48px; }
 	.wl-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }

@@ -33,7 +33,7 @@ agEl.innerHTML = `<div class="ag-wrap">
 			<div data-lane="blocked" hidden><div class="ag-list" role="listbox" aria-label="Blocked work"></div></div></section>
 		<section class="ag-lane" data-lane="ready" aria-label="Delivery"><h2>Delivery <i></i><span class="ag-h-act"></span></h2>
 			<div class="ag-git" hidden></div><div class="ag-list" role="listbox" aria-label="Waiting to be merged"></div>
-			<div class="ag-lost" hidden><h3>Delivery unconfirmed <i></i></h3><p class="ag-lost-why">The branch is missing. Check where the work went.</p><div class="ag-list" role="listbox" aria-label="Delivery unconfirmed"></div></div></section>
+			<div class="ag-lost" hidden><h3>Delivery unconfirmed <i></i></h3><p class="ag-lost-why">Workbench couldn’t find the branch. Check whether the changes were merged.</p><div class="ag-list" role="listbox" aria-label="Delivery unconfirmed"></div></div></section>
 	</div>
 	<section class="ag-log" aria-label="Finished"><h2><span>Finished</span> <i></i></h2><div class="ag-list" role="listbox" aria-label="Finished"></div></section>
 </div>`;
@@ -144,7 +144,7 @@ const agBtn = (act, id, label, { primary = false, why = "", title = "" } = {}) =
 	`<button type="button" class="${primary ? "primary" : "ghost"} sm" data-act="${act}" data-id="${id}"${why ? ` disabled title="${esc(why)}"` : title ? ` title="${esc(title)}"` : ""}>${esc(label)}</button>`;
 const agCard = (x, cls, body) => `<div class="ag-card ${cls}" role="option" tabindex="0" aria-selected="false" data-id="${x.item.id}" data-ref="${esc(x.item.ref)}">${body}</div>`;
 // A member wrote or changed it: nothing starts an agent on it by itself until the owner says OK (in the item).
-const agTitle = (i) => `<div class="ag-title">${esc(i.title)}</div>${i.member_touched && OWNER ? `<div class="ag-member">${esc(i.member_touched)} wrote or changed this. Agents wait for you to start it.</div>` : ""}`;
+const agTitle = (i) => `<div class="ag-title">${esc(i.title)}</div>${i.member_touched && OWNER ? `<div class="ag-member">${esc(i.member_touched)} edited this item. Only you can start an agent on it.</div>` : ""}`;
 
 function agOrigin(x) {
 	const i = x.item, r = x.run;
@@ -176,7 +176,7 @@ function agRunningCard(x) {
 		agBtn("open", i.id, i.needs_review ? "Review withdrawn answer" : "Open"),
 	].join("");
 	return agCard(x, "is-running", `<div class="ag-status">${r?.status === "stopped" ? "Stop requested" : "Running"} · Last update ${esc(ago(ev?.at || i.alive_at || x.started_at))}</div>${agTitle(i)}${agOrigin(x)}
-		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch), `<span class="ag-live" title="${live ? "A run the board started" : "It called the board in the last few minutes"}"><span class="ag-dot" aria-hidden="true"></span>${esc(took(x.started_at))}</span>`, r?.kind === "land" ? "merging" : r?.kind === "explain" ? "explaining" : "")}
+		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch), `<span class="ag-live" title="${live ? "Started by Workbench" : "This agent contacted Workbench in the last few minutes"}"><span class="ag-dot" aria-hidden="true"></span>${esc(took(x.started_at))}</span>`, r?.kind === "land" ? "merging" : r?.kind === "explain" ? "explaining" : "")}
 		${said ? `<div class="ag-said${ev?.kind === "tool" ? " is-tool" : ""}" title="${esc(said)}">${esc(said)}</div>` : ""}
 		<div class="ag-acts">${acts}</div>`);
 }
@@ -195,8 +195,8 @@ function agDiffLine(d) {
 	return `<div class="ag-diff" title="${esc(`${d.files} files changed, ${d.added} lines added, ${d.removed} removed${d.last ? `. Last commit: ${d.last}` : ""}`)}">${text}</div>`;
 }
 // How an item that's still open reads; one an agent is on says that instead.
-const AG_STILL = { todo: "still in to-do", doing: "still marked doing", waiting: "still marked waiting" };
-const agStill = (i) => (i.alive ? chip("an agent is on it", "running") : i.status === "done" ? "" : chip(AG_STILL[i.status] ?? i.status, "stuck"));
+const AG_STILL = { todo: "still queued", doing: "still marked as in progress", waiting: "still on hold" };
+const agStill = (i) => (i.alive ? chip("agent active", "running") : i.status === "done" ? "" : chip(AG_STILL[i.status] ?? i.status, "stuck"));
 const agBranchKey = (x) => `${x.item.project}:${x.branch}`;
 // The other items on a card's branch, a line each that opens the item: the open ones first, since the branch waits for them.
 function agAlso(x) {
@@ -222,7 +222,7 @@ function agReadyCard(x) {
 	const acts = [
 		left.length ? agBtn("finish", i.id, saving ? "Saving…" : `Mark ${left.length > 1 ? `${left.length} ` : ""}${landed ? "done" : "finished"}`, {
 			primary: true, why: saving ? "Saving…" : "",
-			title: landed ? `${left.length > 1 ? "These items are" : "The item is"} done: the work is in the main branch` : `The work on ${x.branch} is complete: ${left.length > 1 ? "its open items are" : "the item is"} done, and the branch waits here to be merged`,
+			title: landed ? `Close ${left.length > 1 ? "these items" : "this item"}. The changes are already in the main branch.` : `Mark ${left.length > 1 ? "these items" : "this item"} as finished. You can merge ${x.branch} later.`,
 		}) : "",
 		x.open ? "" : agBtn("land", i.id, merging ? "Starting…" : "Merge it", { primary: !left.length, why: merging ? "Starting…" : x.land.why, title: `An agent merges ${x.branch} into ${x.base || "the main branch"} by the project's own rules` }),
 		agBtn("open", i.id, x.open ? "Open" : "See the note"),
@@ -238,10 +238,10 @@ function agReadyCard(x) {
 function agLostCard(x) {
 	const i = x.item;
 	const busy = ag.busy.has(`ask:${i.id}`) || ag.busy.has(`drop:${i.id}`);
-	const it = x.also.length ? "they go" : "it goes";
+	const it = x.also.length ? "these items" : "this item";
 	return agCard(x, "is-lost", `${agTitle(i)}${agAlso(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch))}
-		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Asking…" : "Ask the agent", { why: busy ? "…" : "", title: `A note asks the agent where the work is, or to do it again, and ${it} back on its to-do` })}${agBtn("drop", i.id, x.also.length ? `Drop ${x.also.length + 1}` : "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
+		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Asking…" : "Ask the agent", { why: busy ? "…" : "", title: `Return ${it} to the agent’s queue and ask where the changes are.` })}${agBtn("drop", i.id, x.also.length ? `Drop ${x.also.length + 1}` : "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
 }
 const AG_FAILED = new Set(["failed", "land-failed"]);
 function agStuckCard(x) {
@@ -307,7 +307,7 @@ function agRender() {
 	// Land the clean ones: a merge run each (the limits apply; agAct says how many started).
 	const clean = agClean(v);
 	paint(agEl.querySelector('[data-lane="ready"] .ag-h-act'), clean.length
-		&& !MEMBER ? `<button type="button" class="ghost sm" data-act="landclean"${ag.busy.has("landclean") ? " disabled" : ""} title="A merge run for each branch that merges into the main branch without conflicts">${ag.busy.has("landclean") ? "Starting…" : `Land ${clean.length} clean`}</button>` : "");
+		&& !MEMBER ? `<button type="button" class="ghost sm" data-act="landclean"${ag.busy.has("landclean") ? " disabled" : ""} title="Start a merge for each branch that has no conflicts with the main branch">${ag.busy.has("landclean") ? "Starting…" : `Merge ${clean.length} branch${clean.length === 1 ? "" : "es"}`}</button>` : "");
 	const lostBox = agEl.querySelector(".ag-lost");
 	lostBox.hidden = !v.lost.length;
 	lostBox.querySelector("h3 i").textContent = v.lost.length || "";
@@ -368,7 +368,7 @@ agEl.addEventListener("click", async (e) => {
 		}
 		if (act === "more") { ag.all.add(b.dataset.lane); return agRender(); }
 		if (act === "stop") {
-			if (!(await confirmIn(b, { text: "Stop this agent, and everything it started?", yes: "Stop", danger: true }))) return;
+			if (!(await confirmIn(b, { text: "Stop this agent and all the processes it started?", yes: "Stop", danger: true }))) return;
 			return agAct(`stop:${id}`, () => stopAgent(id));
 		}
 		if (act === "land") {
@@ -405,7 +405,7 @@ function agAsk(id) {
 	const text = (i) => `This computer cannot find ${x.branch} or confirm delivery of wb-${i.ref} into ${x.base || "the main branch"}. Check the repository and report the revision or pull request before repeating any work.`;
 	return agAct(`ask:${id}`, async () => {
 		for (const i of items) { await act.note(i.id, text(i)); await act.update(i.id, { status: "todo" }); }
-	}, items.length > 1 ? `Asked: all ${items.length} are back on the agent's to-do` : "Asked: it's back on the agent's to-do");
+	}, items.length > 1 ? `Returned ${items.length} items to the agent’s queue` : "Returned this item to the agent’s queue");
 }
 // Mark finished: the card's open items are done. The branch still to merge, the card stays with Merge it; in the main
 // branch already, it leaves.
@@ -414,16 +414,16 @@ async function agFinish(b, id) {
 	const left = x ? agLeft(x) : [];
 	if (!left.length) return;
 	if (left.length > 1 && !(await confirmIn(b, { text: `Mark these ${left.length} items finished?\n\n${left.map((i) => `• ${i.title}`).join("\n")}`, yes: "Mark finished" }))) return;
-	const text = (o) => (o.state === "in-main" ? `Marked done on the board: its work is in ${x.base || "the main branch"} already (${o.found}).` : `Marked finished on the board: its work is on ${x.branch}, waiting to be merged.`);
+	const text = (o) => (o.state === "in-main" ? `Marked as done. The changes are in ${x.base || "the main branch"} (${o.found}).` : `Marked as finished. The changes on ${x.branch} are ready for review before merging.`);
 	return agAct(`finish:${id}`, async () => {
 		for (const i of left) { await act.note(i.id, text(i.open)); await act.done(i.id); }
-	}, left.every((i) => i.open.state === "in-main") ? "Done" : "Finished: the branch waits to be merged");
+	}, left.every((i) => i.open.state === "in-main") ? "Done" : "Marked as finished. The branch still needs to be merged.");
 }
 async function agDrop(b, id) {
 	const x = ag.data?.lost?.find((l) => l.item.id === id);
 	if (!x) return;
 	const items = [x.item, ...x.also];
-	const text = items.length > 1 ? `Drop these ${items.length} items? Their work isn't in the main branch.\n\n${items.map((i) => `• ${i.title}`).join("\n")}` : "Drop this item? Its work isn't in the main branch.";
+	const text = items.length > 1 ? `Drop these ${items.length} items? Workbench couldn’t verify that the changes were merged.\n\n${items.map((i) => `• ${i.title}`).join("\n")}` : "Drop this item? Workbench couldn’t verify that the changes were merged.";
 	if (!(await confirmIn(b, { text, yes: items.length > 1 ? `Drop ${items.length}` : "Drop", danger: true }))) return;
 	return agAct(`drop:${id}`, async () => { for (const i of items) await act.drop(i.id); }, "Dropped");
 }
@@ -434,7 +434,7 @@ async function agLandClean(b) {
 	const list = agClean();
 	if (!list.length) return;
 	const names = list.map((x) => `• ${x.item.title}${x.also.length ? ` and ${x.also.length} more` : ""} (${x.branch})`).join("\n");
-	const ok = await confirmIn(b, { text: `Start a merge run for ${list.length === 1 ? "this branch" : `these ${list.length} branches`}? Each merges by the project's own rules and runs its checks.\n\n${names}`, yes: `Land ${list.length}` });
+	const ok = await confirmIn(b, { text: `Start a merge run for ${list.length === 1 ? "this branch" : `these ${list.length} branches`}? Agents will follow each project’s merge rules and run its checks.\n\n${names}`, yes: `Merge ${list.length} branch${list.length === 1 ? "" : "es"}` });
 	if (!ok) return;
 	let started = 0, stop = "";
 	await agAct("landclean", async () => {
@@ -467,14 +467,14 @@ hooks.readerDoc.push({
 		const open = agLeft(card).find((l) => l.id === i.id)?.open;
 		// In the main branch already, the item just not closed: said in a line, with nothing left to show of the branch.
 		if (open?.state === "in-main")
-			return `<div class="ag-files"><span class="rd-label">In ${esc(card.base || "the main branch")} already</span><p class="rd-muted">${esc(open.found)}. The item is ${esc(AG_STILL[i.status] ?? i.status)}: Done closes it.</p></div>`;
+			return `<div class="ag-files"><span class="rd-label">In ${esc(card.base || "the main branch")} already</span><p class="rd-muted">${esc(open.found)}. The item is ${esc(AG_STILL[i.status] ?? i.status)}. Select Done to close it.</p></div>`;
 		const key = `${i.id}:${i.branch}:${i.updated_at}`;
 		const d = agDiffs.get(key);
 		if (d === undefined) {
 			agDiffs.set(key, null);
 			api(`/api/items/${i.id}/diff`).then((data) => { agDiffs.set(key, data); r.render(); }).catch((e) => { agDiffs.set(key, { error: e.message }); r.render(); });
 		}
-		const head = `<span class="rd-label">Waiting to be merged · changes on <code>${esc(i.branch)}</code></span>${open ? `<p class="rd-muted">The item is ${esc(AG_STILL[i.status] ?? i.status)}, with nobody on it. If this work is complete, Done marks it finished and it waits here to be merged.</p>` : ""}`;
+		const head = `<span class="rd-label">Waiting to be merged · changes on <code>${esc(i.branch)}</code></span>${open ? `<p class="rd-muted">The item is ${esc(AG_STILL[i.status] ?? i.status)}. No agent is working on it. If the work is complete, select Done. You can merge the branch later.</p>` : ""}`;
 		if (!d) return `<div class="ag-files">${head}<p class="rd-muted">Loading…</p></div>`;
 		if (d.error) return `<div class="ag-files">${head}<p class="rd-muted">${esc(d.error)}</p></div>`;
 		const n = (v) => (v == null ? "bin" : agNum(v));

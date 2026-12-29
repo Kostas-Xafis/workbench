@@ -8,7 +8,7 @@
 // - Addresses: #inbox (every project), #inbox/<slug> (one), #queue and #queue/<slug> (the same in focus mode). The
 //   board's own address ("") opens it on the project last picked. The project is kept in this browser.
 // - The Do tab goes by where it's done: on your phone, at the computer, with someone else (queue.ts, errand.ts), each
-//   group folding. What has waited over a month is one folded group at the end, with "Go through them": focus mode over
+//   group folding. What has waited over a month is one folded group at the end, with "Review items": focus mode over
 //   just those, to do, put off, give back or drop one by one.
 // - The head: what agents finished since you last looked, as the way into Catch up (catchup.js), and what's ready to
 //   start (plan.js). An ask that came since your last visit (kept in this browser, inboxSince) is marked new.
@@ -16,10 +16,10 @@
 const IB_TABS = [
 	["all", "All", "All actions"],
 	["answer", "Decide", "Decisions"],
-	["errands", "Do", "Checks and setup: at a device or away from the desk"],
+	["errands", "Do", "Checks and setup tasks"],
 	["look", "Review", "Reviews"],
 ];
-const IB_GIVE_BACK = "You decide, with your recommendation.";
+
 // The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1 or holds up
 // agents.
 const IB_WHERE = [["phone", "On your phone"], ["computer", "At the computer"], ["people", "With someone else"]];
@@ -30,7 +30,7 @@ const ib = {
 	q: null, agents: null, since: 0, loaded: false,
 	tab: "all",
 	project: localGet("inbox.project") || "",
-	// Whose asks: yours (and anyone's), or everyone's on the board. The switch shows once the board has more than
+	// Assigned to: yours (and anyone's), or everyone's on the board. The switch shows once the board has more than
 	// one person (GET /api/queue?all=1, people.ts).
 	who: localGet("inbox.who") === "all" ? "all" : "mine",
 	focus: false,
@@ -52,9 +52,9 @@ inboxEl.hidden = true;
 inboxEl.innerHTML = `<div class="ib-col">
 		<div id="setup-card"></div>
 		<div class="ib-head"></div>
-		<div class="ib-tabs" role="tablist" aria-label="What you do"></div>
+		<div class="ib-tabs" role="tablist" aria-label="Inbox categories"></div>
 		<div class="ib-tools"></div>
-		<div class="ib-list" role="listbox" aria-label="What waits on you" tabindex="-1"></div>
+		<div class="ib-list" role="listbox" aria-label="Items needing your attention" tabindex="-1"></div>
 		<div class="ib-updates"></div>
 	</div>
 	<div class="ib-pane">
@@ -210,7 +210,7 @@ function ibHeadHtml() {
 		? `<select class="k-pick ib-proj" data-ib-project aria-label="Project">${opt("", "All projects", total)}${slugs.map((s) => opt(s, projectName(s), counts.get(s))).join("")}</select>` : "";
 	// Yours or everyone's, on a board with more than one person: two fixed choices, so two pills.
 	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
-	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Whose asks">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
+	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Assigned to">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
 	return `${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
 }
 function ibTabsHtml() {
@@ -220,7 +220,7 @@ function ibTabsHtml() {
 const ibAcceptable = () => (ib.tab === "answer" ? ibTabItems("answer").filter((i) => ibRecOf(i).length) : []);
 function ibToolsHtml() {
 	const acc = ibAcceptable();
-	const accept = acc.length > 1 && !ib.focus ? `<button type="button" class="ib-accept" data-ib-accept title="Answer each of them with what the agent recommends">Accept ${acc.length} recommendations</button>` : "";
+	const accept = acc.length > 1 && !ib.focus ? `<button type="button" class="ib-accept" data-ib-accept title="Use the agent’s recommended answer for each decision">Accept ${acc.length} recommendations</button>` : "";
 	// Each key with its words (and the dot after them), so a line breaks only between them.
 	const keys = [["J</b> <b>K", "move"], ["1–9", "pick"], ["Enter", "accept routine choices"], ["D", "later"], ["G", "give back"], ["X", "drop"], ["F", "one at a time"]]
 		.map(([k, what], n, all) => `<span><b>${k}</b> ${what}${n < all.length - 1 ? " ·" : ""}</span>`).join(" ");
@@ -244,12 +244,12 @@ function ibMeta(i) {
 		// Who it waits on, when that isn't only you: someone else's in Everyone's, or anyone's.
 		ib.q?.team && (!forYou(i) || i.for_person === "*") ? `for <b>${esc(i.for_name || "")}</b>` : "",
 		askExplicit(i) ? "needs an answer" : "",
-		rec ? `recommends <b>${esc(rec.length > 36 ? `${rec.slice(0, 34).trimEnd()}…` : rec)}</b>` : n ? `${n} choices` : "",
+		rec ? `<b>${esc(rec.length > 36 ? `${rec.slice(0, 34).trimEnd()}…` : rec)}</b> recommended` : n ? `${n} choices` : "",
 		i.where === "phone" ? "Phone" : i.where === "people" ? "With someone" : "",
 		i.kind === "check" && i.steps?.length ? `${i.steps.length} step${i.steps.length === 1 ? "" : "s"}` : "",
-		i.minutes ? `<span title="As its brief says">${ibTook(i.minutes)}</span>` : "",
-		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${due.what ? "goes ahead" : "closes"} ${ibDay(due.at)}`)}</span>`
-			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="It has no default and no date: it waits until you look">waits for you</span>` : `<span title="It has no default and no date: it waits until they look">waits for them</span>`) : "",
+		i.minutes ? `<span title="Estimated time">${ibTook(i.minutes)}</span>` : "",
+		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${i.kind === "decision" ? "default applies" : "closes"} ${ibDay(due.at)}`)}</span>`
+			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="No deadline. This stays open until you review it.">needs your review</span>` : `<span title="No deadline. This stays open until the assignee reviews it.">awaiting review</span>`) : "",
 		i.unblocks > 0 && !i.unblocks_title ? `unblocks ${i.unblocks}` : "",
 	].filter(Boolean).join(" · ");
 }
@@ -269,7 +269,7 @@ function ibLines() {
 	if (holds.length) { head("holds", "Blocking work"); rows(holds); }
 	if (ib.tab === "errands") {		for (const g of ibErrandGroups(rest)) {
 			const folded = !ib.focus && ibFolded(g.key);
-			lines.push({ key: `h:${g.key}`, html: `<div class="ib-grp ib-grp-fold" role="presentation"><button type="button" data-ib-fold="${g.key}" aria-expanded="${!folded}">${IB_ARROW}${esc(g.label)}<i>${g.items.length}</i></button>${g.key === "old" ? '<button type="button" class="ib-sweep" data-ib-sweep title="One at a time: do it, put it off, give it back or drop it">Go through them</button>' : ""}</div>` });
+			lines.push({ key: `h:${g.key}`, html: `<div class="ib-grp ib-grp-fold" role="presentation"><button type="button" data-ib-fold="${g.key}" aria-expanded="${!folded}">${IB_ARROW}${esc(g.label)}<i>${g.items.length}</i></button>${g.key === "old" ? '<button type="button" class="ib-sweep" data-ib-sweep title="Review these items one at a time">Review items</button>' : ""}</div>` });
 			if (!folded) rows(g.items);
 		}
 	} else {
@@ -283,29 +283,29 @@ function ibLines() {
 }
 function ibDeferredText(def) {
 	const days = [...new Set(def.map((d) => day(d.until, { weekday: true, relative: true })))];
-	return days.length === 1 ? `${def.length} deferred until ${days[0]}` : `${def.length} deferred, the first back ${days[0]}`;
+	return days.length === 1 ? `${def.length} snoozed until ${days[0]}` : `${def.length} snoozed. The next one returns ${days[0]}`;
 }
 // What an empty tab says: nothing waits on you (or nothing of this kind), what's deferred and when it comes back,
 // and the tabs that do have something.
-const IB_NONE = { answer: "Nothing to answer", errands: "No errands", look: "Nothing to look at" };
+const IB_NONE = { answer: "No decisions pending", errands: "No tasks pending", look: "Nothing to review" };
 // Nothing in view, but folded groups still hold some: what they are, and the way into the old ones.
 function ibFoldedText() {
 	const left = ibTabItems();
 	if (!left.length || ib.tab !== "errands") return null;
 	const old = left.filter(ibOld).length;
-	return { title: "Nothing else in view", text: old === left.length ? `${old} ${old === 1 ? "has" : "have"} waited over a month.` : `${left.length} in the folded groups.`, go: old ? '<button type="button" class="ghost" data-ib-sweep>Go through the old ones</button>' : "" };
+	return { title: "All remaining items are in collapsed groups", text: old === left.length ? `${old} ${old === 1 ? "item has" : "items have"} been open for over a month.` : `Expand a group to see ${left.length === 1 ? "the last item" : "the remaining items"}.`, go: old ? '<button type="button" class="ghost" data-ib-sweep>Review older items</button>' : "" };
 }
 function ibEmptyText() {
 	const def = ibDeferred();
 	const others = IB_TABS.filter(([k]) => k !== ib.tab && ibCount(k));
-	const title = others.length ? IB_NONE[ib.tab] : "Nothing waits on you";
-	const text = def.length ? `${ibDeferredText(def)}; ${def.length === 1 ? "it comes" : "they come"} back then.` : "Nothing is deferred.";
+	const title = others.length ? IB_NONE[ib.tab] : "You're all caught up";
+	const text = def.length ? `${ibDeferredText(def)}.` : "";
 	const go = others.map(([k, label]) => `<button type="button" class="ghost sm" data-ib-tab="${k}">${esc(label)} · ${ibCount(k)}</button>`).join("");
 	return { title, text, go };
 }
 function ibEmptyHtml() {
 	// A member with no organization sees no project at all: say why, once.
-	if (MEMBER && !state.orgs.length) return `<div class="ib-empty" role="presentation">${emptyState("No projects yet", `${setting("name") || "The owner"} hasn't given you an organization yet. Its projects show here once they do.`, "")}</div>`;
+	if (MEMBER && !state.orgs.length) return `<div class="ib-empty" role="presentation">${emptyState("No projects yet", `${setting("name") || "The owner"} hasn't added you to an organization yet. Once you join one, its projects will appear here.`, "")}</div>`;
 	const { title, text, go } = ibEmptyText();
 	return `<div class="ib-empty" role="presentation">${emptyState(title, text, go)}</div>`;
 }
@@ -315,7 +315,7 @@ function ibRowHtml(line) {
 	const count = i.image_count;
 	const images = count ? `<span class="ib-images" aria-label="${count} pictures">${glyph("image")} ${count}</span>` : "";
 	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Check", setup: "Set up", notice: "For info" }[i.kind] || "To do";
-	const fresh = parseTime(i.created_at) >= ib.since ? '<b class="ib-new" title="Filed since your last visit">new</b>' : "";
+	const fresh = parseTime(i.created_at) >= ib.since ? '<b class="ib-new" title="Added since your last visit">new</b>' : "";
 	const resumes = i.unblocks_title ? `<span class="ib-resume">Unblocks ${esc(i.unblocks_title)}${i.unblocks > 1 ? ` and ${i.unblocks - 1} more` : ""}</span>` : "";
 	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · ") + resumes, right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
 }
@@ -481,7 +481,7 @@ function ibTakePrimary() {
 	const i = ib.shown.find((x) => x.id === ib.sel);
 	if (askExplicit(i)) return toast("Choose an option or write an answer for this decision.");
 	const p = ibPrimary(i);
-	if (!p) return toast(i?.kind === "decision" ? "Nothing is recommended: pick one with 1–9, or answer in your words (O)." : "Press R to read the item. For a check, choose Start check.");
+	if (!p) return toast(i?.kind === "decision" ? "No recommendation yet. Press 1–9 to choose an option or O to write your own answer." : "Press R to read the item. For a check, choose Start check.");
 	const r = ibPaneShows() ? ibPane : null;
 	if (r && r.item?.id === i.id) return p.ack ? r.ack() : r.answer(p.answer, { shortcut: true });
 	ibTake(i, p);
@@ -520,7 +520,7 @@ async function ibAcceptAll(btn) {
 			try { await act.answer(i.id, what(i), { shortcut: true }); done++; ib.cleared.add(i.id); } catch (e) { failed.push(`wb-${i.ref}: ${e.message}`); }
 		}
 	} finally { ib.accepting = false; }
-	toast(failed.length ? `Answered ${done}; ${failed.length} didn't go: ${failed[0]}` : `Answered ${done} with the recommendation`);
+	toast(failed.length ? `Saved ${done} answers. ${failed.length} failed. ${failed[0]}` : `Accepted ${done} recommendation${done === 1 ? "" : "s"}`);
 	await inboxLoad();
 	inboxRender();
 }
@@ -649,7 +649,7 @@ ibListEl.addEventListener("pointermove", (e) => {
 		s.can = !!p;
 		s.under = document.createElement("div");
 		s.under.className = "ib-swipe";
-		s.under.innerHTML = `<span class="yes">${esc(p ? p.label : askExplicit(s.item) ? "Open to answer" : "Nothing recommended")}</span><span class="no">Later: tomorrow</span>`;
+		s.under.innerHTML = `<span class="yes">${esc(p ? p.label : askExplicit(s.item) ? "Open to answer" : "Nothing recommended")}</span><span class="no">Snooze until tomorrow</span>`;
 		s.under.style.top = `${s.row.offsetTop}px`;
 		s.under.style.height = `${s.row.offsetHeight}px`;
 		ibListEl.append(s.under);
@@ -675,7 +675,7 @@ function ibTouchEnd(e) {
 	if (e.type === "pointercancel" || !s.item) return;
 	if (dx > 90 && s.can) {
 		ibTake(s.item, ibPrimary(s.item));
-	} else if (dx < -90) ibSend(s.item.id, () => act.defer(s.item.id, "tomorrow"), "Later: back tomorrow");
+	} else if (dx < -90) ibSend(s.item.id, () => act.defer(s.item.id, "tomorrow"), "Snooze until tomorrow");
 }
 ibListEl.addEventListener("pointerup", ibTouchEnd);
 ibListEl.addEventListener("pointercancel", ibTouchEnd);
@@ -702,7 +702,7 @@ hooks.shortcuts.push([[["T"], ["Q"]], "The Inbox (Q: one at a time)"]);
 hooks.shortcuts.push([[["J"], ["K"]], "In the Inbox: the next or previous item, open beside the list"]);
 hooks.shortcuts.push([[["Enter"]], "In the Inbox: the recommended answer, No objections or Got it"]);
 hooks.shortcuts.push([[["1"], ["9"]], "In the Inbox: answer with that choice"]);
-hooks.shortcuts.push([[["D"], ["G"], ["X"], ["E"], ["R"]], "In the Inbox: later, give back, drop, edit the brief, read (into the reader)"]);
+hooks.shortcuts.push([[["D"], ["G"], ["X"], ["E"], ["R"]], "Snooze, give back, drop, edit or open the selected item"]);
 hooks.shortcuts.push([[["F"]], "In the Inbox: one item at a time, without the list"]);
 
 defineView({

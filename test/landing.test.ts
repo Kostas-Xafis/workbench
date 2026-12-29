@@ -337,7 +337,7 @@ describe("a branch with several items lands whole", () => {
 		work("feat-mixed", ["mixed1", "mixed2"], (k) => `mixed (wb-${ref(k)})`);
 		updateItem(db, ids.mixed2, { status: "todo" }, "kostas");
 		let card = (await view()).v.ready.find((x) => x.branch === "feat-mixed")!;
-		expect(card).toMatchObject({ item: { id: ids.mixed1 }, ahead: 2, land: { allowed: false, why: '"Work mixed2" on this branch is still in to-do: finish it first' } });
+		expect(card).toMatchObject({ item: { id: ids.mixed1 }, ahead: 2, land: { allowed: false, why: '"Work mixed2" on this branch is still queued. Finish it before merging.' } });
 		expect(card.open).toBeUndefined();
 		expect(card.also).toEqual([expect.objectContaining({ id: ids.mixed2, open: { status: "todo", state: "unmerged", found: "" } })]);
 		// All of it open: a card of open work, the newest one's.

@@ -93,7 +93,7 @@ function pjRepoLine() {
 
 function pjGoalHtml() {
 	const g = pjActiveGoal();
-	if (!g) return `<button type="button" class="ghost sm pj-goal-add" data-goal-add title="Say what this project's work is for: agents pick its items first">${glyph("goal")}Add a goal</button>`;
+	if (!g) return `<button type="button" class="ghost sm pj-goal-add" data-goal-add title="Agents prioritize work for the active goal">${glyph("goal")}Add a goal</button>`;
 	const n = goalNumbers(g);
 	const due = goalDue(g.due);
 	const on = pv.goal === g.id;
@@ -102,7 +102,7 @@ function pjGoalHtml() {
 		<button type="button" class="pj-goal-main" data-goal-filter="${g.id}" aria-pressed="${on}" title="${on ? "Show all the work again" : "Show only this goal's work"}">
 			<span class="pj-goal-t">${glyph("goal")}<b>${esc(g.title)}</b></span>
 			<span class="pj-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
-			<span class="pj-goal-m">${n.total ? `${n.done} of ${n.total} done` : "nothing on it yet"}${due.text ? ` · <span class="${due.cls === "late" ? "pj-late" : ""}">${esc(due.text)}</span>` : ""}</span>
+			<span class="pj-goal-m">${n.total ? `${n.done} of ${n.total} done` : "no items yet"}${due.text ? ` · <span class="${due.cls === "late" ? "pj-late" : ""}">${esc(due.text)}</span>` : ""}</span>
 		</button>
 		<button type="button" class="icon-btn" data-goal-edit="${g.id}" title="Edit this goal" aria-label="Edit ${esc(g.title)}">${goalIc("edit")}</button></div>`;
 }
@@ -127,7 +127,7 @@ function pjHeader() {
 	const p = pjProject();
 	const inbox = navMine(pv.slug), look = typeof inboxAsks === "function" ? inboxAsks(pv.slug).look : 0;
 	// Reviews and notices go ahead by themselves: said quietly, not counted.
-	const quiet = look ? `<span title="They go ahead by themselves; look when you like">${look} to look at</span>` : "";
+	const quiet = look ? `<span title="Reviews and notices in your Inbox">${look} to review</span>` : "";
 	const slug = encodeURIComponent(pv.slug);
 	const line = [pjRepoLine(), inbox ? `<a href="#inbox/${slug}">${inbox} in your inbox</a>` : "", quiet, `<a href="#agents/${slug}">Agent activity</a>`].filter(Boolean).join("&nbsp;· ");
 	const auto = typeof autopilotHtml === "function" ? autopilotHtml(pv.slug) : "";
@@ -155,23 +155,23 @@ function pjTabs() {
 
 // What Ctrl+Enter does with a new item of this kind: start an agent, or (why not) only file it.
 function pjRunWhy(kind = pv.kind) {
-	if (kind === "idea") return "An idea isn't started: make it a task first.";
-	if (typeof sendWhy !== "function") return "This board doesn't start agents.";
+	if (kind === "idea") return "Turn this idea into a task before starting an agent.";
+	if (typeof sendWhy !== "function") return "Agent runs are disabled on this board.";
 	return sendWhy({ id: -1, project: pv.slug, owner: "agent", status: "todo", kind });
 }
 // Nothing but what the keys do, so the whole line is a key hint (class key-hint: it hides with the others).
 function pjComposeHint() {
 	const why = pjRunWhy();
-	return `<kbd class="pj-k">Enter</kbd> files it · ${why ? `<kbd class="pj-k">Ctrl Enter</kbd> files it, no agent: ${esc(why)}` : `<kbd class="pj-k">Ctrl Enter</kbd> files it and starts an agent`}`;
+	return `<kbd class="pj-k">Enter</kbd> adds the item · ${why ? `<kbd class="pj-k">Ctrl Enter</kbd> adds it without starting an agent. ${esc(why)}` : `<kbd class="pj-k">Ctrl Enter</kbd> adds it and starts an agent`}`;
 }
 function pjComposer() {
 	return `<form class="pj-compose" id="pj-compose" autocomplete="off">
-		<textarea id="pj-new" rows="1" maxlength="4000" placeholder="Write what needs doing…" aria-label="Write what needs doing"></textarea>
+		<textarea id="pj-new" rows="1" maxlength="4000" placeholder="What needs to be done?" aria-label="What needs to be done?"></textarea>
 		<div class="pj-compose-bar">
 			<div class="pj-kinds" role="radiogroup" aria-label="Kind">${PJ_KINDS.map(([k, l]) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${pv.kind === k}">${kindGlyph(k)}${l}</button>`).join("")}</div>
 			<span class="pj-hint key-hint" id="pj-hint">${pjComposeHint()}</span>
-			<button type="button" class="ghost sm" id="pj-full" title="The full form: details, pictures, who acts, priority">More…</button>
-			<button type="submit" class="primary sm pj-send">File it</button>
+			<button type="button" class="ghost sm" id="pj-full" title="Add details, attach images, assign someone or set a priority">More…</button>
+			<button type="submit" class="primary sm pj-send">Add</button>
 		</div></form>`;
 }
 
@@ -196,7 +196,7 @@ function pjRunState(i) {
 function pjRunBtn(i) {
 	if (typeof canSend !== "function" || !runs.info?.on || runActive(i.id)) return "";
 	if (!canSend(i)) return "";
-	return `<button type="button" class="ghost sm pj-run" data-run="${i.id}" title="Start Claude Code on it in ${esc(runFolder(i))}">${glyph("play")}Run</button>`;
+	return `<button type="button" class="ghost sm pj-run" data-run="${i.id}" title="Start an agent in ${esc(runFolder(i))}">${glyph("play")}Run</button>`;
 }
 const pjMeta = (i, extra = []) => [rowMeta(i, { project: false }), ...extra].filter(Boolean).join(" · ");
 
@@ -270,15 +270,15 @@ function pjWork() {
 	pjLoadWaits(waiting);
 	const out = [];
 	if (g) out.push({ key: "goal", html: `<div class="pj-filter" data-key="goal">${glyph("goal")}Only <b>${esc(g.title)}</b><a class="ghost sm" href="${pjHref()}">Show all the work</a></div>` });
-	if (mine) out.push({ key: "mine", html: `<a class="pj-mine" data-key="mine" href="#inbox/${encodeURIComponent(pv.slug)}">${mine === 1 ? "One ask of yours waits" : `${mine} asks of yours wait`} in the Inbox →</a>` });
+	if (mine) out.push({ key: "mine", html: `<a class="pj-mine" data-key="mine" href="#inbox/${encodeURIComponent(pv.slug)}">${mine === 1 ? "1 item needs your attention" : `${mine} items need your attention`} in the Inbox →</a>` });
 	if (doing.length) {
 		out.push(pjSection("doing", "In progress", doing.length));
 		out.push({ key: "l-doing", html: `<div class="pj-list" role="listbox" aria-label="In progress" data-key="l-doing" data-list="doing"></div>`, items: doing, kind: "doing" });
 	}
-	out.push(pjSection("next", "Next up", next.length, next.length > 1 ? `<span class="pj-sub">in this order · drag to change it</span>` : ""));
+	out.push(pjSection("next", "Next up", next.length, next.length > 1 ? `<span class="pj-sub">Drag to reorder</span>` : ""));
 	out.push(next.length
 		? { key: "l-next", html: `<div class="pj-list" role="listbox" aria-label="Next up" data-key="l-next" data-list="next"></div>`, items: next, kind: "next" }
-		: { key: "e-next", html: `<div data-key="e-next">${emptyState(g ? "Nothing next for this goal" : "Nothing next", "Write the next piece of work in the box above: Enter files it for an agent.")}</div>` });
+		: { key: "e-next", html: `<div data-key="e-next">${emptyState(g ? "No tasks queued for this goal" : "No tasks queued", "Add a task above to get started.")}</div>` });
 	if (waiting.length) {
 		out.push(pjSection("waiting", "Waiting", waiting.length));
 		out.push({ key: "l-waiting", html: `<div class="pj-list" role="listbox" aria-label="Waiting" data-key="l-waiting" data-list="waiting"></div>`, items: waiting, kind: "waiting" });
@@ -331,7 +331,7 @@ function pjPages() {
 		<section class="pj-col"><div class="pj-h"><h2>Pages</h2>${reportTools(reports)}</div>
 			<div class="pj-plain">${reportsHtml || `<p class="pj-none">${NO_REPORTS}</p>`}</div></section>
 		<section class="pj-col"><div class="pj-h"><h2>Links</h2>${linkTools()}</div>
-			<div class="pj-plain">${linkListHtml() || `<p class="pj-none">No links for this project yet: + adds one (for this project or every project).</p>`}</div>
+			<div class="pj-plain">${linkListHtml() || `<p class="pj-none">Use + to add a link for this project or all projects.</p>`}</div>
 			${sources.length ? `<div class="pj-h"><h2>Data sources</h2><span class="pj-n">${sources.length}</span></div><div class="pj-plain">${sources.map(sourceRow).join("")}</div>` : ""}</section></div>`;
 }
 
@@ -347,7 +347,7 @@ async function loadProjectDone() {
 }
 function pjDone() {
 	if (pv.doneFor !== pv.slug || !pv.done) return `<p class="pj-none">Loading…</p>`;
-	if (!pv.done.length) return emptyState("Nothing done yet", "What agents finish here shows in this list, with what they did.");
+	if (!pv.done.length) return emptyState("No completed work yet", "When agents finish a task, you’ll see a summary here.");
 	const shown = pv.done.slice(0, pv.doneShown);
 	const rows = shown.map((d) => row(d, {
 		meta: d.outcome ? esc(d.outcome) : `<span class="pj-faint">no note</span>`, right: `${picThumb(d.pics)}<span class="pj-when">${pjAge(d.done_at)}</span>`,
@@ -417,11 +417,11 @@ async function pjFile(run) {
 		ta.value = "";
 		pjFit(ta);
 		if (run && !why) {
-			try { await sendItem(id); toast("Filed, and an agent is on it"); }
-			catch (e) { toast(`Filed, but the agent didn't start: ${e.message}`); await loadItems(); }
+			try { await sendItem(id); toast("Item added. Agent started."); }
+			catch (e) { toast(`Item added. The agent couldn’t start. ${e.message}`); await loadItems(); }
 		} else {
 			await loadItems();
-			toast(run && why ? `Filed. ${why}` : kind === "idea" ? "Filed under Ideas" : "Filed under Next up");
+			toast(run && why ? `Item added. ${why}` : kind === "idea" ? "Added to Ideas" : "Added to Next up");
 		}
 		pv.sel = id;
 		projectDraw();
@@ -514,14 +514,14 @@ projectView.addEventListener("click", async (e) => {
 	const run = t.closest("[data-run]");
 	if (run) {
 		run.disabled = true;
-		try { await sendItem(run.dataset.run); toast("The agent is on it"); }
+		try { await sendItem(run.dataset.run); toast("Agent started"); }
 		catch (err) { run.disabled = false; toast(err.message); }
 		return;
 	}
 	const task = t.closest("[data-task]");
 	if (task) {
 		task.disabled = true;
-		try { await act.update(task.dataset.task, { kind: "task" }); toast("Now a task, under Next up"); }
+		try { await act.update(task.dataset.task, { kind: "task" }); toast("Converted to a task and added to Next up"); }
 		catch (err) { task.disabled = false; toast(err.message); }
 		return;
 	}

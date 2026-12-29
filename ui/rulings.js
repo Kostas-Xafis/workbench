@@ -73,14 +73,14 @@ function renderRulings(el = rulingsView, st = rv) {
 			<div class="ruling-btns"><button class="primary sm" type="submit">Save</button><button class="ghost sm" type="button" data-cancel>Cancel</button></div>
 			<p class="error" data-err></p></form></div>`;
 		const from = r.item_ref ? `<button type="button" class="ruling-ref" data-open-item="${esc(r.item_ref)}" title="${esc(r.question)}">wb-${esc(r.item_ref)}</button>` : "";
-		const meta = [from, esc(day(r.created_at)), r.drafted ? `<span class="ruling-draft" title="Drafted from the question and its answer. The next agent that picks the item up rewrites it as one clear line; you can too.">draft</span>` : "", r.retired_at ? `retired ${esc(day(r.retired_at))}` : ""].filter(Boolean).join(" · ");
+		const meta = [from, esc(day(r.created_at)), r.drafted ? `<span class="ruling-draft" title="Based on your answer. You or the next agent can edit this draft.">draft</span>` : "", r.retired_at ? `retired ${esc(day(r.retired_at))}` : ""].filter(Boolean).join(" · ");
 		return `<div class="ruling-row${st.focus === r.id ? " focus" : ""}" data-ruling="${r.id}">
 			<div class="ruling-main"><div class="ruling-text">${esc(r.text)}</div>
 			${r.question && !r.drafted ? `<div class="ruling-q">${esc(r.question)}</div>` : ""}
 			<small>${meta}</small></div>
 			<div class="ruling-btns">${r.retired_at
 				? `<button class="ghost sm" type="button" data-unretire="${r.id}">Bring back</button>`
-				: `<button class="ghost sm" type="button" data-edit-ruling="${r.id}">Edit</button><button class="ghost sm" type="button" data-retire="${r.id}" title="It no longer holds: agents stop reading it">Retire</button>`}</div></div>`;
+				: `<button class="ghost sm" type="button" data-edit-ruling="${r.id}">Edit</button><button class="ghost sm" type="button" data-retire="${r.id}" title="Stop showing this ruling to agents">Retire</button>`}</div></div>`;
 	};
 	const groups = slugs.map((s) => `${st.slug ? "" : `<div class="v-group ruling-group">${esc(projectName(s))}</div>`}${shown.filter((r) => r.project === s).map(row).join("")}`).join("");
 	const addSlug = st.slug || state.project || state.projects[0]?.slug || "";
@@ -91,13 +91,13 @@ function renderRulings(el = rulingsView, st = rv) {
 			<button class="primary sm" type="submit">Add</button><button class="ghost sm" type="button" data-cancel>Cancel</button></div><p class="error" data-err></p></form>`
 		: `<button class="ghost sm" type="button" id="ruling-add-open">Add a ruling</button>`;
 	const empty = st.q ? `Nothing matches “${esc(st.q)}”.` : st.retired ? "No retired rulings." :
-		"None yet. When you answer a decision, its answer becomes a ruling: a standing answer agents read before they start, and before they ask you anything.";
+		"No rulings yet. Workbench saves your decisions here so agents can check what you’ve already decided before asking again.";
 	paint(el, `<div class="rulings-wrap${st.embedded ? " embedded" : ""}">
-		${st.embedded ? "" : `<div class="vault-head"><h2>Rulings</h2><small>${st.retired ? "Retired: no longer hold" : "What you already decided. Agents read these before they ask you again"}</small></div>`}
+		${st.embedded ? "" : `<div class="vault-head"><h2>Rulings</h2><small>${st.retired ? "These rulings no longer apply" : "Agents check these decisions before asking you again"}</small></div>`}
 		<div class="rulings-bar">
 			<input type="search" id="ruling-q" placeholder="Search rulings" value="${esc(st.q)}" aria-label="Search rulings">
 			${st.embedded ? "" : `<select id="ruling-project" aria-label="Project">${projectOpts}</select>`}
-			<button class="ghost sm" type="button" id="ruling-retired" aria-pressed="${st.retired}">${st.retired ? "Live ones" : `Retired${retiredN ? ` (${retiredN})` : ""}`}</button>
+			<button class="ghost sm" type="button" id="ruling-retired" aria-pressed="${st.retired}">${st.retired ? "Show active" : `Retired${retiredN ? ` (${retiredN})` : ""}`}</button>
 		</div>
 		<div class="ruling-addbox">${add}</div>
 		${groups || `<p class="ruling-none">${empty}</p>`}
@@ -142,13 +142,13 @@ function wireRulings(el, st) {
 			const id = Number(ret.dataset.retire ?? ret.dataset.unretire);
 			try {
 				await saveRuling(id, { retired: !!ret.dataset.retire });
-				toast(ret.dataset.retire ? "Retired. It's under Retired if you need it back." : "Back in use.");
+				toast(ret.dataset.retire ? "Ruling retired. You can restore it from Retired." : "Ruling restored.");
 			} catch (err) { toast(err.message); }
 			return loadRulings();
 		}
 		const it = t.closest("[data-open-item]");
 		if (it) {
-			try { await openItemById(it.dataset.openItem); } catch { toast(`wb-${it.dataset.openItem} isn't on the board any more (closed items are tidied away).`); }
+			try { await openItemById(it.dataset.openItem); } catch { toast(`wb-${it.dataset.openItem} is no longer on the board. Older closed items may have been removed.`); }
 		}
 	});
 	el.addEventListener("submit", async (e) => {

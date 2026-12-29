@@ -147,7 +147,7 @@ function cuCover(s) {
 	const wall = cu.slides.filter((x) => x.type === "work").map((x) => x.item);
 	const n = s.done.length, projects = s.by.size;
 	return `<div class="cu-cover">
-		<div class="cu-cover-t"><h2>${n} thing${n === 1 ? "" : "s"} finished</h2>
+		<div class="cu-cover-t"><h2>${n} item${n === 1 ? "" : "s"} completed</h2>
 			<p>since ${esc(when(cu.data.since))}${projects > 1 ? `, across ${projects} projects` : ` on ${esc(projectName(s.done[0].project))}`}</p>
 			<div class="cu-acts"><button type="button" class="primary" data-cu="next">Show me</button><button type="button" class="ghost" data-cu="skip">Mark all as seen</button></div></div>
 		${wall.length ? `<div class="cu-wall">${wall.slice(0, CU_WALL).map((d) => `<button type="button" data-cu-to="${cu.slides.findIndex((x) => x.item?.id === d.id)}" title="${esc(d.title)}"><img src="${cuImg(d.pics[0])}" alt=""><span>${cuLogo(d.project)}<span>${esc(d.title)}</span></span></button>`).join("")}</div>` : ""}
@@ -177,13 +177,13 @@ function cuRest(s) {
 function cuEnd() {
 	const more = catchDone().filter((d) => d.done_at > cu.until).length;
 	const n = (tab) => ibAll().filter((i) => ibTabOf(i) === tab).length;
-	const go = [["answer", n("answer"), "to decide"], ["errands", n("errands"), "to do"], ["look", n("look"), "to look at"]].filter(([, k]) => k);
+	const go = [["answer", n("answer"), "to decide"], ["errands", n("errands"), "to do"], ["look", n("look"), "to review"]].filter(([, k]) => k);
 	return `<div class="cu-end"><div class="ib-calm">${glyph("check")}</div>
 		<h2>You're caught up</h2>
-		<p>${more ? `${more} more finished while you were reading.` : go.length ? "What waits on you:" : "Nothing waits on you either."}</p>
+		<p>${more ? `Agents completed ${more} more item${more === 1 ? "" : "s"} while you were reading.` : go.length ? "Here’s what still needs your attention." : "Your Inbox is clear too."}</p>
 		<div class="cu-acts">${more ? '<button type="button" class="primary" data-cu="again">Show me</button>' : ""}
 			${go.map(([tab, k, what], x) => `<button type="button" class="${x || more ? "ghost" : "primary"}" data-cu-tab="${tab}">${k} ${what}</button>`).join("")}
-			${go.length ? "" : '<button type="button" class="primary" data-cu="leave">To the Inbox</button>'}</div></div>`;
+			${go.length ? "" : '<button type="button" class="primary" data-cu="leave">Back to Inbox</button>'}</div></div>`;
 }
 const CU_DRAW = { cover: cuCover, work: cuWork, rest: cuRest, end: cuEnd };
 
@@ -192,13 +192,13 @@ function cuRender(moved = false) {
 	if (cu.digest) return cuDigest();
 	if (cu.error && !cu.slides?.length) return paint(catchEl, '<div class="cu-end" role="alert">Couldn’t refresh finished work. <button data-cu="retry">Retry</button><button data-cu="leave">Inbox</button></div>');
 	if (!cu.slides) return paint(catchEl, `<div class="cu-end"><p>Loading…</p></div>`);
-	if (!cu.slides.length) return paint(catchEl, `<div class="cu-end"><div class="ib-calm">${glyph("check")}</div>${emptyState("Nothing new", `No agent finished anything since ${when(cu.data.since)}.`, '<button type="button" class="ghost" data-cu="leave">To the Inbox</button>')}</div>`);
+	if (!cu.slides.length) return paint(catchEl, `<div class="cu-end"><div class="ib-calm">${glyph("check")}</div>${emptyState("Nothing new", `No new work completed since ${when(cu.data.since)}.`, '<button type="button" class="ghost" data-cu="leave">Back to Inbox</button>')}</div>`);
 	const s = cuSlide(), last = cu.slides.length - 1;
 	// Not while you're writing: drawing again would take the words with it.
 	if (cu.writing && !moved && $(".cu-write", catchEl)) return;
 	const typed = $(".cu-write textarea", catchEl)?.value;
-	paint(catchEl, `<div class="cu-top">${catchUpdates().length ? `<a href="#catchup/updates">${catchUpdates().length} updates</a>` : ""}<div class="cu-bar" role="progressbar" aria-label="How far" aria-valuemin="0" aria-valuemax="${last}" aria-valuenow="${cu.at}">${cu.slides.map((_, n) => `<i class="${n <= cu.at ? "on" : ""}"></i>`).join("")}</div>
-			<button type="button" class="icon-btn" data-cu="leave" title="Leave (Esc): it opens here again" aria-label="Leave"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button></div>
+	paint(catchEl, `<div class="cu-top">${catchUpdates().length ? `<a href="#catchup/updates">${catchUpdates().length} updates</a>` : ""}<div class="cu-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="${last}" aria-valuenow="${cu.at}">${cu.slides.map((_, n) => `<i class="${n <= cu.at ? "on" : ""}"></i>`).join("")}</div>
+			<button type="button" class="icon-btn" data-cu="leave" title="Close and save your place (Esc)" aria-label="Leave"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg></button></div>
 		<div class="cu-slide">${CU_DRAW[s.type](s)}</div>
 		${s.type === "cover" || s.type === "end" ? "" : `<div class="cu-foot"><button type="button" class="ghost" data-cu="prev"${cu.at ? "" : " disabled"} aria-label="Back">${cuIcon(CU_ARROW.prev)}</button><span>${cu.at + (cu.slides[0].type === "cover" ? 0 : 1)} of ${last - (cu.slides[0].type === "cover" ? 1 : 0)}</span><button type="button" class="primary" data-cu="next">Next ${cuIcon(CU_ARROW.next)}</button></div>`}`);
 	if (moved) {
@@ -245,7 +245,7 @@ catchEl.addEventListener("submit", async (e) => {
 	try {
 		await act.note(i.id, text);
 		await act.update(i.id, { status: "todo" });
-		toast("Back on the agent's to-do, with your words");
+		toast("Sent your feedback to the agent and reopened the task.");
 		cu.writing = false;
 		cuGo(cu.at + 1);
 	} catch (err) {
@@ -304,4 +304,4 @@ hooks.readerClosed.push(() => { if (cuOn() && cu.digest) inboxLoad().then(() => 
 hooks.start.push(() => catchLoad());
 hooks.refresh.push(() => { if (ibOn() || cuOn()) catchLoad(); });
 onScope(() => { if (cuOn()) cuStart(); });
-hooks.shortcuts.push([[["→"], ["←"]], "In Catch up: the next or previous piece of work (↑ ↓ its pictures, O ask for changes, R open it)"]);
+hooks.shortcuts.push([[["→"], ["←"]], "Move between updates in Catch up. Use ↑ and ↓ for images, O to request changes and R to open the item."]);

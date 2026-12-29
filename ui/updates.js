@@ -71,7 +71,7 @@ function renderUpd() {
 		title = "Show the update";
 	} else if (o && !o.skipped && !o.later) {
 		html = `Update available: ${esc(o.version)}`;
-		title = "See what's new, and update";
+		title = "View changes and update";
 	} else if (m && localGet("update.mismatch") !== `${m.server}|${m.app}`) {
 		html = m.older ? "Board server is older than the app" : "App is older than the board server";
 		title = `App ${m.app}, board server ${m.server}: what to do`;
@@ -98,7 +98,7 @@ function updProgress() {
 	if (!a?.busy) return "";
 	const pct = a.busy === "download" && a.total ? Math.min(100, Math.round((a.done / a.total) * 100)) : null;
 	const label = a.busy === "download" ? `Downloading… ${a.total ? `${fmtBytes(a.done)} of ${fmtBytes(a.total)}` : fmtBytes(Math.max(a.done, 1))}`
-		: a.busy === "install" ? (a.kind === "deb" ? "Installing… the system asks for your password in its own window." : "Installing…")
+		: a.busy === "install" ? (a.kind === "deb" ? "Installing… Enter your password when prompted by your system." : "Installing…")
 		: "Restarting the app…";
 	const fill = pct == null ? "<i></i>" : `<i style="transform:scaleX(${pct / 100})"></i>`;
 	return `<div class="upd-bar${pct == null ? " wait" : ""}" role="progressbar" aria-label="${esc(label)}"${pct != null ? ` aria-valuenow="${pct}"` : ""}>${fill}</div><small class="upd-sub">${esc(label)}</small>`;
@@ -108,21 +108,21 @@ function updHowServer() {
 	const s = upd.srv;
 	if (!s) return "";
 	if (s.how === "source")
-		return `<p>This board runs from source${s.folder ? ` in <code>${esc(s.folder)}</code>` : ""}. Pull the new version, then restart it:</p>
+		return `<p>This board runs from source${s.folder ? ` in <code>${esc(s.folder)}</code>` : ""}. Pull the latest changes and restart the server.</p>
 			${cmdRow(`git -C ${s.folder ? shellArg(s.folder) : "."} pull`)}${s.service ? cmdRow("systemctl --user restart workbench") : `<p>Then stop the board and start it again (<code>wb serve</code>).</p>`}`;
 	if (s.how === "binary")
 		return `<p>Download the new <b>workbench-server</b> from the release page, put it in place of <code>${esc(s.exe || "this one")}</code>, and start it again.</p>`;
-	return "<p>This board runs inside the Workbench app: open the app, and it offers the update itself.</p>";
+	return "<p>Open the Workbench app to update both the app and its server.</p>";
 }
 const shellArg = (p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 function updHow(o) {
 	const a = upd.app, port = upd.info?.port;
 	const attached = upd.info?.server === "attached"
-		? `<p class="upd-sub">The board server on port ${port} runs outside the app and keeps running: it's updated on its own (Settings → About → Updates).</p>` : "";
+		? `<p class="upd-sub">The board server on port ${port} will keep running. Update it separately in Settings → About → Updates.</p>` : "";
 	if (o.from === "app" && o.install === "app") {
 		const what = a.kind === "deb"
-			? "Update now downloads it, asks for your password to install the package, and restarts the app"
-			: "Update now downloads it, replaces this AppImage, and restarts the app";
+			? "Workbench will download the package, ask for your password to install it and restart the app"
+			: "Workbench will download the update, replace this AppImage and restart the app";
 		return `<p>${what}${upd.info?.server === "owned" ? " and its board" : ""}.</p>${attached}`;
 	}
 	if (o.from === "app" && a.kind === "deb") {
@@ -131,7 +131,7 @@ function updHow(o) {
 			${cmdRow(`sudo apt install ~/Downloads/${file}`)}<p class="upd-sub">Then quit Workbench from its tray menu and open it again.</p>${attached}`;
 	}
 	if (o.from === "app")
-		return `<p>This copy of the app was built from source, so it can't update itself. Pull and build it again:</p>${cmdRow("git pull && bun run app:build")}${attached}`;
+		return `<p>This copy of the app was built from source, so it can't update itself. Run these commands to pull the changes and rebuild the app.</p>${cmdRow("git pull && bun run app:build")}${attached}`;
 	if (app) return `<p>Download the new app from the release page${o.page ? "" : " on GitHub"}, and open it in place of this one.</p>`;
 	return updHowServer();
 }
@@ -143,10 +143,10 @@ function renderUpdDlg() {
 		b = `<div class="upd-head"><b id="upd-title">${m.older ? "The board server is older than the app" : "The app is older than the board server"}</b>
 			<small>App ${esc(m.app)} · board server ${esc(m.server)} on port ${esc(upd.info.port)}, started outside the app</small></div>
 			<div class="upd-how">${m.older
-				? `<p>The app is up to date, but the board it shows runs on its own${upd.srv.service ? " (the workbench service)" : ""}, so it stays at ${esc(m.server)} until it's updated too. Until then the board may miss what's new.</p>${updHowServer()}`
-				: `<p>The board server was updated and the app not yet. The board works; the app's own parts (tray, notifications, updates) are from ${esc(m.app)}.</p>
+				? `<p>The app is up to date. The board server${upd.srv.service ? " (the workbench service)" : ""} still runs ${esc(m.server)}. Update it separately to use the latest features.</p>${updHowServer()}`
+				: `<p>The board server is up to date. The tray, notifications and updates still use app version ${esc(m.app)}.</p>
 					${o ? "" : `<p>Check for a new app in Settings → About → Updates.</p>`}`}</div>`;
-		act = `<button type="button" class="ghost" data-upd="mismatch-hide" title="Don't show this in the board bar for these two versions">Not now</button><span class="spacer"></span>
+		act = `<button type="button" class="ghost" data-upd="mismatch-hide" title="Hide this warning until either version changes">Not now</button><span class="spacer"></span>
 			${!m.older && o ? `<button type="button" class="primary" data-upd="to-offer">See the app update</button>` : `<button type="button" class="primary" data-upd="close">Close</button>`}`;
 	} else if (!o && !busy) {
 		b = `<div class="upd-head"><b id="upd-title">You have the newest version</b><small>Workbench ${esc(upd.app?.version ?? upd.srv?.version ?? "")}</small></div>`;
@@ -180,7 +180,7 @@ function renderUpdNote() {
 	if (!j || upd.noteClosed) { el.hidden = true; return; }
 	paint(el, `<div class="row"><b>Updated to ${esc(j.to)}</b><small class="upd-sub">from ${esc(j.from)}</small><span class="spacer"></span>
 		<button type="button" class="icon-btn" data-upd="note-close" aria-label="Close">${svg16('<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>')}</button></div>
-		${j.notes?.trim() ? `<div class="body-view upd-notes">${md(j.notes)}</div>` : `<p class="upd-sub" style="margin:0">${j.page ? "Its release page says what's new." : "No release notes came with it."}</p>`}
+		${j.notes?.trim() ? `<div class="body-view upd-notes">${md(j.notes)}</div>` : `<p class="upd-sub" style="margin:0">${j.page ? "See the release page for details." : "No release notes available."}</p>`}
 		<div class="row"><span class="spacer"></span>${j.page ? `<a class="ghost sm" href="${esc(j.page)}" target="_blank" rel="noreferrer">Release page ↗</a>` : ""}<button type="button" class="primary" data-upd="note-close">OK</button></div>`);
 	el.hidden = false;
 }
@@ -197,7 +197,7 @@ async function updAct(what, btn) {
 			if (o.from === "app") upd.app = await appCall("update_later", { version: v });
 			else localSet("update.later", JSON.stringify({ version: v, until: Date.now() + 864e5 }));
 			updDlg.close();
-			toast("Hidden for a day. Settings → About → Updates still has it.");
+			toast("Update hidden for a day. You can still find it in Settings → About → Updates.");
 		} else if (what === "skip" || what === "unskip") {
 			const version = what === "skip" ? (v ?? btn.dataset.version) : null;
 			if (updFromApp()) upd.app = await appCall("update_skip", { version });
@@ -256,15 +256,15 @@ function updStatusText() {
 	return `${at ? `Checked ${when(at)}` : "Not checked yet"}${res ? ` · ${res}` : ""}`;
 }
 const UPD_KIND = {
-	appimage: "An AppImage: Update now replaces it in place.",
-	deb: "Installed from a .deb package: Update now asks for your password to install the new one.",
-	rpm: "Installed from an .rpm package: updates are installed by hand.",
-	other: "Built from source: it doesn't update itself; pull and build it again.",
+	appimage: "Updating replaces the current AppImage.",
+	deb: "You’ll need your password to install the new .deb package.",
+	rpm: "Install new .rpm packages manually.",
+	other: "Built from source. Pull the latest changes and rebuild to update.",
 };
 function updServerText() {
 	const s = upd.srv;
 	if (!s) return "";
-	if (s.how === "app" || upd.info?.server === "owned") return "Started by the app from inside it, so it updates with the app.";
+	if (s.how === "app" || upd.info?.server === "owned") return "The server updates with the app.";
 	const where = s.how === "source" ? `Runs from source in ${s.folder}${s.service ? ", as the workbench service" : ""}` : `The standalone server, ${s.exe}`;
 	return `${where}${app ? ", outside the app" : ""}.`;
 }
@@ -286,18 +286,18 @@ function setUpdRender() {
 		const server = s ? [optRow({ label: `Board server ${esc(s.version)}`, hint: esc(updServerText()) + (m ? ` <b>${m.older ? "It's older than the app." : "It's newer than the app."}</b>` : ""),
 			control: m ? `<button type="button" class="ghost sm" data-upd="open" data-view="server">${m.older ? "How to update it" : "What this means"}</button>` : "" })] : [];
 		return `<p class="set-intro">The Workbench app checks for new releases on GitHub and installs one only when you say so.</p>
-			${optGroup("This app", rows)}${server.length ? optGroup("The board it shows", server) : ""}`;
+			${optGroup("This app", rows)}${server.length ? optGroup("Board server", server) : ""}`;
 	}
 	if (!s) return `<div class="set-empty">Loading…</div>`;
 	const rows = [
 		optRow({ label: `Workbench ${esc(s.version)}`, hint: esc(updServerText()), control: checkBtn() }),
 		status,
-		optRow({ label: "Check for new releases once a day", hint: "Asks GitHub for the newest release's version and notes. Off, the board never goes online by itself; Check now still works.",
+		optRow({ label: "Check for new releases once a day", hint: "Get the latest version and release notes from GitHub. If you turn this off, use Check now to check manually.",
 			bind: { setting: "updates.check" }, control: ctlToggle({ setting: "updates.check" }, { label: "Check for new releases once a day", disabled: !canChangeBoard() }) }),
 		s.skipped ? optRow({ label: "Skipped release", hint: `${esc(s.skipped)} isn't offered in the board bar. A newer one will be.`, bind: { setting: "updates.skip" },
 			control: `<button type="button" class="ghost sm" data-upd="unskip">Stop skipping</button>` }) : "",
 	].filter(Boolean);
-	return `<p class="set-intro">New releases of the Workbench, and how to move to one. ${app ? "" : "In the desktop app, the app checks and updates itself."}</p>
+	return `<p class="set-intro">Check for new versions of Workbench and see how to install them. ${app ? "" : "In the desktop app, the app checks and updates itself."}</p>
 		${optGroup("This board", rows)}${optGroup("How to update", [`<div class="so-wide upd-how">${updHowServer()}</div>`])}`;
 }
 async function setUpdLoad() { await updLoad(); }

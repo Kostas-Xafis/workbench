@@ -209,11 +209,11 @@ describe("Move to Claude Desktop", () => {
 		expect(m.tail).toContain("→ Bash: git status");
 		expect(runLine(m)).toContain("moved to Claude Desktop");
 		const i = getItem(db, t)!;
-		expect(i.notes.at(-1)!.text).toMatch(new RegExp(`^Agent run #${run.id} moved to Claude Desktop after .*: it carries on there$`));
+		expect(i.notes.at(-1)!.text).toMatch(new RegExp(`^Agent run #${run.id} moved to Claude Desktop after .*[.] Continue the session there[.]$`));
 		// It carries on in Desktop: still doing, and no Run again.
 		expect(i.status).toBe("doing");
 		expect(restartable(db, i)).toBe(false);
-		expect(itemRefusal(db, i)).toContain("being worked on already");
+		expect(itemRefusal(db, i)).toContain("already in progress");
 		// Once it's over, there's nothing to move.
 		await expect(moveRun(db, run.id)).rejects.toThrow("has ended");
 	});

@@ -95,7 +95,7 @@ export function autopilotPick(db: Db, project: string): { item?: Item; why: stri
 		if (!why) return { item: i, why: "" };
 		first ||= why;
 	}
-	return { why: first && !/^an agent is on/.test(first) ? cap(first) : "Nothing in Next up an agent can run" };
+	return { why: first && !/^an agent is on/.test(first) ? cap(first) : "No tasks in Next up are ready to start" };
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -107,10 +107,10 @@ const projectRun = (db: Db, project: string) =>
 
 /** Why the project's autopilot starts nothing now, without the day's usage (which reads transcripts), or ''. */
 function holdOf(db: Db, project: string, now: Date): { why: string; run?: { id: number; ref: string } } {
-	if (!getSetting<boolean>(db, "agents.on")) return { why: "Paused: the board doesn't start agents (Settings → Agents)" };
+	if (!getSetting<boolean>(db, "agents.on")) return { why: "Autopilot paused. Turn on agent runs in Settings → Agents." };
 	if (!inHours(db, now)) {
 		const h = autopilotHours(db)!;
-		return { why: `Waits for its hours: ${h.from}–${h.to}` };
+		return { why: `Autopilot runs from ${h.from} to ${h.to}` };
 	}
 	const held = trackerHold(db, project);
 	if (held) return { why: `Paused: ${held}` };

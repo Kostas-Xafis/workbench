@@ -38,12 +38,12 @@ describe("agent limits per person", () => {
 		setAgentLimits(db, maria, { perDay: 2 });
 		run(db, maria);
 		run(db, maria);
-		expect((await startRefusal(db, as(maria)))?.why).toContain("Maria's agents started today, the most per day");
+		expect((await startRefusal(db, as(maria)))?.why).toContain("2 of Maria's agents started today. Daily run limit reached");
 		expect(await startRefusal(db, as(ana))).toBeUndefined();
 		expect(await startRefusal(db, as(OWNER_ID))).toBeUndefined();
 		// The owner's own count is theirs too: five of theirs stop them, not Maria.
 		for (let n = 0; n < 5; n++) run(db, OWNER_ID);
-		expect((await startRefusal(db, as(OWNER_ID)))?.why).toContain("the most per day (Settings → Agents)");
+		expect((await startRefusal(db, as(OWNER_ID)))?.why).toContain("Daily run limit reached (Settings → Agents)");
 		expect(await startRefusal(db, as(ana))).toBeUndefined();
 	});
 
@@ -51,7 +51,7 @@ describe("agent limits per person", () => {
 		const { db, maria, ana } = board();
 		setAgentLimits(db, maria, { atOnce: 1 });
 		run(db, maria, false);
-		expect((await startRefusal(db, as(maria)))?.why).toContain("the most at once (Settings → People → Agent limits)");
+		expect((await startRefusal(db, as(maria)))?.why).toContain("Concurrent run limit reached (Settings → People → Agent limits)");
 		expect(await startRefusal(db, as(ana))).toBeUndefined();
 	});
 

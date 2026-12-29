@@ -115,7 +115,7 @@ const emptyState = (title, text = "", action = "") =>
 
 // Stale work (stale.ts): an agent's item in progress with no sign of life for a day, or waiting a week or more.
 const STALE_TIP = {
-	stalled: "In progress with no sign of life for a day: no note, and no call to the board about it",
+	stalled: "No notes or agent activity in the past day",
 	waiting: "Waiting for a week or more",
 };
 const staleDays = (s) => Math.max(0, Math.floor((Date.now() - parseTime(s.since)) / 86400e3));
@@ -123,7 +123,7 @@ const staleDays = (s) => Math.max(0, Math.floor((Date.now() - parseTime(s.since)
 const staleMark = (i) => (i.stale ? `<span class="k-stale" title="${esc(STALE_TIP[i.stale.why] ?? "")} (since ${esc(i.stale.since)})">${esc(i.stale.why)} ${staleDays(i.stale)} d</span>` : "");
 /** "deferred to Thu" while an open item is out of the Inbox until a day (Later); "" otherwise. */
 const deferredMark = (i) => (i.deferred_until && OPEN.includes(i.status) && parseTime(i.deferred_until) > Date.now()
-	? `<span title="Out of the Inbox until then">deferred to ${esc(day(i.deferred_until, { weekday: true, relative: true }))}</span>` : "");
+	? `<span title="Hidden from your Inbox until this date">deferred to ${esc(day(i.deferred_until, { weekday: true, relative: true }))}</span>` : "");
 /**
  * The meta line of an item's row: project · area · recommends: X · unblocks N · stalled N d · deferred to … · age.
  * `project: false` leaves the project out (a list of one project's items).
@@ -333,7 +333,7 @@ function picThumb(pics) {
 	const many = pics.length > 1;
 	return `<span class="k-thumb" data-view-group>${pics.map((p, n) => {
 		const link = `href="/api/images/${p.id}" data-view data-caption="${esc(p.caption)}"`;
-		return n ? `<a ${link} hidden></a>` : `<a ${link} title="${esc(p.caption || "Show the picture")}" aria-label="${many ? `Show its ${pics.length} pictures` : "Show its picture"}"><img src="/api/images/${p.id}" alt="" width="72" height="48" loading="lazy" decoding="async"></a>`;
+		return n ? `<a ${link} hidden></a>` : `<a ${link} title="${esc(p.caption || "Show the picture")}" aria-label="${many ? `Show ${pics.length} pictures` : "Show picture"}"><img src="/api/images/${p.id}" alt="" width="72" height="48" loading="lazy" decoding="async"></a>`;
 	}).join("")}${many ? `<b aria-hidden="true">${pics.length}</b>` : ""}</span>`;
 }
 

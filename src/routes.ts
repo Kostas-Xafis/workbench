@@ -1126,7 +1126,7 @@ export function boardRoutes(h: BoardHost) {
 				}
 			}),
 		},
-		// Back to the agent with your line {text} ("You decide, with your recommendation" when empty).
+		// Back to the agent with your line {text} ("Go with your recommendation" when empty).
 		"/api/items/:id/give-back": {
 			POST: jsonOnly(async (req, srv) => {
 				try {
@@ -1204,7 +1204,7 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					const { on } = await req.json();
 					if (on === true && from.where === "phone" && !getSetting<boolean>(db, "agents.phone"))
-						return json({ error: "Agents start only from this computer. Settings → Agents can allow a paired phone." }, 403);
+						return json({ error: "Starting agents from a phone is off. To allow it, open Settings → Agents on the computer running Workbench." }, 403);
 					const p = setAutopilot(db, req.params.slug, on);
 					// A free slot takes its first item now, rather than at the next look.
 					if (on) await runAutopilot(db).catch((e) => console.error(`autopilot: ${(e as Error).message}`));

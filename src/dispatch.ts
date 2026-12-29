@@ -707,7 +707,7 @@ export function itemRefusal(db: Db, i: Item, answering = false, taking = false, 
 		// Restart: an item whose last run failed or was stopped, or that sat "doing" for days, can get a fresh agent
 		// (the live-run check below still holds). Else it's work in progress, or it waits on something.
 		if ((i.status === "doing" || i.status === "waiting") && !restartable(db, i))
-			return i.status === "doing" ? `wb-${i.ref} is being worked on already (doing)` : `wb-${i.ref} waits on something (waiting)`;
+			return i.status === "doing" ? `wb-${i.ref} is already in progress` : `wb-${i.ref} is on hold`;
 	}
 	const busy = db.query("SELECT id, status FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number; status: string } | null;
 	if (busy?.status === "stopped") return `Waiting for confirmation that run #${busy.id} has stopped.`;
@@ -786,14 +786,14 @@ export function personLimits(db: Db, person: string): Limits {
 function countRefusal(db: Db, from: From, now = new Date()): Refusal | undefined {
 	const person = from.person ?? OWNER_ID;
 	const l = personLimits(db, person);
-	if (!l.on) return { why: "The board doesn't start agents: turn it on in Settings → Agents." };
-	if (from.where === "phone" && !l.phone) return { why: "Agents start only from this computer. Settings → Agents can allow a paired phone." };
+	if (!l.on) return { why: "Agent runs are off. Turn them on in Settings → Agents." };
+	if (from.where === "phone" && !l.phone) return { why: "Starting agents from a phone is off. To allow it, open Settings → Agents on the computer running Workbench." };
 	// Each person's own: the owner's runs (autopilot's too) and each member's are counted apart.
 	const n = runningOf(db, person);
-	const mine = person === OWNER_ID ? "" : `${whose(db, person)} `;
-	if (n >= l.atOnce) return { why: `${n} ${mine}agent${n === 1 ? " runs" : "s run"} already, the most at once (${where(person)}).`, limit: true };
+	const count = (n: number) => person === OWNER_ID ? `${n} agent${n === 1 ? "" : "s"}` : `${n} of ${whose(db, person)} agents`;
+	if (n >= l.atOnce) return { why: `${count(n)} ${n === 1 ? "is" : "are"} already running. Concurrent run limit reached (${where(person)}).`, limit: true };
 	const today = startedToday(db, now, person).length;
-	if (today >= l.perDay) return { why: `${today} ${mine}agent${today === 1 ? "" : "s"} started today, the most per day (${where(person)}).`, limit: true };
+	if (today >= l.perDay) return { why: `${count(today)} started today. Daily run limit reached (${where(person)}).`, limit: true };
 }
 
 /* ---------- Starting one ---------- */
@@ -1299,7 +1299,7 @@ export function continueRefusal(db: Db, r: Run): string | undefined {
 	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
 	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id})`;
 	if (!limits(db, providerOf(r)).continueCommand)
-		return "The board can't make a continue command from the command in Settings → Agents (it has more than one plain command in it): set the continue command there (agents.continue-command).";
+		return "Your launch command runs multiple commands. Set a separate continue command in Settings → Agents (agents.continue-command).";
 	return places.continueWhy(r.session, folderOf(db, i.project), r.computer, r.id) || undefined;
 }
 
@@ -1947,7 +1947,7 @@ function recordEnd(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, 
 	const said = l.isError ? oneLine(l.result, 300) : "";
 	const error =
 		status === "stopped" ? "" : code === null
-			? r.error || "It ended without an exit code: the computer restarted, or it was killed."
+			? r.error || "The run stopped without an exit code. The computer may have restarted or the process may have been interrupted."
 			: code !== 0 ? (said ? `${said} (exit ${code})` : `exit ${code}${l.lines.length ? `: ${oneLine(l.lines.at(-1)!, 200)}` : ""}`)
 				: l.isError ? said || "The agent ended with an error." : "";
 	save(db, r, l, true);
@@ -1964,8 +1964,8 @@ function recordEnd(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, 
 		db,
 		r.item_id,
 		`Agent run #${r.id} ${word} after ${took}${done.cost != null ? ` · ${apiValue(done.cost)}` : ""}${error ? ` · ${error}` : ""}${
-			done.refused ? ` · Its permissions refused ${done.refused} (Settings → Agents → The command)` : ""
-		}${moved && status === "stopped" ? ": it carries on there" : ""}${incomplete ? ". The item is unfinished. Automatic retries are paused." : ""}`,
+			done.refused ? ` · Permissions blocked ${done.refused} (Settings → Agents → Launch command)` : ""
+		}${moved && status === "stopped" ? ". Continue the session there." : ""}${incomplete ? ". The item is unfinished. Automatic retries are paused." : ""}`,
 		"workbench",
 	);
 	// An explanation: what it said is the item's from now on, where a phone shows it too. It worked on nothing, so the
@@ -1985,9 +1985,9 @@ const EXPLAIN_MAX = 12000;
 function unpark(db: Db, itemId: number, runId: number) {
 	const i = getItem(db, itemId);
 	if (!i) return;
-	const how = i.status === "doing" ? "doing" : i.status === "waiting" && !blockersOf(db, i.id).length ? "waiting on nothing" : "";
+	const how = i.status === "doing" ? "still in progress" : i.status === "waiting" && !blockersOf(db, i.id).length ? "on hold without a blocker" : "";
 	if (!how) return;
-	updateItem(db, i.id, { status: "todo" }, "workbench", `Run #${runId} left it ${how}, and nothing would bring it back: it's in to-do again.`);
+	updateItem(db, i.id, { status: "todo" }, "workbench", `Run #${runId} ended with this item ${how}. Workbench returned it to the queue.`);
 }
 
 /**

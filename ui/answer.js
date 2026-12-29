@@ -27,7 +27,7 @@ function askDue(i) {
 	if (!askOpen(i) || !i.decide_by || !askGoesAhead(i)) return null;
 	const at = parseTime(i.decide_by);
 	const what = askDefaultText(i);
-	return { at, soon: at - Date.now() < 86400e3, what, text: what ? `Goes ahead with ${what} ${when(at)}` : `Closes as seen ${when(at)}` };
+	return { at, soon: at - Date.now() < 86400e3, what, text: what ? `Defaults to “${what}” ${when(at)}` : `Marked as seen ${when(at)}` };
 }
 /** What the agent recommends, in words: its recommended options, else an option marked "(recommended)", else the default. */
 function askRecommends(i) {
@@ -81,7 +81,7 @@ const act = {
 	drop: (id) => act.update(id, { status: "dropped" }),
 	/** Out of the queue until "tomorrow", "in 3 days", "next week" or a date (YYYY-MM-DD); "none" brings it back. */
 	defer: (id, until) => settled(id, () => itemPost(id, "defer", { until })),
-	/** Back to the agent with your line (empty: "You decide, with your recommendation."). */
+	/** Back to the agent with your line (empty: "Go with your recommendation."). */
 	giveBack: (id, text = "") => settled(id, () => itemPost(id, "give-back", { text })),
 	/** A line in its history, from you. */
 	note: (id, text) => settled(id, () => itemPost(id, "notes", { text })),
@@ -92,6 +92,6 @@ const act = {
 let askReopened = null;
 /** Says a decision was answered, with Undo: picking an option is one click, so it must be just as easy to take back. */
 function toastAnswered(id, said) {
-	toast(said, { confirmed: true, action: "Undo", run: () => act.reopen(id).then(() => toast("Answer taken back: pick again")).catch((e) => toast(e.message)) });
+	toast(said, { confirmed: true, action: "Undo", run: () => act.reopen(id).then(() => toast("Answer withdrawn. Choose a new answer.")).catch((e) => toast(e.message)) });
 }
 /* ---------- end: Answering ---------- */

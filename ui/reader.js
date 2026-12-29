@@ -208,7 +208,7 @@ const rdMore = (i, r) => r.compose || r.propsAll ? [] : [!i.area && "area", !i.b
 const rdMoreEdit = (i, r) => rdMore(i, r).filter((k) => !MEMBER || (k !== "branch" && k !== "session"));
 const RD_PROPS = [
 	{ order: 10, html: (i, r) => r.compose ? "" : readerProp("Status", rdSelect("status", STATUSES.map((s) => [s, s]), i.status, "Status")) },
-	{ order: 20, html: (i) => readerProp("Who acts", rdSelect("owner", [["kostas", rdName()], ["agent", "Agent"]], i.owner, "Who acts")) },
+	{ order: 20, html: (i) => readerProp("Assigned to", rdSelect("owner", [["kostas", rdName()], ["agent", "Agent"]], i.owner, "Assigned to")) },
 	// Who a person's item waits on, on a board with more than one person (people.ts): the Inbox's queue lists them.
 	{ order: 25, html: (i) => {
 		const people = typeof ib === "object" ? ib.q?.people ?? [] : [];
@@ -217,7 +217,7 @@ const RD_PROPS = [
 		const now = i.for_person || "kostas";
 		// Someone no longer on the list (removed since): shown by the name the board gives.
 		if (!opts.some(([v]) => v === now)) opts.push([now, i.for_name || "Someone"]);
-		return readerProp("For", rdSelect("for_person", opts, now, "Who it waits on"));
+		return readerProp("For", rdSelect("for_person", opts, now, "Waiting for"));
 	} },
 	{ order: 30, html: (i) => readerProp("Kind", rdSelect("kind", KINDS.map((k) => [k, k]), i.kind, "Kind")) },
 	{ order: 40, html: (i) => readerProp("Priority", rdSelect("priority", RD_PRIORITY, i.priority, "Priority")) },
@@ -232,7 +232,7 @@ const RD_PROPS = [
 		// run, so with none recorded it shows the newest run's, greyed (dispatch.js runsOf), and that run's link.
 		const run = rdRun(i);
 		const href = i.session ? i.desktop || ((!i.session_provider || i.session_provider === "claude") && sessionHref(i.session)) : run?.desktop || "";
-		const more = run ? ` title="${esc(`From its run of ${ago(run.started_at)}`)}"` : "";
+		const more = run ? ` title="${esc(`From a run of ${ago(run.started_at)}`)}"` : "";
 		return readerProp("Session", (MEMBER ? esc(i.session || "—") : rdInput("session", i.session, "Session", more, run?.session)) + (href ? `<a class="rd-small" href="${esc(href)}" title="Opens the session in Claude Desktop on this computer">Open in Claude Desktop</a>` : ""));
 	} },
 	{ order: 81, html: (i, r) => r.compose ? "" : [
@@ -337,7 +337,7 @@ function createReader(host, opts = {}) {
 		const wireRun = (el) => { if (typeof wireRunPanel === "function") wireRunPanel(el, item); };
 		part("ctx", ctxHtml(item));
 		part("runtop", live ? run : "", wireRun);
-		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs doing?" aria-label="Title">${esc(item.title)}</textarea>`);
+		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs to be done?" aria-label="Title">${esc(item.title)}</textarea>`);
 		slot("lead", r.compose ? [] : hooks.readerDoc.filter((s) => s.slot === "lead"));
 		const focus = !r.compose && !r.briefEdit && rdFocus(item);
 		const hold = item.needs_review ? '<p class="rd-err" role="alert">An answer was withdrawn. Pause work until the decision is answered again.</p>' : "";
@@ -359,7 +359,7 @@ function createReader(host, opts = {}) {
 
 	function ctxHtml(i) {
 		const creator = i.notes?.find((n) => n.text === "created")?.author;
-		const by = r.compose ? "new" : !i.created_at ? "" : `${rdMine(creator) ? "filed by you" : creator === "agent" ? "filed by the agent" : creator === "import" ? "imported" : "filed"} ${ago(i.created_at)}`;
+		const by = r.compose ? "new" : !i.created_at ? "" : `${rdMine(creator) ? "added by you" : creator === "agent" ? "added by the agent" : creator === "import" ? "imported" : "filed"} ${ago(i.created_at)}`;
 		const status = !r.compose && i.status !== "todo" ? `<span class="rd-status st-${i.status}">${esc(i.status)}${i.done_at && !OPEN.includes(i.status) ? ` ${esc(ago(i.done_at))}` : ""}</span>` : "";
 		return `<div class="rd-ctx">${i.ref ? `<button type="button" class="ref" data-copy="wb-${esc(i.ref)}" title="Copy wb-${esc(i.ref)}">wb-${esc(i.ref)}</button>` : ""}
 			<span class="rd-kind">${kindGlyph(i.kind)}${esc(i.kind)}</span>${i.project ? `<span>${esc(projectName(i.project))}</span>` : ""}${by ? `<span>${esc(by)}</span>` : ""}${status}${heres(i)}</div>`;
@@ -372,8 +372,8 @@ function createReader(host, opts = {}) {
 	}
 	function briefHtml(i, focus) {
 		if (r.compose || r.briefEdit) {
-			const hint = r.compose ? "Markdown. Paste or drop pictures anywhere here." : `${rdKey("Ctrl")} ${rdKey("Enter")} or click away to save · ${rdKey("Esc")} to put it back`;
-			return `<textarea class="rd-brief-edit" data-rd-brief data-keep="brief-${i.id ?? "new"}" placeholder="Steps, context, links (markdown)" aria-label="Details">${esc(i.body ?? "")}</textarea>
+			const hint = r.compose ? "You can use Markdown and paste or drop images here." : `${rdKey("Ctrl")} ${rdKey("Enter")} or click outside to save · ${rdKey("Esc")} to cancel`;
+			return `<textarea class="rd-brief-edit" data-rd-brief data-keep="brief-${i.id ?? "new"}" placeholder="Add instructions, background or links" aria-label="Details">${esc(i.body ?? "")}</textarea>
 				<div class="rd-tools"><span class="rd-muted${r.compose ? "" : " rd-keyhint"}">${hint}</span><span class="spacer"></span><button type="button" class="rd-link" data-rd-add-image>Add image</button></div>`;
 		}
 		if (i.body === undefined) return `<div class="rd-brief rd-muted">Loading the details…</div>`;
@@ -422,12 +422,12 @@ function createReader(host, opts = {}) {
 		if (r.compose) return `<div class="rd-quiet rd-create"><button type="button" class="primary" data-rd-create>Create</button><button type="button" class="rd-link" data-rd-cancel>Cancel</button><span class="rd-muted rd-keyhint">${rdKey("Ctrl")} ${rdKey("Enter")} creates it</span></div>`;
 		if (!i.id || !OPEN.includes(i.status) || (i.assigned && i.session_provider !== "board") || i.needs_review || (typeof runActive === "function" && runActive(i.id))) return "";
 		const b = (what, label, key, title) => `<button type="button" class="rd-q" data-rd-act="${what}" title="${esc(title)}">${label} ${rdKey(key)}</button>`;
-		if (r.later) return `<div class="rd-quiet rd-later"><span class="rd-muted">Out of the queue until</span>
+		if (r.later) return `<div class="rd-quiet rd-later"><span class="rd-muted">Snooze until</span>
 			<button type="button" class="rd-q" data-rd-later="tomorrow">Tomorrow ${rdKey("D")}</button><button type="button" class="rd-q" data-rd-later="in 3 days">In 3 days ${rdKey("3")}</button>
 			<button type="button" class="rd-q" data-rd-later="next week">Next week ${rdKey("W")}</button><label class="rd-q">Another day <input type="date" data-rd-later-date min="${rdLocalDate(new Date(Date.now() + 86400e3))}"></label>
 			<button type="button" class="rd-link" data-rd-later-off>Cancel</button></div>`;
 		const yours = i.owner === "kostas";
-		return `<div class="rd-quiet">${i.waiting_on || (yours && ASK_KINDS.includes(i.kind)) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Drop it: nobody does it")}${yours ? b("later", "Later", "D", "Out of the queue until a day you pick; it still waits on you") : ""}${yours && !askExplicit(i) ? b("giveback", "Give back", "G", "Back to the agent: it decides") : ""}</div>`;
+		return `<div class="rd-quiet">${i.waiting_on || (yours && ASK_KINDS.includes(i.kind)) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Close this item without completing it")}${yours ? b("later", "Later", "D", "Hide this from your Inbox until the date you choose") : ""}${yours && !askExplicit(i) ? b("giveback", "Give back", "G", "Let the agent decide") : ""}</div>`;
 	}
 	function threadHtml(i) {
 		if (!i.id) return "";
@@ -444,8 +444,8 @@ function createReader(host, opts = {}) {
 		object: { ph: "What should the agent change?", send: "Request changes" },
 		note: { ph: "Add a note…", send: "Add note" },
 	// A note with "send to the agent" ticked: the agent's session goes on with it (ui/dispatch.js continueAgent).
-	agent: { ph: "Tell the agent… It carries on in the same session, with what it knows", send: "Send to the agent" },
-		giveback: { ph: "A line for the agent (empty: “You decide, with your recommendation.”)", send: "Give back" },
+	agent: { ph: "Send a message to the agent in this session…", send: "Send to the agent" },
+		giveback: { ph: "Leave blank to send “Go with your recommendation.”", send: "Give back" },
 	};
 	// The box itself is drawn once per item, so what you type (and the cursor) stays while the rest changes; what it
 	// does (its placeholder, its foot) follows the item.
@@ -467,14 +467,14 @@ function createReader(host, opts = {}) {
 	const canContinueIt = (i) => typeof canContinue === "function" && !!i.id && canContinue(i);
 	const toAgentIt = (i) => r.toAgent.has(i.id) && canContinueIt(i);
 	const agentTickHtml = (i) => !canContinueIt(i) ? ""
-		: `<label class="rd-resume" title="The agent carries on in its session with what you write, in the folder it worked in"><input type="checkbox" data-rd-to-agent${r.toAgent.has(i.id) ? " checked" : ""}> send to the agent</label>`;
+		: `<label class="rd-resume" title="Send your message to the same agent in its original folder"><input type="checkbox" data-rd-to-agent${r.toAgent.has(i.id) ? " checked" : ""}> send to the agent</label>`;
 	// "Resume the agent": the answer also starts an agent on the item (ui/dispatch.js decides when that can be).
 	const canResumeIt = (i) => typeof canResume === "function" && !!i.id && canResume(i);
 	function resumeHtml(i) {
 		if (!canResumeIt(i)) return "";
 		const folder = state.allProjects.find((p) => p.slug === i.project)?.path ?? "its folder";
 		const linked = i.kind === "decision" && i.unblocks > 0;
-		return `<label class="rd-resume" title="${esc(`Then start an agent on it in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> ${linked ? "start the unblocked task" : "start an agent"}</label>`;
+		return `<label class="rd-resume" title="${esc(`After you answer, start an agent in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> ${linked ? "start the unblocked task" : "start an agent"}</label>`;
 	}
 	const sending = (i) => r.resume.has(i.id) && canResumeIt(i);
 	r.resumeHtml = resumeHtml;
@@ -635,12 +635,12 @@ function createReader(host, opts = {}) {
 	const picksWord = (a) => Array.isArray(a) ? (a.length ? a.join("; ") : "none of them") : a;
 	const sentWord = (i) => (sending(i) ? ". The agent is on it" : "");
 	r.answer = (answer, { shortcut = false } = {}) => { const i = r.item; const send = sending(i); return settle((id) => act.answer(id, answer, { send, shortcut }), `Answered${sentWord(i)}`, picksWord(answer), { undo: true }); };
-	r.reopen = () => settle((id) => act.reopen(id), "Answer taken back: pick again");
+	r.reopen = () => settle((id) => act.reopen(id), "Answer withdrawn. Choose a new answer.");
 	r.ack = () => { const said = r.item.kind === "review" ? "No objections" : "Got it"; return settle((id) => act.ack(id), said, said); };
 	r.object = (text) => { const i = r.item; const send = sending(i); return settle((id) => act.object(id, text, { send }), `Sent back to the agent${sentWord(i)}`, `Objection: ${text}`); };
 	r.done = () => settle((id) => act.done(id), "Done");
 	r.drop = () => settle((id) => act.drop(id), "Dropped");
-	r.defer = (until) => settle((id) => act.defer(id, until), "Out of the queue until then");
+	r.defer = (until) => settle((id) => act.defer(id, until), "Snoozed");
 	r.giveBack = (text) => settle((id) => act.giveBack(id, text), "Given back to the agent");
 	r.note = (text) => settle((id) => act.note(id, text));
 	// continueAgent says how it went: sent while it runs, queued for when it ends, or carried on.
@@ -648,14 +648,14 @@ function createReader(host, opts = {}) {
 
 	async function create() {
 		const d = r.draft;
-		if (!d.title.trim()) { r.error("It needs a title."); return $("[data-rd-title]", host)?.focus(); }
+		if (!d.title.trim()) { r.error("Add a title first."); return $("[data-rd-title]", host)?.focus(); }
 		try {
 			const { goal_id, ...rest } = d;
 			const body = { ...rest, priority: Number(d.priority), options: d.kind === "decision" ? optionsOf(d) : [], ...(goal_id ? { goal_id: Number(goal_id) } : {}) };
 			const { id } = await api("/api/items", { method: "POST", body: JSON.stringify(body) });
 			touched(id);
 			for (const p of r.pending) {
-				try { await uploadImage(id, p.file, p.caption); } catch (e) { toast(`A picture didn't go on: ${e.message}`); }
+				try { await uploadImage(id, p.file, p.caption); } catch (e) { toast(`Couldn’t attach the image. ${e.message}`); }
 			}
 			r.pending = [];
 			r.compose = false;
@@ -670,7 +670,7 @@ function createReader(host, opts = {}) {
 	/* Pictures: the button, a paste or a drop. A new item holds them until it's created. */
 	async function addImages(files) {
 		files = [...files].filter((f) => RD_IMAGE_TYPES.includes(f.type));
-		if (!files.length) return r.error("Only PNG, JPEG, WebP or GIF pictures can go on an item.");
+		if (!files.length) return r.error("Choose a PNG, JPEG, WebP or GIF image.");
 		r.err = "";
 		if (r.compose) {
 			r.pending.push(...files.map((file) => ({ file, url: URL.createObjectURL(file), caption: "" })));
@@ -994,7 +994,7 @@ function openNewItem() {
 async function closeSheet({ nav = true } = {}) {
 	if (!sheetDlg.open) return;
 	// Asks only while a new item is being written; otherwise it closes at once, before this returns.
-	if (sheet.composing() && !(await confirmIn("Leave this new item without creating it?", { yes: "Leave it", no: "Keep writing" }))) return;
+	if (sheet.composing() && !(await confirmIn("Discard this draft?", { yes: "Discard", no: "Keep writing" }))) return;
 	if (!sheetDlg.open) return;
 	document.activeElement?.blur?.();
 	sheet.leave();

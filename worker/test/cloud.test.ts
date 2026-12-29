@@ -963,7 +963,7 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		const second = await task("Eva's second");
 		const over = await hers("/api/runs", { item: String(second) });
 		expect(over.status).toBe(400);
-		expect(((await over.json()) as { error: string }).error).toContain("the most per day");
+		expect(((await over.json()) as { error: string }).error).toContain("Daily run limit reached");
 		// Someone else has it now? No: a refused run takes nothing, so the owner starts it.
 		const mine = await post("/api/runs", { item: String(second) });
 		expect(mine.status).toBe(201);

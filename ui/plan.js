@@ -20,7 +20,7 @@ function planStarts() {
 	const free = info.limited ? 0 : Math.max(0, Math.min(info.atOnce - info.running, info.perDay - info.today));
 	const n = Math.min(free, all.length, PLAN_START_MAX);
 	const pick = all.slice(0, n || Math.min(all.length, PLAN_START_MAX));
-	const why = n ? (all.length > n && free === n ? `${all.length - n} more when a slot is free` : "") : info.why || "No free slot: the limits are reached (Settings → Agents).";
+	const why = n ? (all.length > n && free === n ? `${all.length - n} more when a slot is free` : "") : info.why || "You’ve reached an agent limit. Check Settings → Agents.";
 	return { pick, n, why };
 }
 
@@ -31,7 +31,7 @@ function planHtml() {
 	const open = planOpen();
 	return `<section class="pl" aria-label="Start next"><button type="button" class="pl-line" data-pl-fold aria-expanded="${open}"><span>${s.pick.length} ready to start</span>${IB_ARROW}</button>
 		${open ? `<ul class="pl-list">${s.pick.map((i, n) => `<li><button type="button" class="pl-title${n < s.n ? "" : " pl-off"}" data-pl-open="${i.id}"><span>${esc(i.title)}</span><small>${esc(projectName(i.project))}</small></button></li>`).join("")}</ul>
-			<div class="pl-start"><button type="button" class="primary sm" data-pl-start${s.n && !plan.starting ? "" : " disabled"}>${plan.starting ? "Starting…" : s.n === 1 ? "Start it" : `Start these ${s.n || s.pick.length}`}</button>${s.why ? `<span class="pl-why">${esc(s.why)}</span>` : ""}</div>` : ""}</section>`;
+			<div class="pl-start"><button type="button" class="primary sm" data-pl-start${s.n && !plan.starting ? "" : " disabled"}>${plan.starting ? "Starting…" : s.n === 1 ? "Start agent" : `Start ${s.n || s.pick.length} agents`}</button>${s.why ? `<span class="pl-why">${esc(s.why)}</span>` : ""}</div>` : ""}</section>`;
 }
 
 /* ---------- What it does ---------- */
@@ -52,8 +52,8 @@ async function planStart() {
 	} finally { plan.starting = false; }
 	const rest = (ib.q?.next?.length ?? 0) - list.length;
 	toast([
-		started ? `Started ${started === list.length ? (started === 1 ? "it" : `all ${started}`) : `${started} of ${list.length}`}` : "None started",
-		failed.length ? `${failed.length === 1 ? "one" : failed.length} didn't: ${failed[0]}` : "",
+		started ? `Started ${started === list.length ? (started === 1 ? "1 agent" : `all ${started}`) : `${started} of ${list.length}`}` : "No agents started",
+		failed.length ? `${failed.length} failed to start. ${failed[0]}` : "",
 		!failed.length && s.why && rest > 0 ? s.why : "",
 	].filter(Boolean).join(". "));
 	await inboxLoad();

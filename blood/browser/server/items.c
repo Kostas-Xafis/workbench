@@ -871,7 +871,7 @@ void items_assign(const char *name,size_t n) {
             PUT(patch,"owner",STR("agent")); PUT(patch,"status",STR("todo"));
             update(i,patch);
             g_autofree char *text=trim(field(board.body,"text"));
-            g_autofree char *msg=g_strconcat("Given back to the agent: ",*text?text:"You decide, with your recommendation.",NULL);
+            g_autofree char *msg=g_strconcat("Given back to the agent: ",*text?text:"Go with your recommendation.",NULL);
             note(id,req.author,msg);
         }
     }

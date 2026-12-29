@@ -48,20 +48,20 @@ a { color: var(--accent); }
 </head>
 <body>
 <main>
-	<div class="head"><img src="/favicon.svg" alt=""><div><h1>Add this device to the board</h1><small>Once, and it stays on it</small></div></div>
-	<div id="local" hidden><p>This is the computer the board runs on, which needs no pairing. <a href="/">Open the board</a></p></div>
+	<div class="head"><img src="/favicon.svg" alt=""><div><h1>Add this device to the board</h1><small>You only need to pair this device once.</small></div></div>
+	<div id="local" hidden><p>Workbench runs on this computer. You can open the board directly. <a href="/">Open the board</a></p></div>
 	<form id="form" autocomplete="off">
 		<ol id="steps">
-			<li>On a device that's already on the board, open <b>Settings → People</b> and click <b>Add a device</b> (<b>Pair a phone</b>, on a board that runs on a computer).</li>
-			<li>Open the link it shows on this device, scan its QR code with this device's camera, or type the code here.</li>
+			<li>On a connected device, open <b>Settings → People</b>. Choose <b>Add a device</b> for a cloud board or <b>Pair a phone</b> for a local board.</li>
+			<li>On this device, open the link, scan the QR code or enter the code below.</li>
 		</ol>
 		<label>Code<input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="14" placeholder="XXXX-XXXX" required></label>
-		<label>Name for this device<input id="name" name="name" maxlength="60" placeholder="My phone"><span class="muted" style="font-weight:400">Shown in the board's Settings, where it can be removed.</span></label>
+		<label>Name for this device<input id="name" name="name" maxlength="60" placeholder="My phone"><span class="muted" style="font-weight:400">Use this name to find or remove the device in Settings.</span></label>
 		<p id="error" class="error" role="alert" hidden></p>
 		<button type="submit" id="go">Add this device</button>
 	</form>
 	<p id="paired" class="done" hidden>Paired. Opening the board…</p>
-	<p class="note" id="plain" hidden>The board talks to this device over plain http, without encryption: pair only on a network you trust.</p>
+	<p class="note" id="plain" hidden>This HTTP connection is unencrypted. Pair only on a network you trust.</p>
 </main>
 <script>
 (() => {

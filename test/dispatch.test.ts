@@ -133,7 +133,7 @@ afterAll(clear);
 describe("dispatch", () => {
 	test("off by default: nothing starts, and an ask isn't answered on the way", async () => {
 		const t = task();
-		await expect(startRun(db, t, here)).rejects.toThrow("doesn't start agents");
+		await expect(startRun(db, t, here)).rejects.toThrow("Agent runs are off");
 		const d = addItem(db, { title: "Which?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
 		await expect(startRun(db, d, here, { answer: "A" })).rejects.toThrow("Settings → Agents");
 		expect(getItem(db, d)!.answer).toBe("");
@@ -200,7 +200,7 @@ describe("dispatch", () => {
 		await clear();
 		set({ "agents.command": cmd("FAKE_SLEEP=20"), "agents.at-once": 1 });
 		const a = await startRun(db, task(), here);
-		await expect(startRun(db, task(), here)).rejects.toThrow("the most at once");
+		await expect(startRun(db, task(), here)).rejects.toThrow("Concurrent run limit reached");
 		// The same item can't get a second one either way.
 		expect(itemRefusal(db, getItem(db, a.item_id)!)).toBeDefined();
 		set({ "agents.at-once": 2 });
@@ -228,7 +228,7 @@ describe("dispatch", () => {
 		await ended((await startRun(db, task(), here)).id);
 		const no = await startRefusal(db, here);
 		expect(no?.limit).toBe(true);
-		expect(no?.why).toContain("2 agents started today, the most per day");
+		expect(no?.why).toContain("2 agents started today. Daily run limit reached");
 		// Runs from yesterday don't count.
 		db.run("UPDATE runs SET started_at = datetime('now', '-2 days')");
 		expect(await startRefusal(db, here)).toBeUndefined();
@@ -261,9 +261,9 @@ describe("dispatch", () => {
 		await clear();
 		expect(await startRefusal(db, phone)).toBeUndefined();
 		set({ "agents.phone": false });
-		expect((await startRefusal(db, phone))?.why).toContain("only from this computer");
+		expect((await startRefusal(db, phone))?.why).toContain("Starting agents from a phone is off");
 		const d = addItem(db, { title: "Pick", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		await expect(startRun(db, d, phone, { answer: "B" })).rejects.toThrow("only from this computer");
+		await expect(startRun(db, d, phone, { answer: "B" })).rejects.toThrow("Starting agents from a phone is off");
 		expect(getItem(db, d)!.answer).toBe("");
 		resolveAsk(db, d, { answer: "B" }); // answering alone is fine
 		expect(getItem(db, d)!.answer).toBe("B");
@@ -439,7 +439,7 @@ describe("what a run couldn't do, and where it shows", () => {
 		expect(r.status).toBe("done");
 		expect(r.refused).toBe("Edit");
 		expect(runLine(r)).toContain("refused Edit");
-		expect(getItem(db, t)!.notes.some((n) => n.text.includes("Its permissions refused Edit (Settings → Agents → The command)"))).toBe(true);
+		expect(getItem(db, t)!.notes.some((n) => n.text.includes("Permissions blocked Edit (Settings → Agents → Launch command)"))).toBe(true);
 	});
 
 	test("an agent that failed and said why: its own words are the run's error, on its line and in the history", async () => {
@@ -480,7 +480,7 @@ describe("what a run couldn't do, and where it shows", () => {
 		updateItem(db, a, { status: "doing" }, "agent");
 		await ended(ra.id);
 		expect(getItem(db, a)!.status).toBe("todo");
-		expect(getItem(db, a)!.notes.at(-1)!.text).toBe(`Run #${ra.id} left it doing, and nothing would bring it back: it's in to-do again.`);
+		expect(getItem(db, a)!.notes.at(-1)!.text).toBe(`Run #${ra.id} ended with this item still in progress. Workbench returned it to the queue.`);
 
 		const b = task("Left waiting");
 		const rb = await startRun(db, b, here);
@@ -753,7 +753,7 @@ describe("continuing a session", () => {
 		set({ "agents.command": `${cmd()} | cat` });
 		const first = await ended((await startRun(db, task("Piped"), here)).id);
 		expect(first.status).toBe("done");
-		await expect(continueRun(db, first.id, "more", here)).rejects.toThrow("set the continue command there");
+		await expect(continueRun(db, first.id, "more", here)).rejects.toThrow("Set a separate continue command in Settings → Agents");
 		set({ "agents.continue-command": `${fake} -p "$WB_PROMPT" --resume "$WB_RESUME" --output-format stream-json --verbose` });
 		expect((await ended((await continueRun(db, first.id, "more", here)).id)).status).toBe("done");
 		set({ "agents.continue-command": null, "agents.command": cmd() });
@@ -831,13 +831,13 @@ describe("continuing a session", () => {
 		await stopRun(db, r.id);
 		await expect(continueRun(db, r.id, "   ", here)).rejects.toThrow("write the message");
 		set({ "agents.on": false });
-		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("doesn't start agents");
+		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("Agent runs are off");
 		set({ "agents.on": true });
 		set({ "agents.phone": false });
-		await expect(continueRun(db, r.id, "more", phone)).rejects.toThrow("only from this computer");
+		await expect(continueRun(db, r.id, "more", phone)).rejects.toThrow("Starting agents from a phone is off");
 		set({ "agents.phone": null });
 		set({ "agents.per-day": 1 });
-		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("the most per day");
+		await expect(continueRun(db, r.id, "more", here)).rejects.toThrow("Daily run limit reached");
 		set({ "agents.per-day": 50 });
 		const { id } = db.query("INSERT INTO runs (item_id, project, status, ended_at) VALUES (?, 'repo', 'done', datetime('now')) RETURNING id").get(t) as { id: number };
 		await expect(continueRun(db, id, "more", here)).rejects.toThrow("no agent session");
@@ -919,7 +919,7 @@ describe("restarting an item", () => {
 		// Waiting on an item: it stays waiting for that.
 		const ask = addItem(db, { title: "Look at it", project: "repo", kind: "check", owner: "kostas" });
 		waitOn(db, t, [ask], "agent");
-		expect(itemRefusal(db, getItem(db, t)!)).toContain("waits on something");
+		expect(itemRefusal(db, getItem(db, t)!)).toContain("is on hold");
 	});
 
 	test("doing after a run that finished, or by hand: refused, unless it has stalled", async () => {
@@ -928,9 +928,9 @@ describe("restarting an item", () => {
 		const t = task("Fine");
 		await ended((await startRun(db, t, here)).id);
 		updateItem(db, t, { status: "doing" }, "agent");
-		expect(itemRefusal(db, getItem(db, t)!)).toContain("being worked on already");
+		expect(itemRefusal(db, getItem(db, t)!)).toContain("already in progress");
 		const hand = task("By hand", { status: "doing" });
-		expect(itemRefusal(db, getItem(db, hand)!)).toContain("being worked on already");
+		expect(itemRefusal(db, getItem(db, hand)!)).toContain("already in progress");
 		db.query("UPDATE items SET updated_at = datetime('now', '-3 days') WHERE id = ?").run(hand);
 		db.query("UPDATE notes SET at = datetime('now', '-3 days') WHERE item_id = ?").run(hand);
 		expect(getItem(db, hand)!.stale?.why).toBe("stalled");
@@ -983,7 +983,7 @@ describe("one of your own items, handed to an agent", () => {
 		set({ "agents.at-once": 1, "agents.command": cmd("FAKE_SLEEP=20") });
 		const going = await startRun(db, task("Busy"), here);
 		const mine = addItem(db, { title: "Later", project: "repo", owner: "kostas" });
-		await expect(startRun(db, mine, here, { take: true })).rejects.toThrow("the most at once");
+		await expect(startRun(db, mine, here, { take: true })).rejects.toThrow("Concurrent run limit reached");
 		expect(getItem(db, mine)!.owner).toBe("kostas");
 		await stopRun(db, going.id);
 		set({ "agents.at-once": null, "agents.command": cmd() });
@@ -1051,7 +1051,7 @@ describe("Explain this", () => {
 		expect(failed.status).toBe("failed");
 		expect(getItem(db, t)!.notes.some((n) => n.author === "agent")).toBe(false);
 		// Not restartable for it: the work itself didn't fail.
-		expect(itemRefusal(db, getItem(db, t)!)).toContain("being worked on already");
+		expect(itemRefusal(db, getItem(db, t)!)).toContain("already in progress");
 		set({ "agents.command": cmd(`FAKE_OUT=${join(dir, "ask.txt")}`) });
 		const first = await ended((await startRun(db, t, here, { explain: true })).id);
 		const more = await continueRun(db, first.id, "And how long will it take?", here);
@@ -1076,7 +1076,7 @@ describe("Explain this", () => {
 		expect(getItem(db, ask)!.answer).toBe("");
 		// It counts as a run: at-once holds for it too.
 		const one = await startRun(db, ask, here, { explain: true });
-		await expect(startRun(db, task("Third"), here, { explain: true })).rejects.toThrow("the most at once");
+		await expect(startRun(db, task("Third"), here, { explain: true })).rejects.toThrow("Concurrent run limit reached");
 		await stopRun(db, going.id);
 		await stopRun(db, one.id);
 		set({ "agents.at-once": null, "agents.command": cmd() });

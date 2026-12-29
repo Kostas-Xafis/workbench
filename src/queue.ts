@@ -32,7 +32,7 @@ export const MAX_GROUP = 8;
 /** What the summary shows of a brief before "Read all". */
 export const SUMMARY_MAX = 300;
 /** Kostas's line when he gives an item back without one of his own. */
-export const GIVE_BACK = "You decide, with your recommendation.";
+export const GIVE_BACK = "Go with your recommendation.";
 
 const OPEN = ["todo", "doing", "waiting"];
 const DAY = 86400e3;
@@ -296,8 +296,8 @@ export function deferItem(db: Db, id: number, until: unknown, author = "kostas")
 }
 
 /**
- * Hands an item back to the agent with Kostas's line ("You decide, with your recommendation" when he gives none):
- * owner agent, to do, his words in the history. A deadline or a deferral it had is cleared, so nothing goes ahead
+ * Return the item to the agent’s queue with the supplied message or the default above.
+ * The message appears in the item’s history. Clear the deadline and any deferral so nothing goes ahead
  * by itself while the agent has it.
  */
 export function giveBack(db: Db, id: number, text = "", author = "kostas") {

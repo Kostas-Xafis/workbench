@@ -22,7 +22,7 @@ hooks.refresh.push(apLoad);
 /** The project page's switch and its one line: off, on and what it does, or why it's paused. */
 function autopilotHtml(slug) {
 	const on = apOn(slug), s = apState(slug);
-	const tip = "Autopilot: when a slot is free, the board starts the first item of Next up an agent can run, one at a time, within Settings → Agents.";
+	const tip = "Autopilot starts the first eligible task in Next up when an agent is available. It runs one task per project at a time, within the limits in Settings → Agents.";
 	let line = "";
 	if (on && s?.run) line = `<a href="#item/wb-${esc(s.run.ref)}">wb-${esc(s.run.ref)}</a> running`;
 	else if (on && s?.why) line = esc(s.why);
@@ -42,7 +42,7 @@ async function autopilotSet(slug, on) {
 		state.allProjects = moved(state.allProjects);
 		state.projects = moved(state.projects);
 		ap.list = ap.list.filter((x) => x.slug !== slug).concat(on ? [res.autopilot] : []);
-		toast(on ? (res.autopilot?.run ? "Autopilot on: an agent is on the next item" : "Autopilot on") : "Autopilot off");
+		toast(on ? (res.autopilot?.run ? "Autopilot started the next task" : "Autopilot on") : "Autopilot off");
 	} catch (e) {
 		toast(e.message);
 	}
@@ -83,7 +83,7 @@ function autopilotRows(off) {
 	const which = on.length ? ` On for ${esc(on.join(", "))}.` : " Turn it on at the top of a project page.";
 	return [
 		optRow({ label: "Autopilot hours", hint: `When a slot opens, Autopilot starts the first task in a project’s Next up list. It runs one task per project at a time.${which}`, bind: { setting: "agents.autopilot-hours" }, control: ctlSelect({ setting: "agents.autopilot-hours" }, hours, { label: "When autopilot starts agents" }), off }),
-		optRow({ label: "Pause Autopilot on tracker alerts", hint: "Applies to project and board trackers. Missing readings do not pause Autopilot.", bind: { setting: "agents.autopilot-trackers" }, control: ctlSelect({ setting: "agents.autopilot-trackers" }, [["bad", "Bad (red)"], ["warn", "Warn or bad"], ["off", "Never: trackers don't pause it"]], { label: "Pause Autopilot on tracker alerts at" }), off }),
+		optRow({ label: "Pause Autopilot on tracker alerts", hint: "Applies to project and board trackers. Missing readings do not pause Autopilot.", bind: { setting: "agents.autopilot-trackers" }, control: ctlSelect({ setting: "agents.autopilot-trackers" }, [["bad", "Bad (red)"], ["warn", "Warn or bad"], ["off", "Never"]], { label: "Pause Autopilot on tracker alerts at" }), off }),
 	];
 }
 // Hours are at this device's clock: its time zone goes with them, so the cloud board counts them the same way.

@@ -8,7 +8,7 @@
 //    It sends the kept ETags, so what hasn't changed is a 304 and draws nothing, and the rest is what changed.
 // It's written when the page is idle, once a minute at most after the opening, and when it's put away. It's dropped
 // when it's another person's, from other versions of the page's scripts (an answer may have another shape), older than
-// KEEP_DAYS, when this device is no longer paired (core.js; the pairing page deletes it too) and by Forget it
+// KEEP_DAYS, when this device is no longer paired (core.js; the pairing page deletes it too) and by Delete local copy
 // (Settings → About).
 // Without IndexedDB (a private window, a browser that refuses it) nothing here does anything.
 // The same file says when the board can't be reached, and as of when what shows is (boardLost, boardHeard).
@@ -165,7 +165,7 @@ const keptIdle = () => (window.requestIdleCallback ? requestIdleCallback(keptSav
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keptSave(); });
 addEventListener("pagehide", keptSave);
 
-/** Drops everything kept, here and in the browser. `stop`: and this page keeps nothing more (Forget it, unpaired). */
+/** Drops everything kept, here and in the browser. `stop`: and this page keeps nothing more (Delete local copy, unpaired). */
 async function keptForget({ stop = false } = {}) {
 	if (stop) keep.off = true;
 	keep.opening = false;
@@ -245,9 +245,9 @@ function boardHeard(path) {
 /** Settings → Appearance. */
 const keptRow = () => optRow({
 	label: `Reopen the last board view<span class="scope browser" title="${SCOPE.browser[1]}">${SCOPE.browser[0]}</span>`,
-	hint: keep.off ? "Forgotten. It's kept again from the next time you open the board."
+	hint: keep.off ? "Local copy deleted. Workbench will save a new copy the next time you open the board."
 		: `This device keeps a copy for up to ${KEEP_DAYS} days for faster startup. It excludes the vault, usage and data sources. Removing the device clears the copy.`,
-	control: `<button type="button" class="ghost sm" data-kept-forget${keep.off ? " disabled" : ""}>Forget it</button>`,
+	control: `<button type="button" class="ghost sm" data-kept-forget${keep.off ? " disabled" : ""}>Delete local copy</button>`,
 });
 document.addEventListener("click", (e) => {
 	if (e.target.closest("[data-kept-forget]")) keptForget({ stop: true }).then(() => { toast("Forgotten"); renderSettings(); });

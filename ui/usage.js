@@ -40,7 +40,7 @@ view.innerHTML = `<div class="us">
 		<select class="k-pick us-pick" data-us="range" aria-label="Time range"></select>
 		<span class="spacer"></span>
 		<div class="us-seg" data-us="metric" role="group" aria-label="Measure"></div>
-		<button type="button" class="icon-btn" data-us="refresh" title="Read new usage now" aria-label="Read new usage now"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round"><g stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></g></svg></button>
+		<button type="button" class="icon-btn" data-us="refresh" title="Refresh usage" aria-label="Refresh usage"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round"><g stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></g></svg></button>
 	</div>
 	<div class="us-main" data-us="main"></div>
 </div>`;
@@ -334,7 +334,7 @@ function render(change = "") {
 			<div class="us-tiles" data-us="tiles"></div>
 		</section>
 		<section>
-			<h2>Where it goes</h2>
+			<h2>Usage breakdown</h2>
 			<div class="us-card us-mix" data-us="mix"></div>
 		</section>
 		<section>
@@ -454,7 +454,7 @@ function drawChart(rows, start, split) {
 	}
 	if (other.v.some((x) => x > 0)) series.push(other);
 	const wrap = el("chart");
-	if (!rows.length) { wrap.innerHTML = emptyState("Nothing in this range", "Pick a longer range, or all projects."); el("chart-legend").innerHTML = ""; return; }
+	if (!rows.length) { wrap.innerHTML = emptyState("No usage in this period", "Try a longer date range or select all projects."); el("chart-legend").innerHTML = ""; return; }
 
 	const W = Math.max(320, wrap.clientWidth), Hh = 250, ml = 52, mr = 8, mt = 10, mb = 26;
 	const iw = W - ml - mr, ih = Hh - mt - mb;
@@ -648,7 +648,7 @@ function drawTable(rows, t, isGlobal) {
 	const firstCol = { project: "Project", session: "Session", model: "Model", day: "Day", app: "App" }[which];
 	el("table").innerHTML = list.length
 		? `<table>${head(firstCol)}<tbody>${body}</tbody></table>${list.length > LIMIT && !ui.tableAll ? `<div class="us-more"><button type="button" class="ghost sm" data-us-more>Show all ${fmtInt(list.length)}</button></div>` : ""}`
-		: emptyState("Nothing in this range");
+		: emptyState("No usage in this period");
 }
 
 // ---------- loading ----------

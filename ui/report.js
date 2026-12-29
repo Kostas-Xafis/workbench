@@ -93,7 +93,7 @@ function checkNewerReport() {
 	if (!state.report || state.reportV) return;
 	const r = state.reports.find((x) => x.id === state.report.id);
 	if (!r || r.version <= Number(frame.dataset.version)) return;
-	$("#r-newer").textContent = `v${r.version} is out · show`;
+	$("#r-newer").textContent = `v${r.version} available · View`;
 	$("#r-newer").hidden = false;
 }
 $("#r-newer").onclick = () => { delete frame.dataset.src; showReport(state.report.id, null); };

@@ -62,11 +62,11 @@ const takesItem = (i) => (i.owner === "kostas" ? TAKE_KINDS.includes(i.kind) : i
 function sendWhy(i) {
 	const info = runs.info;
 	if (!info) return "Loading…";
-	if (!info.on) return "The board doesn't start agents: turn it on in Settings → Agents.";
-	if (!info.allowed) return info.why || "Agents start only from this computer.";
-	if (!sendKind(i)) return i.owner === "agent" && i.status === "doing" ? "It's being worked on already." : "Only an agent's to-do, or a decision, review or notice you answer.";
-	if (!info.folders.includes(i.project)) return CLOUD ? "No computer that's online has its project's folder (Settings → Projects)." : "Its project has no folder on this computer (Settings → Projects).";
-	if (runActive(i.id)) return "An agent is on it already.";
+	if (!info.on) return "To start an agent, turn on “Let the board start agents” in Settings → Agents.";
+	if (!info.allowed) return info.why || "Start the agent on the computer running Workbench.";
+	if (!sendKind(i)) return i.owner === "agent" && i.status === "doing" ? "Work has already started on this item." : "You can start an agent on a queued task or on a decision, review or notice assigned to you.";
+	if (!info.folders.includes(i.project)) return CLOUD ? "No online computer has this project folder. Check Settings → Projects." : "Choose a folder for this project in Settings → Projects.";
+	if (runActive(i.id)) return "An agent is already working on this item.";
 	if (info.limited) return info.why;
 	return "";
 }
@@ -82,8 +82,8 @@ async function startOnComputer(body) {
 	} catch (e) {
 		const list = e.data?.computers;
 		if (!Array.isArray(list) || !list.length || body.computer) throw e;
-		const computer = await pickIn("Which of your computers runs it?", list.map((c) => ({ value: c.device, label: c.name })));
-		if (!computer) throw new Error("Not started: no computer picked.");
+		const computer = await pickIn("Which computer should run the agent?", list.map((c) => ({ value: c.device, label: c.name })));
+		if (!computer) throw new Error("Choose a computer to start the agent.");
 		return api("/api/runs", { method: "POST", body: JSON.stringify({ ...body, computer }) });
 	}
 }
@@ -169,7 +169,7 @@ function rvFor(id) {
 	if (runView.item !== id) Object.assign(runView, { item: id, list: null, sel: 0, ev: new Map(), all: new Set(), choice: false });
 	return runView;
 }
-/** The item's runs, newest first: what the panel loaded, else the newest the board knows of. */
+/** Run history, newest first: what the panel loaded, else the newest the board knows of. */
 function runsOf(item) {
 	const v = runView.item === item.id ? runView : null;
 	const known = runs.byItem.get(item.id);
@@ -204,15 +204,15 @@ function continueWhy(item) {
 	if (!item?.id || !info) return "Loading…";
 	const r = runsOf(item)[0];
 	// While it runs, it gets it at once, or when it ends if it can't take it now (live.ts tellRun).
-	if (item.needs_review) return "Wait for a replacement answer.";
+	if (item.needs_review) return "Wait for a new answer before continuing.";
 	if (item.assigned) return "Arrange a handoff with the current agent first.";
 	if (runsOf(item).some(stoppingRun)) return "Wait for the computer to confirm the stop.";
 	if (runsOf(item).some((x) => !x.ended_at)) return "";
-	if (!r || !RUN_SESSION.test(r.session || "")) return "No agent session on it to continue.";
-	if (runLive(item)) return "The agent is still working: wait for it to finish, or stop it.";
-	if (!info.on) return "The board doesn't start agents: turn it on in Settings → Agents.";
-	if (!info.allowed) return info.why || "Agents start only from this computer.";
-	if (!info.folders.includes(item.project)) return "No computer that's online has its project's folder.";
+	if (!r || !RUN_SESSION.test(r.session || "")) return "There’s no previous session to resume.";
+	if (runLive(item)) return "Wait for the agent to finish or stop the run first.";
+	if (!info.on) return "To start an agent, turn on “Let the board start agents” in Settings → Agents.";
+	if (!info.allowed) return info.why || "Start the agent on the computer running Workbench.";
+	if (!info.folders.includes(item.project)) return "No online computer has this project folder.";
 	if (info.continueCommand === "" && (!r.provider || info.kind === r.provider)) return "Set a continue command in Settings → Agents.";
 	if (info.limited) return info.why;
 	return "";
@@ -223,7 +223,7 @@ const canContinue = (item) => !continueWhy(item);
 async function continueAgent(item, text) {
 	const going = runsOf(item).find((x) => !x.ended_at);
 	const r = going ?? runsOf(item)[0];
-	if (!r) throw new Error("No agent session on it to continue.");
+	if (!r) throw new Error("There’s no previous session to resume.");
 	touched(item.id);
 	// A run that's going gets it on its stdin (and if it has just ended, the board continues it instead).
 	const res = await api(`/api/runs/${r.id}/${going ? "tell" : "continue"}`, { method: "POST", body: JSON.stringify({ message: text }) });
@@ -232,7 +232,7 @@ async function continueAgent(item, text) {
 	runView.sel = res.run.id;
 	await Promise.all([loadItems(), runsLoad()]);
 	if (runs.panel?.item.id === item.id) runPanelPoll(runs.panel);
-	toast(res.queued ? "Queued: it goes to the agent when this run ends" : going && !res.continued ? "Sent: the agent gets it while it works" : "Sent: the agent carries on");
+	toast(res.queued ? "Your message will be sent when this run ends" : going && !res.continued ? "Message sent to the running agent" : "Message sent. The agent has resumed work.");
 	return res.item;
 }
 /** A run that's going takes messages on its stdin (its command reads them: dispatch.ts, `tell`). */
@@ -256,9 +256,9 @@ function restartKind(i) {
 function restartWhy(i) {
 	const info = runs.info;
 	if (!info) return "Loading…";
-	if (!info.on) return "The board doesn't start agents: turn it on in Settings → Agents.";
-	if (!info.allowed) return info.why || "Agents start only from this computer.";
-	if (!info.folders.includes(i.project)) return CLOUD ? "No computer that's online has its project's folder (Settings → Projects)." : "Its project has no folder on this computer (Settings → Projects).";
+	if (!info.on) return "To start an agent, turn on “Let the board start agents” in Settings → Agents.";
+	if (!info.allowed) return info.why || "Start the agent on the computer running Workbench.";
+	if (!info.folders.includes(i.project)) return CLOUD ? "No online computer has this project folder. Check Settings → Projects." : "Choose a folder for this project in Settings → Projects.";
 	if (info.limited) return info.why;
 	return "";
 }
@@ -282,7 +282,7 @@ function evHtml(e) {
 		case "tool": return `<div class="ev ev-tool" title="${esc(e.text)}">${glyph(evGlyph(e.tool))}<span>${esc(evTool(e))}</span></div>`;
 		case "error": return `<div class="ev ev-err">${e.refused ? `<b>refused${e.tool ? ` ${esc(e.tool)}` : ""}</b> ` : e.tool ? `<b>${esc(e.tool)}</b> ` : ""}${esc(e.text)}</div>`;
 		case "result": {
-			const facts = [e.is_error ? "ended with an error" : "finished", e.turns != null && `${e.turns} turn${e.turns === 1 ? "" : "s"}`, e.duration_ms != null && minsOf(e.duration_ms), e.cost != null && `$${e.cost.toFixed(2)} at API prices`, e.noted && "what it said is in the history"].filter(Boolean).join(" · ");
+			const facts = [e.is_error ? "ended with an error" : "finished", e.turns != null && `${e.turns} turn${e.turns === 1 ? "" : "s"}`, e.duration_ms != null && minsOf(e.duration_ms), e.cost != null && `$${e.cost.toFixed(2)} at API prices`, e.noted && "see History for the agent’s reply"].filter(Boolean).join(" · ");
 			return `<div class="ev ev-result${e.is_error ? " bad" : ""}"><div class="ev-facts">${esc(facts)}</div>${e.text ? md(e.text) : ""}</div>`;
 		}
 		default: return `<div class="ev ev-out">${esc(e.text)}</div>`;
@@ -290,9 +290,9 @@ function evHtml(e) {
 }
 function feedHtml(r) {
 	const got = runView.ev.get(r.id);
-	if (!got) return `<div class="run-feed"><p class="run-muted">Loading what it did…</p></div>`;
+	if (!got) return `<div class="run-feed"><p class="run-muted">Loading agent output…</p></div>`;
 	// Older runs (and an old helper's) have no events: their last lines of output.
-	if (!got.events.length) return r.tail ? `<pre class="run-tail">${esc(r.tail)}</pre>` : `<div class="run-feed"><p class="run-muted">${r.ended_at ? "It left no output." : "Nothing yet."}</p></div>`;
+	if (!got.events.length) return r.tail ? `<pre class="run-tail">${esc(r.tail)}</pre>` : `<div class="run-feed"><p class="run-muted">${r.ended_at ? "The agent didn’t produce any output." : "Nothing yet."}</p></div>`;
 	const all = runView.all.has(r.id), n = got.events.length;
 	const shown = all ? got.events : got.events.slice(-RUN_SHOWN);
 	const more = n > shown.length ? `<button type="button" class="rd-link run-all" data-run-all>Show all ${n}</button>` : "";
@@ -306,7 +306,7 @@ function headHtml(item, r, list) {
 		: `<span class="run-chip ${r.moved ? "moved" : r.incomplete ? "stopped" : r.status}">${r.status === "done" && !r.incomplete ? "finished" : runWord(r)}</span>`;
 	const facts = [!live && took(r.started_at, r.ended_at), runCost(r)].filter(Boolean).join(" · ");
 	const where = runWhere(r);
-	const pick = list.length > 1 ? `<select class="run-pick" data-run-pick aria-label="The item's runs">${list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join("")}</select>` : "";
+	const pick = list.length > 1 ? `<select class="run-pick" data-run-pick aria-label="Run history">${list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join("")}</select>` : "";
 	return `<div class="run-top"><h3>Agent</h3>${state}${facts ? `<span class="run-muted">${esc(facts)}</span>` : ""}${where ? `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>` : ""}<span class="spacer"></span>${pick}</div>
 		<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
 }
@@ -322,7 +322,7 @@ function choiceHtml(item) {
 	// Named for what it answers: which agent works this item.
 	const text = `Which agent: ${own ? now || "Claude Code's defaults" : `board defaults${now ? ` (${now})` : ""}`}`;
 	const open = runView.item === item.id && runView.choice;
-	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="What this item's agent runs start with: the model, the effort and the permission mode">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
+	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="Choose a model, effort level and permissions for this item">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
 	if (!open) return `<div class="run-choice">${line}</div>`;
 	const sel = (k, label, extra) => {
 		const v = ownChoice(item, k);
@@ -332,7 +332,7 @@ function choiceHtml(item) {
 		const opts = [["", `${label} · board default${board ? ` (${board})` : ""}`], ...extra, ...CH_LISTS[k].filter(([x]) => x !== "bypassPermissions" || OWNER || cur === x)];
 		return `<select data-run-ch="${k}" aria-label="${label}">${opts.map(([x, t]) => `<option value="${esc(x)}"${x === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
 	};
-	const hint = (itemChoice(item, "mode") === "bypassPermissions" ? "Bypass permissions: the agent may do anything, with no checks. " : "") + "For every run on this item, from the next one on.";
+	const hint = (itemChoice(item, "mode") === "bypassPermissions" ? "The agent can take any action without permission checks. " : "") + "Applies to future runs on this item.";
 	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
@@ -344,27 +344,27 @@ function actsHtml(item, r) {
 	const live = r && !r.ended_at;
 	if (live) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);
 	// While it runs, with its session known: stop it here and carry on in Claude Desktop.
-	if (live && RUN_UUID.test(r.session || "")) b.push(`<button type="button" class="ghost sm" data-run-move="${r.id}" title="Stops the agent here and carries on with it in Claude Desktop on this device: the session opens there with everything it did so far">Move to Claude Desktop</button>`);
+	if (live && RUN_UUID.test(r.session || "")) b.push(`<button type="button" class="ghost sm" data-run-move="${r.id}" title="Stop this run and continue the same session in Claude Desktop on this computer">Move to Claude Desktop</button>`);
 	const newest = r && runsOf(item)[0]?.id === r.id;
 	// Moved to Claude Desktop: it goes on there, so opening it there comes first.
-	const desk = r?.desktop ? `<a class="${r.moved && newest ? "primary" : "ghost"} sm btn" href="${esc(r.desktop)}" title="Opens the session in Claude Desktop on this computer (it shows in its sidebar from then on)">Open in Claude Desktop</a>` : "";
+	const desk = r?.desktop ? `<a class="${r.moved && newest ? "primary" : "ghost"} sm btn" href="${esc(r.desktop)}" title="Open this session in Claude Desktop and add it to the sidebar">Open in Claude Desktop</a>` : "";
 	if (desk && r.moved) b.push(desk);
 	if (r && newest && !live && RUN_SESSION.test(r.session || "")) {
 		const why = continueWhy(item);
-		b.push(`<button type="button" class="${why || r.moved ? "ghost" : "primary"} sm" data-run-tell${why ? ` disabled title="${esc(why)}"` : ' title="Write to the agent in the box below: it carries on in the same session"'}>Tell the agent…</button>`);
+		b.push(`<button type="button" class="${why || r.moved ? "ghost" : "primary"} sm" data-run-tell${why ? ` disabled title="${esc(why)}"` : ' title="Send a message to resume this session"'}>Tell the agent…</button>`);
 	} else if (r && live)
-		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Write to the agent in the box below: it gets it while it works, or when this run ends if it can't take it now" : "Write to the agent in the box below: it goes to it when this run ends"}">Tell the agent…</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Send a message now. If the agent is busy, it will get your message when this run ends." : "Send a message when this run ends"}">Tell the agent…</button>`);
 	if (desk && !r.moved) b.push(desk);
 	if (r?.session && RUN_UUID.test(r.session))
-		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}claude --resume ${r.session}`)}" title="To carry on in a terminal">Copy resume command</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}claude --resume ${r.session}`)}" title="Resume in a terminal">Copy resume command</button>`);
 	else if (r?.session && RUN_DSH.test(r.session))
-		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`wb continue ${r.id} "…"`)}" title="To carry on from a terminal, on this computer">Copy continue command</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`wb continue ${r.id} "…"`)}" title="Resume in a terminal on this computer">Copy continue command</button>`);
 	const run = runBtn(item, r);
 	if (run) b.push(run);
 	// Any open item, whoever has it, while no agent runs on it (that one can be told instead).
 	if (canExplain(item)) {
 		const why = restartWhy(item);
-		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="An agent reads the item and what it names, changes nothing, and writes here what it is, where it stands and what it asks of you"'}>Explain this</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="Ask an agent to summarize this item, its progress and what you need to do. It won’t change the project."'}>Explain this</button>`);
 	}
 	return b.length ? `<div class="run-acts">${b.join("")}</div>` : "";
 }
@@ -374,7 +374,7 @@ function runBtn(item, r) {
 	if (!again) return "";
 	const why = restartWhy(item);
 	const take = again === "take";
-	const what = take ? `It becomes the agent's task, and a fresh agent in ${runFolder(item)} reads it and works it` : `A fresh agent on it in ${runFolder(item)}: it reads the item and works it`;
+	const what = take ? `Assign this item to a new agent and start it in ${runFolder(item)}` : `Start a new agent in ${runFolder(item)}`;
 	return `<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Run again" : "Run"}</button>`;
 }
 /** A member's buttons: Stop on a run of their own, and Run where the board lets them start agents (the cloud board). */
@@ -390,12 +390,12 @@ const canExplain = (i) => !!i?.id && OPEN.includes(i.status) && !runLive(i);
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 /** A member wrote or changed it (or what it waits on): nothing starts an agent on it by itself, and the owner sees why,
- *  with OK for agents (people.ts, dispatch.ts memberWrote). */
+ *  with Allow automatic runs (people.ts, dispatch.ts memberWrote). */
 const memberWho = (item) => item?.member_wrote ?? item?.member_touched ?? "";
 function memberLine(item) {
 	const who = memberWho(item);
 	if (!who || !OWNER) return "";
-	return `<div class="run-member"><span>${esc(who)} wrote or changed this. Agents wait for you to start it.</span><button type="button" class="ghost sm" data-agents-ok title="What ${esc(who)} wrote may reach an agent: autopilot and unblocked work may start one on it by themselves again">OK for agents</button></div>`;
+	return `<div class="run-member"><span>${esc(who)} edited this item. Only you can start an agent on it.</span><button type="button" class="ghost sm" data-agents-ok title="Allow agents to read ${esc(who)}’s changes and start automatically through Autopilot or when a blocker clears.">Allow automatic runs</button></div>`;
 }
 /** The run box for an item, as HTML ("" when there's no run and nothing to start). */
 function runPanel(item) {
@@ -404,17 +404,17 @@ function runPanel(item) {
 	if (!r) {
 		if (!runs.info?.on || !canExplain(item)) return memberLine(item) ? `<div class="run-box">${memberLine(item)}</div>` : "";
 		const why = restartWhy(item), kind = restartKind(item);
-		const explains = "Explain this changes nothing: an agent writes here what the item is, where it stands and what it asks of you.";
+		const explains = "Choose “Explain this” for a summary of the item and what you need to do. The agent won’t change the project.";
 		const agent = runs.info?.kind === "dsh" ? "DeepSeek Harness" : "Claude Code";
-		const hint = kind === "take" ? `Run with an agent makes it the agent's task and starts ${agent} on it in ${runFolder(item)}. ${explains}`
-			: kind ? `Run starts ${agent} on it in ${runFolder(item)}, headless: it reads the item, works it, and finishes it or files what it needs from you and waits. ${explains}`
+		const hint = kind === "take" ? `“Run with an agent” assigns this item to ${agent} and starts a session in ${runFolder(item)}. ${explains}`
+			: kind ? `Run starts ${agent} in ${runFolder(item)}. If the agent needs your input, it will pause and add a request to your Inbox. ${explains}`
 			: explains;
 		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${memberLine(item)}${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || hint)}</p></div>`;
 	}
 	const list = runsOf(item);
 	return `<div class="run-box">${memberLine(item)}${headHtml(item, r, list)}
 		${r.error ? `<p class="run-err">${esc(r.error)}</p>` : ""}
-		${r.refused ? `<p class="run-err">Its permissions refused ${esc(r.refused)}. What a run may do is in Settings → Agents → The command.</p>` : ""}
+		${r.refused ? `<p class="run-err">Permissions blocked ${esc(r.refused)}. Check Settings → Agents → Launch command.</p>` : ""}
 		${feedHtml(r)}${runQueuedHtml(r)}${runPermsHtml(r)}${choiceHtml(item)}${actsHtml(item, r)}</div>`;
 }
 
@@ -436,7 +436,7 @@ function permHtml(p, inbox = false) {
 	return `<div class="perm" role="group" aria-label="${esc(`${inbox ? `wb-${p.ref}` : "The agent"} asks to run ${tool}`)}">
 		<div class="perm-q">${who}wants to run <b>${esc(tool)}</b><span class="run-muted perm-left">${esc(permLeft(p))}</span></div>
 		<code class="perm-what" title="${esc(p.detail || p.what)}">${esc(permWhat(p))}</code>
-		<div class="perm-acts"><button type="button" class="primary sm" data-perm="${p.id}" data-perm-answer="allow">Allow</button><button type="button" class="ghost sm" data-perm="${p.id}" data-perm-answer="run" title="${esc(`Every ${tool} call it makes from now on, until this run ends`)}">Allow ${esc(tool)} for this run</button><button type="button" class="ghost sm danger" data-perm="${p.id}" data-perm-answer="deny">Deny</button></div></div>`;
+		<div class="perm-acts"><button type="button" class="primary sm" data-perm="${p.id}" data-perm-answer="allow">Allow</button><button type="button" class="ghost sm" data-perm="${p.id}" data-perm-answer="run" title="${esc(`Allow all uses of ${tool} until this run ends`)}">Allow ${esc(tool)} for this run</button><button type="button" class="ghost sm danger" data-perm="${p.id}" data-perm-answer="deny">Deny</button></div></div>`;
 }
 // Answered from this page, until the board's lists catch up. Kept apart: what api() gives is never changed in place.
 const permAnswered = new Set();
@@ -446,7 +446,7 @@ function runQueuedHtml(r) {
 	if (r.ended_at || !r.queued) return "";
 	let q = [];
 	try { q = JSON.parse(r.queued); } catch {}
-	return q.length ? `<div class="run-queued"><b>Queued: goes to the agent when this run ends</b>${q.map((m) => `<div class="run-queued-msg">${md(m.text)}</div>`).join("")}</div>` : "";
+	return q.length ? `<div class="run-queued"><b>Messages queued until this run ends</b>${q.map((m) => `<div class="run-queued-msg">${md(m.text)}</div>`).join("")}</div>` : "";
 }
 function runPermsHtml(r) {
 	if (r.ended_at) return "";
@@ -479,7 +479,7 @@ document.addEventListener("click", async (e) => {
 	try {
 		const { permission: p } = await api(`/api/permissions/${b.dataset.perm}`, { method: "POST", body: JSON.stringify({ answer }) });
 		permAnswered.add(Number(b.dataset.perm));
-		toast(answer === "deny" ? "Denied: the agent goes on without it" : answer === "run" ? `Allowed: ${permTool(p)} for the rest of this run` : "Allowed: the agent goes on");
+		toast(answer === "deny" ? "Request denied. The agent will continue without this permission." : answer === "run" ? `Allowed ${permTool(p)} for the rest of this run` : "Request approved");
 	} catch (err) {
 		// Not answered: it still waits, so its buttons work again.
 		for (const x of b.closest(".perm")?.querySelectorAll("button") ?? []) x.disabled = false;
@@ -550,7 +550,7 @@ function wireRunPanel(el, item) {
 	el.addEventListener("click", (e) => runPanelClick(e, p));
 	el.addEventListener("change", (e) => runChoiceChange(e, p));
 	runPanelDraw();
-	// The item's runs (with their output), once per item; then what they did.
+	// Run history (with their output), once per item; then what they did.
 	// (A copy: api() hands back the very object it cached.)
 	(v.list ? Promise.resolve() : api(`/api/runs?item=${item.id}`).then((list) => {
 		if (runView.item !== item.id) return;
@@ -567,14 +567,14 @@ async function runPanelClick(e, p) {
 		try {
 			// A copy: the item may be the very object api() keeps.
 			p.item = { ...p.item, ...(await api(`/api/items/${p.item.id}/agents-ok`, { method: "POST", body: "{}" })), member_wrote: "" };
-			toast("OK for agents");
+			toast("Automatic runs allowed");
 		} catch (err) { toast(err.message); }
 		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		return runPanelDraw();
 	}
 	const copy = q("[data-run-copy]");
 	if (copy) {
-		toast((await copyText(copy.dataset.runCopy)) ? "Copied: paste it in a terminal on the computer it ran on" : `Couldn't copy it: ${copy.dataset.runCopy}`);
+		toast((await copyText(copy.dataset.runCopy)) ? "Command copied. Paste it into a terminal on the computer that ran the agent." : `Couldn’t copy the command. ${copy.dataset.runCopy}`);
 		return;
 	}
 	if (q("[data-run-tell]")) { if (typeof readerTellAgent === "function") readerTellAgent(p.item.id); return; }
@@ -606,7 +606,7 @@ async function runPanelClick(e, p) {
 			const { run } = await runAfter(p.item.id, explain ? { explain: true } : take ? { take: true } : {});
 			rvTake(run);
 			runView.sel = run.id;
-			toast(explain ? "An agent is reading it: what it says lands here as a note" : take ? "It's the agent's now, and one is on it" : "The agent is on it");
+			toast(explain ? "The agent will add a summary to this item" : take ? "Assigned to an agent. Work has started." : "Agent started");
 		}
 		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		runPanelDraw();
@@ -631,7 +631,7 @@ async function runChoiceChange(e, p) {
 		const i = await api(`/api/items/${p.item.id}/agent`, { method: "PUT", body: JSON.stringify({ [k]: value }) });
 		// A copy, as above; the reader asks for the item again.
 		p.item = { ...p.item, ...Object.fromEntries(["agent_model", "agent_effort", "agent_mode"].map((key) => [key, i[key] ?? null])) };
-		toast(`This item's agent runs start with ${choiceText((x) => itemChoice(i, x)) || "the agent's defaults"}`);
+		toast(`Future runs on this item will use ${choiceText((x) => itemChoice(i, x)) || "the agent's defaults"}`);
 		loadItems();
 		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 	} catch (err) { toast(err.message); }
@@ -666,9 +666,9 @@ function startsWithGroup(off) {
 		return [[ "", said ? `${chWord(k, said)} (as the command says)` : none ], ...CH_LISTS[k].filter(([x]) => !(known && x === said))];
 	};
 	const splits = runs.info?.starts?.splits !== false;
-	const cant = splits ? "" : " <b>Your command has more than one plain command in it, so the board can't put these in it: set them in the command itself.</b>";
+	const cant = splits ? "" : " <b>Your launch command runs multiple commands. Set these options directly in the launch command.</b>";
 	return optGroup("Agents start with", [
-		optRow({ label: "Model", hint: "Fable, Opus, Sonnet or Haiku, as Claude Code names them. An item can have its own, in its agent box.", bind: { setting: "agents.model" }, control: ctlSelect({ setting: "agents.model" }, opts("model", "Claude Code's default"), { label: "Model agents start with" }), off }),
+		optRow({ label: "Model", hint: "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: "agents.model" }, control: ctlSelect({ setting: "agents.model" }, opts("model", "Claude Code's default"), { label: "Model agents start with" }), off }),
 		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: "agents.effort" }, control: ctlSelect({ setting: "agents.effort" }, opts("effort", "Claude Code's default"), { label: "Effort agents start with" }), off }),
 		optRow({
 			label: "Mode",
@@ -677,7 +677,7 @@ function startsWithGroup(off) {
 			control: ctlSelect({ setting: "agents.mode" }, opts("mode", "As the command says"), { label: "Mode agents start in" }),
 			off,
 		}),
-	], "Every run starts with these, unless its item has its own choice. Claude Desktop opens a moved session in its own default mode, which you set in Claude Desktop's settings.");
+	], "These defaults apply unless you choose different settings for an item. Sessions moved to Claude Desktop use its default permission mode.");
 }
 function runsSettings() {
 	const info = runs.info;

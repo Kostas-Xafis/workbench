@@ -447,7 +447,7 @@ describe("GET /api/agents", () => {
 		const v = await agentsView(db, { project: "repo" }, here);
 		expect(v.ready).toEqual([]);
 		expect(v.limits[0]).toContain("No computer is online");
-		expect(v.limits.some((l) => l.includes("can't tell which branches are merged (not a git repository)"))).toBe(true);
+		expect(v.limits.some((l) => l.includes("couldn’t verify the merge status") && l.includes("(not a git repository)"))).toBe(true);
 		expect(v.finished.every((f) => f.merged === null || !f.branch)).toBe(true);
 	});
 });
@@ -534,13 +534,13 @@ describe("Waiting to be merged: one card per branch", () => {
 		const { db, done, view } = setup();
 		const a = done("One");
 		const open = addItem(db, { title: "Half done", project: "repo", owner: "agent", branch: "feature-x", status: "doing" });
-		const why = '"Half done" on this branch is still marked doing: finish it first';
+		const why = '"Half done" on this branch is still marked as in progress. Finish it before merging.';
 		let x = (await view()).ready[0];
 		expect(x).toMatchObject({ item: { id: a }, land: { allowed: false, why } });
 		expect(x.also).toEqual([expect.objectContaining({ id: open, status: "doing" })]);
 		await expect(landItem(db, a, here)).rejects.toThrow(why);
 		const second = addItem(db, { title: "Not begun", project: "repo", owner: "agent", branch: "feature-x" });
-		expect((await view()).ready[0].land.why).toBe("2 items on this branch are still open: finish them first");
+		expect((await view()).ready[0].land.why).toBe("2 items on this branch are still open. Finish them before merging.");
 		// Your own items (a check on that branch) don't hold it.
 		addItem(db, { title: "Try it", project: "repo", kind: "check", owner: "kostas", branch: "feature-x", body: "1. Try it" });
 		updateItem(db, open, { status: "done" }, "agent", "done");
@@ -712,10 +712,10 @@ describe("Merge it: a run that lands a done item's branch", () => {
 		await expect(landItem(db, merged, here)).rejects.toThrow("is merged into master already");
 		expect(latestRun(db, merged)).toBeUndefined();
 		updateSettings(db, { "agents.on": false });
-		await expect(landItem(db, doneTask(), here)).rejects.toThrow("doesn't start agents");
+		await expect(landItem(db, doneTask(), here)).rejects.toThrow("Agent runs are off");
 		updateSettings(db, { "agents.on": true });
 		// Finished work isn't merged under something still open on its branch.
-		await expect(landItem(db, doneTask(), here)).rejects.toThrow('"Open" on this branch is still in to-do: finish it first');
+		await expect(landItem(db, doneTask(), here)).rejects.toThrow('"Open" on this branch is still queued. Finish it before merging.');
 		updateItem(db, open, { status: "dropped" });
 	});
 

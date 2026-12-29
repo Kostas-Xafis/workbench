@@ -1,5 +1,5 @@
 /* ---------- Asks that don't block: notices, defaults with a deadline, several picks (asks.ts) ---------- */
-// In the reader: one quiet line under the title ("If you say nothing, it goes ahead with X on Thu 26 Nov", change the date or remove it), and the default
+// The reader shows the deadline and what happens if nobody responds. You can edit the date here and the default
 // with its date among the properties. What an ask is and the calls that answer it are in ui/answer.js.
 
 /* ---------- In the reader ---------- */
@@ -9,25 +9,26 @@ const askShows = (i) => !!i.id && askOpen(i) && ASK_KINDS.includes(i.kind);
 // What saying nothing does, in a sentence.
 function askNothing(i) {
 	const what = askDefaultText(i);
-	const at = i.decide_by ? ` ${when(i.decide_by)}` : "";
-	if (i.kind === "notice") return `If you say nothing, it closes as seen${at}`;
+	if (!i.decide_by) return "There’s no deadline. This stays open until you respond.";
+	const by = `${day(i.decide_by, { relative: true })} at ${clockText(toDate(i.decide_by))}`;
+	if (i.kind === "notice") return `If you don’t respond by ${by}, Workbench will mark this notice as seen.`;
 	if (!what) return "";
-	return i.kind === "decision" ? `If you say nothing, it goes ahead with ${what}${at}` : `If you say nothing, it goes ahead: ${what}${at}`;
+	return `If you don’t respond by ${by}, Workbench will record “${what}” as your answer.`;
 }
 // Under the title: one quiet line, highlighted within a day, with the date to change or remove.
 hooks.readerDoc.push({
 	slot: "lead",
 	html(i, r) {
 		if (!askShows(i)) return "";
-		if (askExplicit(i)) return `<p class="ask-lead">Choose an answer to continue. This decision has no automatic default.</p>`;
+		if (askExplicit(i)) return `<p class="ask-lead">This decision needs your answer. Workbench won’t choose for you.</p>`;
 		if (!askGoesAhead(i)) return "";
 		const line = askNothing(i);
 		if (!line) return "";
 		const due = askDue(i);
 		const edit = r.askDate === i.id
-			? `<input type="date" class="ask-lead-date" data-ask-date value="${i.decide_by ? localDate(parseTime(i.decide_by)) : ""}" min="${localDate(new Date())}" aria-label="Goes ahead on">`
-			: `<button type="button" class="rd-link" data-ask-change>${i.decide_by ? "change date" : "set a date"}</button>`;
-		return `<p class="ask-lead${due?.soon ? " soon" : ""}">${esc(line)}${i.decide_by ? "." : ", with no date: it waits for you."} ${edit}${i.decide_by ? `<button type="button" class="rd-link" data-ask-nodate>remove</button>` : ""}</p>`;
+			? `<input type="date" class="ask-lead-date" data-ask-date value="${i.decide_by ? localDate(parseTime(i.decide_by)) : ""}" min="${localDate(new Date())}" aria-label="Deadline">`
+			: `<button type="button" class="rd-link" data-ask-change>${i.decide_by ? "Change date" : "Set a date"}</button>`;
+		return `<p class="ask-lead${due?.soon ? " soon" : ""}">${esc(line)} ${edit}${i.decide_by ? `<button type="button" class="rd-link" data-ask-nodate>Remove date</button>` : ""}</p>`;
 	},
 	wire(el, i, r) {
 		el.addEventListener("click", (e) => {
@@ -51,16 +52,16 @@ hooks.readerProps.push({
 			: `<select class="rd-val" data-ask-policy aria-label="Approval"><option value="explicit"${askExplicit(i) ? " selected" : ""}>Explicit answer</option><option value="routine"${!askExplicit(i) ? " selected" : ""}>Routine choice</option></select>`) : "";
 		if (askExplicit(i)) return policy;
 		// A member reads it: what goes ahead by itself is the owner's to set (access.ts).
-		if (MEMBER) return policy + readerProp("If you say nothing", `<span class="rd-text">${esc(askDefaultText(i) || "Nothing: it waits")}${i.decide_by ? ` · ${esc(localDate(parseTime(i.decide_by)))}` : ""}</span>`);
+		if (MEMBER) return policy + readerProp("If unanswered", `<span class="rd-text">${esc(askDefaultText(i) || "Wait for a reply")}${i.decide_by ? ` · ${esc(localDate(parseTime(i.decide_by)))}` : ""}</span>`);
 		const options = i.kind === "decision" && i.pick !== "many" ? optionsOf(i) : [];
 		const what = options.length
-			? `<select class="rd-val" data-ask-default aria-label="If you say nothing">${[["", "Nothing: it waits"], ...options.map((o) => [o, o])].map(([v, l]) => `<option value="${esc(v)}"${v === (i.default_answer || "") ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
-			: i.kind === "notice" ? `<span class="rd-text">It closes as seen</span>`
-			: `<input class="rd-val" data-ask-default value="${esc(askDefaultText(i))}" placeholder="Nothing: it waits" aria-label="If you say nothing">`;
+			? `<select class="rd-val" data-ask-default aria-label="If unanswered">${[["", "Wait for a reply"], ...options.map((o) => [o, o])].map(([v, l]) => `<option value="${esc(v)}"${v === (i.default_answer || "") ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
+			: i.kind === "notice" ? `<span class="rd-text">Mark as seen</span>`
+			: `<input class="rd-val" data-ask-default value="${esc(askDefaultText(i))}" placeholder="Wait for a reply" aria-label="If unanswered">`;
 		const when = askGoesAhead(i)
-			? `<input type="date" class="rd-val" data-ask-when value="${i.decide_by ? localDate(parseTime(i.decide_by)) : ""}" min="${localDate(new Date())}" aria-label="On">${i.decide_by ? `<button type="button" class="rd-link" data-ask-nodate>No date</button>` : ""}`
+			? `<input type="date" class="rd-val" data-ask-when value="${i.decide_by ? localDate(parseTime(i.decide_by)) : ""}" min="${localDate(new Date())}" aria-label="Deadline">${i.decide_by ? `<button type="button" class="rd-link" data-ask-nodate>Remove date</button>` : ""}`
 			: "";
-		return policy + readerProp("If you say nothing", what + when);
+		return policy + readerProp("If unanswered", what + when);
 	},
 	wire(el, i, r) {
 		el.addEventListener("change", (e) => {

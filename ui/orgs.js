@@ -59,7 +59,7 @@ function scopeSwitch() {
 	// Every project in one group: nothing to switch between, unless one is chosen already.
 	if (!s && projectGroups(state.projects).filter((g) => g.projects.length).length < 2) return "";
 	const opts = [["", "All"], ...state.orgs.map((o) => [`org:${o.slug}`, o.name]), ...(MEMBER ? [] : [["personal", "Personal"]])];
-	return `<select class="k-pick nav-scope" aria-label="Show the projects of" title="Show the projects of">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === s ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+	return `<select class="k-pick nav-scope" aria-label="Show projects for" title="Show projects for">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === s ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
 }
 document.addEventListener("click", (e) => {
 	const b = e.target.closest(".nav-grp[data-grp]");

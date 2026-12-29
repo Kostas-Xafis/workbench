@@ -139,7 +139,7 @@
 </form></dialog>
 <dialog id="proj-dlg" class="narrow"><form class="dlg" id="proj-form" autocomplete="off">
 	<b id="proj-title">Add a project</b>
-	<label id="proj-suggest" hidden><span class="hint">A folder next to your projects that isn't on the board yet, or type one below</span><select class="k-pick" aria-label="A folder that isn't on the board yet"></select></label>
+	<label id="proj-suggest" hidden><span class="hint">Choose a folder or enter a path below</span><select class="k-pick" aria-label="A folder that isn't on the board yet"></select></label>
 	<div class="fields" style="grid-template-columns:1fr">
 		<label>Folder<input name="path" required placeholder="~/Projects/my-app" spellcheck="false"></label>
 	</div>
@@ -191,18 +191,18 @@
 			<label>Refresh<select name="every"></select></label>
 		</div>
 		<div class="hint" id="te-about"></div>
-		<label class="field-col" id="te-command-field">Command: runs in the project's folder with your shell's PATH; what it prints is the reading
+		<label class="field-col" id="te-command-field">Command<span class="hint">Runs in the project folder using your shell’s PATH. The tracker reads the command’s output.</span>
 			<textarea name="command" rows="3" spellcheck="false" placeholder="echo &quot;Android 12/15&quot;; echo &quot;iOS 3/15&quot;"></textarea></label>
 		<div class="fields" id="te-params"></div>
-		<details class="te-more fold" data-key="te-more"><summary>Display: allowance, unit, levels, link</summary>
+		<details class="te-more fold" data-key="te-more"><summary>Display and alert levels</summary>
 			<div class="fields">
 				<label>Max<input name="max" inputmode="decimal" placeholder="from the reading"></label>
 				<label>Unit<input name="unit" maxlength="16" placeholder="builds, min, %"></label>
 				<label>Warn at<input name="warn" placeholder="75%"></label>
 				<label>Bad at<input name="bad" placeholder="90%"></label>
 			</div>
-			<div class="hint" style="margin:6px 0 8px">Levels are a share of max (90%) or a number; when low is bad, put bad below warn (warn 20%, bad 10%).</div>
-			<label class="field-col">Link: a page with the details<input name="url" placeholder="https://…"></label>
+			<div class="hint" style="margin:6px 0 8px">Enter a number or a percentage of the maximum. To flag low values, set the warning above the critical level, for example 20% and 10%.</div>
+			<label class="field-col">Link to details<input name="url" placeholder="https://…"></label>
 		</details>
 		<div class="error" id="te-err"></div>
 		<div class="row"><span class="spacer"></span><button type="button" class="ghost" id="te-cancel">Cancel</button><button type="submit" class="primary">Save</button></div>
@@ -222,7 +222,7 @@
 <dialog id="env-dlg" class="narrow"><form class="dlg" id="env-form" autocomplete="off">
 	<b id="env-title">Export as .env</b>
 	<div id="env-pick">
-		<div class="row" style="margin-bottom:6px"><span class="hint">Pick the secrets to include. Names that aren't valid variable names are converted.</span></div>
+		<div class="row" style="margin-bottom:6px"><span class="hint">Choose which secrets to export. Workbench adjusts names to make them valid environment variables.</span></div>
 		<div id="env-list"></div>
 	</div>
 	<textarea id="env-out" readonly spellcheck="false" hidden></textarea>
@@ -252,7 +252,7 @@
 	<input class="pw-input" type="password" name="cur" required placeholder="Current password" autocomplete="off">
 	<input class="pw-input" type="password" name="pw" required placeholder="New password (10+ characters)" autocomplete="off">
 	<input class="pw-input" type="password" name="pw2" required placeholder="New password again" autocomplete="off">
-	<div class="hint">Every secret is decrypted and encrypted again here, then swapped in at once.</div>
+	<div class="hint">This browser re-encrypts all secrets with your new password and saves them together.</div>
 	<div class="error" id="rekey-err"></div>
 	<div class="row"><span class="spacer"></span><button type="button" class="ghost" id="rekey-cancel">Cancel</button><button type="submit" class="primary">Change</button></div>
 </form></dialog>

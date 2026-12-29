@@ -62,7 +62,7 @@ function reportMark(r) {
 const reportHref = (r) => `#report/${r.id}`;
 const isCurrent = (r) => state.report?.id === r.id;
 
-const NO_REPORTS = "None yet. Agents publish pages here, such as a status, a plan or release notes (<code>wb report page.html</code>).";
+const NO_REPORTS = "No pages yet. Agents can publish project updates, plans or release notes here (<code>wb report page.html</code>).";
 // A report as a line: its icon (or the page glyph), its title and how long ago it changed.
 const ritem = (r) => `<a class="ritem" href="${reportHref(r)}" title="${esc(r.title)} · v${r.version}" aria-current="${isCurrent(r)}">${reportMark(r) || DOC}<span>${esc(r.title)}</span><small>${esc(ago(r.updated_at).replace(" ago", ""))}</small></a>`;
 const canMoveGroups = (reports) => !!state.project && reports.filter((g) => g.grp).length > 1;
@@ -106,7 +106,7 @@ function linkListHtml(links = linkGroups()) {
 const linkTools = () => `<span class="tools">
 	<button class="icon-btn" id="link-new" title="Add a link" aria-label="Add a link"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.6"><path d="M8 3v10M3 8h10"/></g></svg></button>
 	${state.links.length ? `<button class="icon-btn" id="link-edit" title="${editingLinks ? "Done editing" : "Edit links"}" aria-pressed="${editingLinks}" aria-label="Edit links"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.4"><path d="M10.5 2.5l3 3-8 8H2.5v-3z"/></g></svg></button>` : ""}
-	${editingLinks ? `<button class="icon-btn" id="link-refresh" title="Look up every site's icon again" aria-label="Refresh icons"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.5"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8"/></g></svg></button>` : ""}</span>`;
+	${editingLinks ? `<button class="icon-btn" id="link-refresh" title="Refresh all website icons" aria-label="Refresh icons"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.5"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8"/></g></svg></button>` : ""}</span>`;
 
 // Data sources a report can call with wb.fetch (wb source add): names and base URLs, never header values.
 const PLUG = `<svg class="doc-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"><g stroke-width="1.3"><ellipse cx="8" cy="3.75" rx="5" ry="2"/><path d="M3 3.75v8.5c0 1.1 2.24 2 5 2s5-.9 5-2v-8.5M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></g></svg>`;

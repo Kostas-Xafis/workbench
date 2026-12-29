@@ -157,7 +157,7 @@ function render(change = "") {
 	paint(main, details + (available.length ? `<div class="us-tiles">${["users", "paying", "visits", "revenue"].map(tile).join("")}</div>${chart}` : empty) +
 		(table ? `<div class="an-line"><h2>${ui.slug ? "Daily readings" : "Projects"}</h2><span>${esc(source || (ui.slug ? "Imported" : "Ranked by " + labels[metric].toLowerCase()))}</span></div>
 		<div class="us-card us-table"><table><thead><tr><th>${ui.slug ? "Date" : "Project"}</th>${columns.map(k => `<th class="r">${labels[k]}</th>`).join("")}</tr></thead><tbody>${table}</tbody></table></div>` : "") +
-		`<p class="an-note">A dash means no reading. User counts use each project’s latest report in the period. Visits, signups and revenue add up reported days. Changes compare complete readings with the preceding ${ui.range} days.${currencies.length > 1 ? " Revenue includes only " + esc(currency) + "." : ""}
+		`<p class="an-note">A dash means there’s no data. User counts come from each project’s latest report in this period. Visits, signups and revenue are totals for the days reported. Changes compare complete data with the previous ${ui.range} days.${currencies.length > 1 ? " Revenue includes only " + esc(currency) + "." : ""}
 		${selected.some(p => feedNames(p).includes("Cloudflare")) ? "Cloudflare visits are sampled website estimates." : ""}
 		${selected.some(p => feedNames(p).includes("Users report")) ? "The Users report counts signups among current accounts. Trials and grants are excluded from paying users." : ""}</p>`);
 	if (!available.length) return;
@@ -206,7 +206,7 @@ function paidShare(groups) {
 	return `<div class="us-card an-share"><h2>Paid share</h2>
 		<div class="an-ring">${ringSvg(100 * (share ?? 0), 136, 13)}<b>${share == null ? "—" : pct(share)}</b></div>
 		${line("Paying users", paying)}${line("Other users", users == null ? null : users - paying)}
-		<div class="an-note">${matching.length ? `Based on ${int(users)} users across ${matching.length} project${matching.length === 1 ? "" : "s"}` : "Needs users and paying users on the same day."}</div></div>`;
+		<div class="an-note">${matching.length ? `Based on ${int(users)} users across ${matching.length} project${matching.length === 1 ? "" : "s"}` : "Report total users and paying users for the same day to see the percentage."}</div></div>`;
 }
 
 // Bars for the selected period, a dashed line for the preceding period. Missing days break the line.

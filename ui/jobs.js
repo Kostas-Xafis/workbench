@@ -90,7 +90,7 @@ function jbAdvance(before, after) {
 	}
 }
 function jbRunning(j) {
-	const quiet = j.lost ? chip(`no word for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
+	const quiet = j.lost ? chip(`no update for ${Math.max(1, Math.round(j.quiet / 60))} min`, "stuck") : "";
 	return `<div class="jb-row${j.lost ? " is-lost" : ""}" title="${esc(j.command)}">
 		<div class="jb-main"><div class="jb-title">${esc(j.title)}</div>${quiet}</div>
 		${jbBits(j.project ? esc(projectName(j.project)) : "", jbRef(j.item), `<span class="jb-live">running ${esc(took(j.started_at))}</span>`, jbEta(j))}
@@ -179,14 +179,14 @@ function jobsRender() {
 	paint(jbSec.querySelector(".jb-filter"), jobs.ref ? `for wb-${esc(jobs.ref)} · <a href="#jobs">All jobs</a>` : "");
 	if (!jobs.data) {
 		none.hidden = false;
-		paint(none, "This board doesn't list jobs yet: update it, and they show here.");
+		paint(none, "Update Workbench to see jobs here.");
 		return;
 	}
 	const devs = jbView(jobs.ref), gh = jbGhView(jobs.ref);
 	jbSec.querySelector("h2 i").textContent = [...devs,...gh].reduce((n, d) => n + d.running.length, 0) || "";
 	none.hidden = !!(devs.length || gh.length);
-	const empty = `No jobs. Long local work shows here when an agent runs it with <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " Runs on GitHub show by themselves." : ""}`;
-	paint(none, devs.length || gh.length ? "" : jobs.ref ? "No current or recent jobs in this group for this item." : empty);
+	const empty = `No recent jobs. To track a long-running command here, use <code>wb job run "what it is" -- &lt;command&gt;</code>.${jobs.data.github ? " GitHub Actions runs appear automatically." : ""}`;
+	paint(none, devs.length || gh.length ? "" : jobs.ref ? "No recent jobs for this item in the selected group." : empty);
 	// A block's own HTML is fixed (only its name), so the poll leaves an open "Finished today" and the focus alone;
 	// what changes is painted into its parts.
 	const list = jbSec.querySelector(".jb-devs");

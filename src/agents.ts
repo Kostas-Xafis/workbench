@@ -239,7 +239,7 @@ function projectsOf(db: Db, project: string) {
 	return [p];
 }
 
-const STILL: Record<string, string> = { todo: "still in to-do", doing: "still marked doing", waiting: "still marked waiting" };
+const STILL: Record<string, string> = { todo: "still queued", doing: "still marked as in progress", waiting: "still on hold" };
 /** Why a branch can't be merged yet: an agent item on it is open, or an agent is on a finished one. "" when it can. */
 export function branchBusy(db: Db, project: string, branch: string): string {
 	const rows = db
@@ -249,8 +249,8 @@ export function branchBusy(db: Db, project: string, branch: string): string {
 		)
 		.all(project, branch) as { title: string; status: Item["status"] }[];
 	const open = rows.filter((r) => r.status !== "done");
-	if (open.length > 1) return `${open.length} items on this branch are still open: finish them first`;
-	if (open.length) return `"${open[0].title}" on this branch is ${STILL[open[0].status]}: finish it first`;
+	if (open.length > 1) return `${open.length} items on this branch are still open. Finish them before merging.`;
+	if (open.length) return `"${open[0].title}" on this branch is ${STILL[open[0].status]}. Finish it before merging.`;
 	return rows.length ? `an agent is still on "${rows[0].title}", on this branch` : "";
 }
 
@@ -520,7 +520,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 		});
 	}
 	for (const [slug, u] of unknown)
-		limits.push(`${slug}: the board can't tell which branches are merged (${u.why}), so ${u.n} finished item${u.n === 1 ? "" : "s"} with a branch ${u.n === 1 ? "isn't" : "aren't"} under waiting to be merged.`);
+		limits.push(`${slug}: Workbench couldn’t verify the merge status of ${u.n} finished item${u.n === 1 ? "" : "s"} (${u.why}). Check the project before merging.`);
 
 	// ---- Finished ----
 	const lately = done.filter((i) => (i.done_at ?? "") >= since);

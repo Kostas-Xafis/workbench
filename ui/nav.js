@@ -134,7 +134,7 @@ const navPageRow = (r) => `<a class="nav-row" href="${reportHref(r)}"${isCurrent
 // Keep each project's group order, with ungrouped pages first so they sit under the project name.
 function navPages() {
 	const all = reportGroups("").filter((g) => inGroup(g.project));
-	if (!all.length) return emptyState("No pages yet", "Agents publish them, such as a status, a plan or release notes.");
+	if (!all.length) return emptyState("No pages yet", "Agents can publish project updates, plans and release notes here.");
 	return [...new Set(all.map((g) => g.project))].map((slug) => {
 		const p = state.projects.find((x) => x.slug === slug), gs = all.filter((g) => g.project === slug);
 		return `<div class="nav-head">${p ? `<span class="nav-ic">${logo(p)}</span>` : ""}<span class="nav-t">${esc(projectName(slug))}</span></div>

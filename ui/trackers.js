@@ -36,7 +36,7 @@ function trkTip(t) {
 		r?.resets_at ? `resets ${day(r.resets_at)} (${inDays(r.resets_at)})` : "",
 		r?.note ?? "",
 		t.error ? `last read failed: ${t.error}` : "",
-		t.stale ? "stale: it hasn't read for a while" : "",
+		t.stale ? "readings are overdue" : "",
 		t.kind === "manual" ? (t.read_at ? `recorded ${ago(t.read_at)}` : "") : t.read_at ? `read ${ago(t.read_at)} · ${everyText(t.every)}` : "",
 	].filter(Boolean).join("\n");
 }
@@ -127,7 +127,7 @@ function showTrackerView() {
 	$("#tv-ref").dataset.copy = t.ref;
 	$("#tv-scope").textContent = t.project ? projectName(t.project) : "Every project";
 	const ms = t.reading?.meters ?? [];
-	$("#tv-meters").innerHTML = ms.length ? ms.map((m) => meterRow(m, { none: ms.length === 1 ? "" : "—", detail: true })).join("") :`<span class="hint" style="grid-column:1/-1">${t.kind === "manual" ? "No reading yet: record one below." : t.error ? "No reading yet: the last read failed." : "No reading yet."}</span>`;
+	$("#tv-meters").innerHTML = ms.length ? ms.map((m) => meterRow(m, { none: ms.length === 1 ? "" : "—", detail: true })).join("") :`<span class="hint" style="grid-column:1/-1">${t.kind === "manual" ? "Add the first reading below." : t.error ? "The last attempt to get a reading failed." : "No reading yet."}</span>`;
 	const r = t.reading;
 	$("#tv-info").innerHTML = [
 		r?.resets_at ? `<span>Resets ${esc(day(r.resets_at))} (${inDays(r.resets_at)})</span>` : "",
@@ -203,7 +203,7 @@ async function editTracker(t) {
 	nameTouched = !!t.id;
 	setOptions(trkForm.project, [{ value: "", label: "Every project" }, ...state.projects.map((p) => ({ value: p.slug, label: p.name }))]);
 	setOptions(trkForm.kind, [
-		{ value: "manual", label: "By hand: you or an agent record it" },
+		{ value: "manual", label: "Manual entry" },
 		{ value: "command", label: "A shell command" },
 		...Object.entries(presets).map(([k, p]) => ({ value: k, label: `${p.title} (built in)` })),
 	]);
@@ -228,10 +228,10 @@ function showKind() {
 	trkForm.command.disabled = k === "command" && !LOCAL;
 	trkForm.every.closest("label").hidden = k === "manual";
 	$("#te-about").textContent = k === "manual"
-		? "Record readings in this dialog, with wb track, or from an agent (the tracker tool, action record). Readings look like 12/15, a line per meter (Android 12/15), or a state (In review)."
+		? "Enter a reading here, use wb track or ask an agent to record it. Enter a value like 12/15, a status like “In review” or one line per meter like “Android 12/15”."
 		: k === "command"
-			? (LOCAL ? "It prints 12/15, a line per meter (Android 12/15), a state (In review), or JSON: {value, max, unit} or {meters: [...], note, resets_at, url}. Exit code non-zero = failed."
-				: "A command runs on the board's computer, so it can be set only there (localhost) or with wb tracker.")
+			? (LOCAL ? "Print a value like 12/15, one line per meter (Android 12/15), a status (In review) or JSON in either format {value, max, unit} or {meters: [...], note, resets_at, url}. A nonzero exit code means the command failed."
+				: "Set the command on the computer running Workbench, either at localhost or with wb tracker.")
 			: p?.about ?? "";
 	$("#te-params").innerHTML = p ? Object.entries(p.options).map(([name, o]) =>
 		`<label title="${esc(o.about)}">${esc(name)}<input data-param="${esc(name)}" value="${esc(trkEditing?.kind === k ? (trkEditing.options?.[name] ?? "") : "")}" placeholder="${esc(o.default ?? "automatic")}"><small class="hint">${esc(o.about)}</small></label>`).join("") : "";
@@ -261,7 +261,7 @@ trkForm.addEventListener("submit", async (e) => {
 		max: trkForm.max.value.trim() === "" ? null : Number(trkForm.max.value.replace(/,/g, "")),
 		unit: trkForm.unit.value.trim(), warn: trkForm.warn.value.trim(), bad: trkForm.bad.value.trim(), url: trkForm.url.value.trim(),
 	};
-	if (body.max !== null && !Number.isFinite(body.max)) return ($("#te-err").textContent = "Max is a number.");
+	if (body.max !== null && !Number.isFinite(body.max)) return ($("#te-err").textContent = "Enter a number for the maximum.");
 	if (kind === "command" && LOCAL) body.command = trkForm.command.value.trim();
 	// Empty fields go too: on an edit, "" removes that option (the server merges options into the current ones).
 	if (trkPresets[kind]) body.options = Object.fromEntries([...$("#te-params").querySelectorAll("[data-param]")].map((i) => [i.dataset.param, i.value.trim()]));

@@ -53,13 +53,13 @@ async function loadSecrets() {
 async function loadAccess(auth) {
 	try { vault.access = await vaultApi("/api/vault/access", auth); } catch { vault.access = []; }
 }
-const ACCESS_END = { "denied": "you said no", "wrong-password": "wrong password 3 times", "no-answer": "nobody answered", "failed": "the window didn't open", "off": "refused: agent requests are off" };
+const ACCESS_END = { "denied": "you denied the request", "wrong-password": "three incorrect passwords", "no-answer": "no response", "failed": "the window didn't open", "off": "agent requests are off" };
 function accessRow(a) {
 	const names = a.secrets.map((id) => vault.secrets.find((s) => s.id === id)?.name ?? "a deleted secret");
-	const asked = a.what === "names" ? "the names" : `${a.asked} secret${a.asked === 1 ? "" : "s"}`;
+	const asked = a.what === "names" ? "secret names" : `${a.asked} secret${a.asked === 1 ? "" : "s"}`;
 	const what = a.outcome !== "given" ? `asked for ${asked} · ${ACCESS_END[a.outcome] ?? a.outcome}`
-		: a.what === "names" ? "saw the names"
-		: names.length ? `got <code>${names.map(esc).join("</code>, <code>")}</code> · ${a.delivery === "text" ? "in its conversation" : "in a private file"}`
+		: a.what === "names" ? "viewed secret names"
+		: names.length ? `received <code>${names.map(esc).join("</code>, <code>")}</code> · ${a.delivery === "text" ? "in the agent’s conversation" : "in a private file"}`
 		: `asked for ${asked} · none found`;
 	return `<div class="v-access${a.outcome === "given" ? "" : " no"}"><span>${esc(ago(a.at))}</span><b>${esc(a.project ? projectName(a.project) : "No project")}</b><span>${what}</span></div>`;
 }
@@ -91,7 +91,7 @@ async function openVault() {
 
 function vaultTimesText() {
 	const m = lockMinutes(), s = showSeconds();
-	return `Locks when you leave the vault or after ${m} idle minute${m === 1 ? "" : "s"}. A shown value hides again after ${s} seconds.`;
+	return `The vault locks when you leave or after ${m} minute${m === 1 ? "" : "s"} of inactivity. Revealed values disappear after ${s} seconds.`;
 }
 
 const vaultCard = (title, text, form = "") =>
@@ -101,26 +101,26 @@ const vaultCard = (title, text, form = "") =>
 function renderVault() {
 	const el = $("#vault-view");
 	if (!canVault()) {
-		el.innerHTML = vaultCard("Vault unavailable here", `The vault opens only on this computer, at <a href="http://localhost:${esc(location.port)}/#vault">localhost</a>. On this address the browser offers no encryption, and secrets shouldn't cross the network.`);
+		el.innerHTML = vaultCard("Vault unavailable here", `Open the vault on the computer running Workbench at <a href="http://localhost:${esc(location.port)}/#vault">localhost</a>. Your browser can’t encrypt secrets at this address.`);
 		return;
 	}
 	if (vault.error) { el.innerHTML = vaultCard("Vault unavailable", esc(vault.error)); return; }
 	if (vault.info === undefined) { el.innerHTML = vaultCard("Vault", "Loading…"); return; }
 	if (!vault.info) {
-		el.innerHTML = vaultCard("Set up the vault", "Choose a password for your secrets. It is never stored or sent anywhere: secrets are encrypted with it right here, and the board keeps only the encrypted text.",
+		el.innerHTML = vaultCard("Set up the vault", "Choose a password to encrypt your secrets in this browser. Workbench stores only the encrypted data. Your password never leaves this device.",
 			`<form id="vault-setup" autocomplete="off">
 				<input class="pw-input" type="password" name="pw" required placeholder="Vault password (10+ characters)" autocomplete="off">
-				<input class="pw-input" type="password" name="pw2" required placeholder="Same password again" autocomplete="off">
-				<div class="caution">Forget it and the secrets are gone for good: nobody can recover them.</div>
+				<input class="pw-input" type="password" name="pw2" required placeholder="Confirm password" autocomplete="off">
+				<div class="caution">Keep this password somewhere safe. If you lose it, you can’t recover your secrets.</div>
 				<div class="error"></div><button class="primary">Create vault</button></form>`);
 		return el.querySelector("input").focus();
 	}
 	if (!vault.key) {
 		el.innerHTML = vault.then === "rekey"
-			? vaultCard("Change the vault password", "Enter the current password first. Then you choose the new one, and every secret is encrypted again under it.",
+			? vaultCard("Change the vault password", "Enter your current password. You’ll then choose a new one to encrypt all your secrets again.",
 				`<form id="vault-unlock" autocomplete="off"><input class="pw-input" type="password" name="pw" required placeholder="Current password" autocomplete="off" aria-label="Current password">
 				<div class="error"></div><button class="primary">Continue</button></form>`)
-			: vaultCard("The vault is locked", "Enter the vault password to see your secrets' names. Showing or copying a value asks for it again.",
+			: vaultCard("The vault is locked", "Enter your password to see the names of your secrets. You’ll need it again to reveal or copy a value.",
 			`<form id="vault-unlock" autocomplete="off"><input class="pw-input" type="password" name="pw" required placeholder="Vault password" autocomplete="off">
 				<div class="error"></div><button class="primary">Unlock</button></form>`);
 		return el.querySelector("input").focus();
@@ -143,7 +143,7 @@ function renderVault() {
 	};
 	const groups = scopes.map((slug) => [slug, visible.filter((s) => s.project === slug)]).filter(([, list]) => list.length)
 		.map(([slug, list]) => `<div class="v-group">${esc(slug ? projectName(slug) : "Every project")}</div>${list.map(row).join("")}`).join("");
-	el.innerHTML = `<div class="vault-head"><button class="ghost sm" data-act="board">← Inbox</button><div><h2>Secrets</h2><small>${esc(state.project ? `${projectName(state.project)}, and those shared with every project` : "All projects")}</small></div>
+	el.innerHTML = `<div class="vault-head"><button class="ghost sm" data-act="board">← Inbox</button><div><h2>Secrets</h2><small>${esc(state.project ? `${projectName(state.project)} and shared secrets` : "All projects")}</small></div>
 		<span class="spacer"></span>
 		<button class="primary sm" data-act="add">+ Add secret</button>
 		<button class="ghost sm" data-act="env"${visible.length ? "" : " disabled"}>Export .env</button>
@@ -158,8 +158,8 @@ function vaultAccessBlock() {
 	const list = vault.access.filter((a) => !state.project || !a.project || a.project === state.project).slice(0, 12);
 	const on = setting("vault.agents") ?? true;
 	const lead = on
-		? "An agent can ask for secrets by name: a window on this computer shows what and why, and gives them only when you type the vault password there."
-		: "Agents can't ask for secrets: it's turned off.";
+		? "When an agent requests a secret, a window on this computer shows what it needs and why. Enter your vault password there to approve the request."
+		: "Agents can’t request secrets while this is off.";
 	return `<div class="v-group">Agent requests</div><p class="hint v-agents">${esc(lead)} <a href="#settings/privacy">${on ? "Turn off" : "Turn on"}</a></p>
 		${list.map(accessRow).join("")}`;
 }
@@ -436,7 +436,7 @@ function openEnv() {
 $("#env-form").addEventListener("submit", async (e) => {
 	e.preventDefault();
 	const ids = [...$("#env-list").querySelectorAll("input:checked")].map((c) => Number(c.value));
-	if (!ids.length) return ($("#env-err").textContent = "Pick at least one secret.");
+	if (!ids.length) return ($("#env-err").textContent = "Select at least one secret to export.");
 	const creds = await askPassword(`Export ${ids.length} secret${ids.length > 1 ? "s" : ""}: vault password`);
 	if (!creds) return;
 	try {

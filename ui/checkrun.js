@@ -83,8 +83,8 @@ function ckTop() {
 
 function ckExpect(open) {
 	const d = ck.data;
-	return (d.right ? `<details class="ck-exp right"${open ? " open" : ""}><summary>What right looks like</summary><div>${md(d.right)}</div></details>` : "") +
-		(d.wrong ? `<details class="ck-exp wrong"${open ? " open" : ""}><summary>What wrong looks like</summary><div>${md(d.wrong)}</div></details>` : "");
+	return (d.right ? `<details class="ck-exp right"${open ? " open" : ""}><summary>Expected result</summary><div>${md(d.right)}</div></details>` : "") +
+		(d.wrong ? `<details class="ck-exp wrong"${open ? " open" : ""}><summary>Signs of a problem</summary><div>${md(d.wrong)}</div></details>` : "");
 }
 
 const ckState = (r) => r.result === "pass" ? ckIc("tick") : r.result === "fail" ? ckIc("cross") : "";
@@ -112,16 +112,16 @@ function ckOverview() {
 		return `${head}<button type="button" class="ck-row ${r.result}" data-ck-step="${i + 1}"><span class="ck-badge">${ckState(r) || r.n}</span>
 			<span class="ck-rt"><span class="t">${ckPlain(r.title)}</span>${ckWhy(r) ? `<small>${esc(ckWhy(r))}</small>` : ""}</span></button>`;
 	}).join("");
-	const intro = d.item.status === "waiting" ? "This check is waiting on something, so there is nothing to run yet."
+	const intro = d.item.status === "waiting" ? "This check is blocked. You can run it once the related work is done."
 		: closed ? "This check is closed."
-		: !d.started ? `${n === 1 && !d.steps[0].detail ? "One step" : `${n} step${n > 1 ? "s" : ""}`}. Each one: try it, then Pass or Fail. Your answers are saved as you go, so you can carry on at another device.`
-		: `${answered} of ${n} done${failed ? `, ${failed} failed` : ""}. Saved: you can carry on at another device.`;
+		: !d.started ? `${n === 1 && !d.steps[0].detail ? "One step" : `${n} step${n > 1 ? "s" : ""}`}. Try each step and choose Pass or Fail. Your progress saves automatically, even if you switch devices.`
+		: `${answered} of ${n} done${failed ? `, ${failed} failed` : ""}. Progress saved. You can continue on another device.`;
 	let bar = "";
 	if (!closed) {
 		const go = !d.started ? `<button type="button" class="ck-go" data-ck-step="1">Start</button>`
 			: !ckAllDone() ? `<button type="button" class="ck-go" data-ck-step="${ckFirstOpen() + 1}">Continue at step ${ckFirstOpen() + 1}</button>`
-			: `<button type="button" class="ck-go${failed ? " fail" : ""}" data-ck-finish>${failed ? `Finish and file ${failed} bug${failed > 1 ? "s" : ""}` : "Finish: all passed"}</button>`;
-		const note = ckAllDone() ? `<p class="ck-note">${failed ? "Each failed step becomes a bug for an agent, with your words and photos. This check then waits on them." : "The check is marked done."}</p>` : "";
+			: `<button type="button" class="ck-go${failed ? " fail" : ""}" data-ck-finish>${failed ? `Finish and file ${failed} bug${failed > 1 ? "s" : ""}` : "Finish check"}</button>`;
+		const note = ckAllDone() ? `<p class="ck-note">${failed ? "Finishing creates a bug for each failed step, including your notes and photos. You can rerun the check after the fixes." : "All steps passed. Finish to close this check."}</p>` : "";
 		bar = `<footer class="ck-bar">${note}${go}${d.started ? `<button type="button" class="ck-link${ck.sure ? " sure" : ""}" data-ck-reset>${ck.sure ? "Tap again to clear every answer" : "Start over"}</button>` : ""}</footer>`;
 	}
 	return `<div class="ck-wrap">${ckTop()}<div class="ck-main"><p class="ck-intro">${esc(intro)}</p>${ckReferences()}${ckExpect(false)}<div class="ck-list">${rows}</div></div>${bar}</div>`;
@@ -138,7 +138,7 @@ function ckStep(at) {
 	return `<div class="ck-wrap">${ckTop()}<div class="ck-main">
 		<div class="ck-eyebrow"><span>Step ${at + 1} of ${n}</span>${s.group ? `<span class="grp">${esc(s.group)}</span>` : ""}</div>
 		<div class="ck-step">${ckPlain(s.title)}</div>${detail}${ckReferences(at + 1)}${ckExpect(last)}
-		<textarea class="ck-words${need ? " need" : ""}" data-ck-words rows="2" placeholder="A few words (needed if it fails)" aria-label="A few words about this step">${esc(words)}</textarea>
+		<textarea class="ck-words${need ? " need" : ""}" data-ck-words rows="2" placeholder="Describe any problem, or attach a photo." aria-label="Notes for this step">${esc(words)}</textarea>
 		${need ? '<p class="ck-need">Say what went wrong, or add a photo.</p>' : ""}
 		<div class="ck-photos" data-view-group>${photos}<label class="ck-add">${ckIc("camera")}<span>Add photo</span><input type="file" accept="image/*" capture="environment" data-ck-photo></label><label class="ck-add ck-pick">${ckIc("image")}<span>From gallery</span><input type="file" accept="image/*" data-ck-photo></label></div>
 	</div>
@@ -154,8 +154,8 @@ function ckEnd() {
 	const body = failed
 		? `<h2>${d.bugs.length} bug${d.bugs.length > 1 ? "s" : ""} filed</h2><p>${esc(d.summary)} out of ${d.steps.length}.</p>
 			<div class="ck-bugs">${bugs}</div>
-			<div class="ck-what">Each bug has the step, what should happen, your words and your photos, and is with an agent. This check now waits on them: when they are all finished it comes back to your to-do by itself, to run again.</div>`
-		: `<h2>All ${d.steps.length} step${d.steps.length > 1 ? "s" : ""} passed</h2><p>${esc(d.summary)}.</p><div class="ck-what">The check is done.</div>`;
+			<div class="ck-what">Agents received the failed steps, expected results, notes and photos. Once all the bugs are fixed, this check will return to your Inbox for another try.</div>`
+		: `<h2>${d.steps.length === 1 ? "Step passed" : `All ${d.steps.length} steps passed`}</h2><p>${esc(d.summary)}.</p><div class="ck-what">The check is done.</div>`;
 	return `<div class="ck-wrap">${ckTop()}<div class="ck-main"><div class="ck-end"><div class="big${failed ? " fail" : ""}">${ckIc(failed ? "cross" : "tick")}</div>${body}</div></div>
 		<footer class="ck-bar"><button type="button" class="ck-go" data-ck-back>Back to the board</button></footer></div>`;
 }
@@ -307,8 +307,8 @@ hooks.readerDoc.push({
 		if (!d) return d === false ? "" : `<div class="ck-read"><span class="rd-label">Steps</span><p class="rd-muted">Loading…</p></div>`;
 		const done = d.results.filter((x) => x.result).length, failed = d.results.filter((x) => x.result === "fail").length;
 		const said = d.finished ? (d.outcome === "passed" ? "Last run: all passed." : `Last run: ${d.summary}.`)
-			: done ? `${done} of ${d.steps.length} done${failed ? `, ${failed} failed` : ""}. Saved: you can carry on at another device.` : "";
-		const go = ckRunnable(i) ? `<button type="button" class="primary" data-ck-run="${esc(i.ref)}">${done && !d.finished ? `Continue at step ${ckFirstOpenOf(d) + 1}` : "Start check"}</button><span class="rd-muted">Mark each step pass or fail. A failure creates a bug.</span>` : "";
+			: done ? `${done} of ${d.steps.length} done${failed ? `, ${failed} failed` : ""}. Progress saved. You can continue on another device.` : "";
+		const go = ckRunnable(i) ? `<button type="button" class="primary" data-ck-run="${esc(i.ref)}">${done && !d.finished ? `Continue at step ${ckFirstOpenOf(d) + 1}` : "Start check"}</button><span class="rd-muted">Choose Pass or Fail for each step. Finishing creates a bug for each failure.</span>` : "";
 		return `<div class="ck-read"><span class="rd-label">Steps</span>${said ? `<p class="rd-muted ck-r-state">${esc(said)}</p>` : ""}${go ? `<div class="rd-act-foot">${go}</div>` : ""}<ol class="ck-r-list">${ckReaderList(d)}</ol></div>`;
 	},
 });

@@ -85,13 +85,13 @@ function renderNotify() {
 	b.hidden = !(appNotify || "Notification" in window);
 	const on = notifyOn();
 	b.setAttribute("aria-pressed", on);
-	b.title = on ? `${pushActive() ? "Notifications on, even with the board closed" : "Desktop notifications on"}${quietAt() ? ", quiet hours now" : ""}. Settings → Notifications chooses which` : "Turn on notifications";
+	b.title = on ? `${pushActive() ? "Notifications on, even with the board closed" : "Desktop notifications on"}${quietAt() ? ", quiet hours now" : ""}. Choose alerts in Settings → Notifications` : "Turn on notifications";
 }
 async function setNotifyOn(on) {
 	if (on && !appNotify && Notification.permission !== "granted" && (await Notification.requestPermission()) !== "granted") {
 		renderNotify();
 		renderSettings();
-		return toast(Notification.permission === "denied" ? "Notifications are blocked for this page in the browser settings" : "Notifications stay off: the browser wasn't allowed to show them");
+		return toast(Notification.permission === "denied" ? "Notifications are blocked for this page in the browser settings" : "Allow notifications in your browser to turn them on");
 	}
 	notify.on = on;
 	localSet("notify", on ? "on" : "off");
@@ -100,7 +100,7 @@ async function setNotifyOn(on) {
 	if (pushable() && on && !(await pushSubscribe())) {
 		renderNotify();
 		renderSettings();
-		return toast("On, but only while the board is open: this device couldn't sign up for them with the board closed");
+		return toast("This device couldn’t enable background notifications. Keep Workbench open to receive alerts.");
 	}
 	if (pushable() && !on) await pushUnsubscribe();
 	renderNotify();
@@ -143,12 +143,12 @@ function summarise(held) {
 	const n = (k) => held.filter((h) => h.kind === k).length;
 	const s = (c) => (c === 1 ? "" : "s");
 	const parts = [
-		n("needs") && (n("needs") === 1 ? "1 thing needs you" : `${n("needs")} things need you`),
-		n("done") && (n("done") === 1 ? "1 finished by an agent" : `${n("done")} finished by agents`),
+		n("needs") && (n("needs") === 1 ? "1 item needs your attention" : `${n("needs")} items need your attention`),
+		n("done") && (n("done") === 1 ? "1 item completed" : `${n("done")} items completed`),
 		n("stuck") && (n("stuck") === 1 ? "1 agent is waiting" : `${n("stuck")} agents are waiting`),
-		n("resumed") && (n("resumed") === 1 ? "1 agent can carry on" : `${n("resumed")} agents can carry on`),
+		n("resumed") && (n("resumed") === 1 ? "1 agent can resume work" : `${n("resumed")} agents can resume work`),
 		n("reports") && `${n("reports")} report${s(n("reports"))} added or updated`,
-		n("trackers") && `${n("trackers")} tracker${s(n("trackers"))} to look at`,
+		n("trackers") && `${n("trackers")} tracker${s(n("trackers"))} to check`,
 	].filter(Boolean);
 	const first = held.find((h) => h.kind === "needs");
 	ping("While you were away", parts.join(" · ") + (first ? `\n${first.body}` : ""), "wb-away", () => openTarget({ inbox: 1 }), { inbox: 1 });
@@ -171,7 +171,7 @@ async function notifyCheck() {
 			if (mine(i) && !mine(was)) ev("needs", `Needs you · ${where}`, `${i.kind}: ${i.title}`, `wb-${i.ref}`, { item: i.id });
 			else if (i.owner === "agent" && i.status === "done" && was && was.status !== "done") ev("done", `Done · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 			// Back to todo from waiting on another item: the answer or the finished work it waited for came in (links.ts).
-			else if (i.owner === "agent" && i.status === "todo" && was && was.status === "waiting" && was.waiting_on > 0) ev("resumed", `Can carry on · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
+			else if (i.owner === "agent" && i.status === "todo" && was && was.status === "waiting" && was.waiting_on > 0) ev("resumed", `Ready to resume · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 		}
 		// A tracker that starts to warn, turns bad, or stops reading.
@@ -181,7 +181,7 @@ async function notifyCheck() {
 			if (!was) continue;
 			const where = t.project ? projectName(t.project) : "every project";
 			const worst = t.reading?.meters.filter((m) => m.level === t.level).map(meterPlain).join(" · ") ?? "";
-			if (RANK[t.level] > RANK[was.level] && RANK[t.level] >= 2) ev("trackers", `${t.level === "bad" ? "Tracker bad" : "Tracker warning"} · ${where}`, `${t.title}: ${worst}`, `trk-${t.id}`, { tracker: t.id });
+			if (RANK[t.level] > RANK[was.level] && RANK[t.level] >= 2) ev("trackers", `${t.level === "bad" ? "Tracker alert" : "Tracker warning"} · ${where}`, `${t.title}: ${worst}`, `trk-${t.id}`, { tracker: t.id });
 			else if (t.error && !was.error) ev("trackers", `Tracker failing · ${where}`, `${t.title}: ${t.error}`, `trk-${t.id}`, { tracker: t.id });
 		}
 		for (const r of reports) {
@@ -193,7 +193,7 @@ async function notifyCheck() {
 	// A run asks for a permission (live.ts): it waits for you.
 	const perms = await api("/api/permissions").catch(() => []);
 	if (notify.perms && away)
-		for (const p of perms) if (!notify.perms.has(p.id)) ev("needs", `Agent asks · ${projectName(p.project)}`, `wb-${p.ref} wants to run: ${p.what}`, `perm-${p.id}`, { item: p.item_id });
+		for (const p of perms) if (!notify.perms.has(p.id)) ev("needs", `Permission needed · ${projectName(p.project)}`, `Agent on wb-${p.ref} wants to run ${p.what}`, `perm-${p.id}`, { item: p.item_id });
 	notify.perms = new Set(perms.map((p) => p.id));
 	notifyEmit(events.filter((e) => notifyWants(e.kind)), away);
 	notify.items = new Map(items.map((i) => [i.id, i]));
