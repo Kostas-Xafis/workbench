@@ -32,7 +32,7 @@ describe("who has what open", () => {
 		const hidden = addItem(db, { title: "Owner only", project: "secret" });
 		const mPhone = addDevice(db, { name: "Maria's phone", person: maria.id }).device.id;
 		const mLaptop = addDevice(db, { name: "Maria's laptop", person: maria.id }).device.id;
-		const kPhone = addDevice(db, { name: "Kostas's phone" }).device.id;
+		const kPhone = addDevice(db, { name: "Konstantinos's phone" }).device.id;
 		const peers: Peer[] = [
 			{ id: "k-here", device: null, item: shared },
 			{ id: "k-phone", device: kPhone, item: hidden },
@@ -47,8 +47,8 @@ describe("who has what open", () => {
 		const sneaky = presenceFor(db, [peers[0], { id: "m-sneaky", device: mPhone, item: hidden }]);
 		expect(sneaky.get("k-here")).toEqual({});
 		// Maria sees Kostas on the shared item, nothing of the item she can't see, and not her own other device.
-		expect(p.get("m-phone")).toEqual({ [shared]: ["Kostas"] });
-		expect(p.get("m-laptop")).toEqual({ [shared]: ["Kostas"] });
+		expect(p.get("m-phone")).toEqual({ [shared]: ["Konstantinos"] });
+		expect(p.get("m-laptop")).toEqual({ [shared]: ["Konstantinos"] });
 	});
 });
 

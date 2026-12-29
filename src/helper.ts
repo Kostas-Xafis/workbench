@@ -23,7 +23,7 @@ import { cloudProjects, findHere, remotesOf, useHere } from "./syncfolders";
 import { hostname } from "node:os";
 import pkg from "../package.json";
 import { DB_PATH, type Project } from "./db";
-import { alive, ASK_WAIT_MS, closeInput, exitCode, flushLog, forgetLog, launchCwd, launchRun, madeFrom, readLog, sendInput, terminate, testCommand, userLine, type Launch, type Live } from "./dispatch";
+import { alive, ASK_WAIT_MS, closeInput, exitCode, flushLog, forgetLog, launchCwd, launchRun, madeFrom, readLog, recoveredPid, sendInput, terminate, testCommand, userLine, type Launch, type Live } from "./dispatch";
 import { codeLinks, repoState } from "./git";
 import { readProjects } from "./ghruns";
 import { diffstat, landingFacts, type Want } from "./landing";
@@ -38,7 +38,7 @@ type Msg = { t: string; [k: string]: unknown };
 const HOW = { set: "set by hand", same: "the board's folder", home: "the same path under this home", remote: "found by its git remote" } as const;
 type Wire = Omit<Live, "partial">;
 /** A run this helper started (or took over after a restart): followed until the cloud board has how it ended. */
-type Mine = { id: number; tag: string; pid: number; unit: string; sent: number; sentEvents?: number; ending?: { code: number | null; live: Wire } };
+type Mine = { id: number; tag: string; pid: number; unit: string; sent: number; reportedAt?: number; sentEvents?: number; stopping?: boolean; ending?: { code: number | null; live: Wire } };
 
 /** What goes to the cloud board: everything read, but only the events after `after` (all of them at the end, so
  * one that a lost message missed gets there too). */
@@ -135,6 +135,8 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	// Its device's name on the cloud board, once the welcome says it.
 	let name = (o.name ?? hostname()).trim() || "a computer";
 	const mine = new Map<number, Mine>();
+	const launching = new Set<string>();
+	const cancelled = new Set<string>();
 	// The projects it has, by the board's folders (what jobs ask for), and where it found each one (folders.ts).
 	let folders: string[] = [];
 	let found: Found[] = [];
@@ -180,10 +182,18 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		switch (m.t) {
 			case "welcome":
 				if (typeof m.name === "string" && m.name) name = m.name;
-				for (const r of (m.runs as (Omit<Mine, "sent"> & { started_at: string })[]) ?? []) {
-					// Being started right now (no pid yet): it's added once it has one.
-					if (mine.has(r.id) || (!r.pid && Date.now() - new Date(`${r.started_at.replace(" ", "T")}Z`).getTime() < 30e3)) continue;
-					mine.set(r.id, { id: r.id, tag: r.tag, pid: r.pid, unit: r.unit, sent: -1 });
+				for (const r of (m.runs as (Omit<Mine, "sent"> & { started_at: string; status: string })[]) ?? []) {
+					const current = mine.get(r.id);
+					if (current && current.tag !== r.tag) continue;
+					if (r.status === "stopped") {
+						await stopMine(current ?? { ...r, pid: r.pid || recoveredPid(r), sent: -1 });
+						continue;
+					}
+					if (current || launching.has(r.tag)) continue;
+					const pid = r.pid || recoveredPid(r);
+					// The board may still be delivering a launch or awaiting an approval.
+					if (!pid && Date.now() - new Date(`${r.started_at.replace(" ", "T")}Z`).getTime() < 30e3) continue;
+					mine.set(r.id, { id: r.id, tag: r.tag, pid, unit: r.unit, sent: -1 });
 				}
 				// Runs nobody follows (started before sync went on): this computer's, when their process or log is here.
 				for (const r of (m.orphans as Omit<Mine, "sent">[]) ?? []) {
@@ -198,7 +208,7 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 				return;
 			case "stop": {
 				const r = mine.get(Number(m.id));
-				if (r) await stopMine(r);
+				if (r && (!m.tag || m.tag === r.tag)) await stopMine(r);
 				return;
 			}
 			case "next":
@@ -222,31 +232,26 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 	/* What it does for the cloud board, by job. */
 	const JOBS: Record<string, (p: any) => Promise<unknown> | unknown> = {
 		run: async (l: Launch) => {
-			// A continue command made from the start command (dispatch.ts resumeCommand), or a command with a model, an
-			// effort or a safe mode put in (withChoices), is allowed as the command it was made from: madeFrom checks
-			// it's exactly that. Bypass permissions, or anything else, is its own command text, which waits for an OK.
-			const what = l.resume ? "the command that continues agents (Settings → Agents)" : "the command that starts agents (Settings → Agents)";
-			// A run waits for the window's answer (it closes itself after 5 min), so a yes starts it rather than failing it.
-			// The flags that let the board reach it while it runs (permission prompts, messages: withLive) are allowed the
-			// same way, as those words only.
-			if (l.base && madeFrom(l.base, l.command, l.choices, l.live)) await allowed(agentText(l.base), what, undefined, ASK_WAIT_MS);
-			else await allowed(agentText(l.command), l.choices?.mode === "bypassPermissions" ? `${what}, in Bypass permissions mode (chosen on the board)` : what, undefined, ASK_WAIT_MS);
-			if (!launchCwd(l)) throw new Error(`there's no folder ${l.cwd || l.folder} on ${name}`);
-			const out = await launchRun(l, (e) => log(`run #${l.id} couldn't start: ${e}`));
-			mine.set(l.id, { id: l.id, tag: l.tag, pid: out.pid, unit: out.unit, sent: -1 });
-			log(`run #${l.id} ${l.resume ? "continues a session" : "started"} (${l.vars.WB_ITEM ?? ""}) in ${launchCwd({ ...l, cwd: out.cwd ?? l.cwd })}`);
-			return out;
+			const current = mine.get(l.id);
+			if (current?.tag === l.tag) return { pid: current.pid, unit: current.unit };
+			if (current || launching.has(l.tag) || cancelled.has(l.tag)) throw new Error("This attempt is already starting or stopped.");
+			launching.add(l.tag);
+			try {
+				return await launch(l);
+			} finally {
+				launching.delete(l.tag);
+			}
 		},
-		// A message to a run it follows, on that run's stdin. Only the text comes from the board: the line is made here
-		// (a raw line could be a control request that changes what the agent may do).
 		tell: ({ id, text }: { id: number; text: string }) => {
 			const r = mine.get(Number(id));
-			if (!r || r.ending) return "gone";
+			if (!r || r.ending || r.stopping) return "gone";
 			if (typeof text !== "string" || !text.trim() || text.length > 20000) throw new Error("no message to send");
 			return sendInput(r, userLine(text));
 		},
 		stop: async (r: Pick<Mine, "id" | "pid" | "tag" | "unit">) => {
-			await stopMine(mine.get(r.id) ?? { ...r, sent: -1 });
+			const current = mine.get(r.id);
+			if (current && current.tag !== r.tag) throw new Error("The run has changed.");
+			await stopMine(current ?? { ...r, pid: r.pid || recoveredPid(r), sent: -1 });
 			return { ok: true };
 		},
 		tracker: async ({ tracker, folder }: { tracker: Tracker; folder: string }) => {
@@ -276,6 +281,20 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		// Only `<program> --version` and `--help`: nothing that starts an agent.
 		test: ({ command }: { command: string }) => testCommand(command),
 	};
+
+	async function launch(l: Launch) {
+		const what = l.resume ? "the command that continues agents (Settings → Agents)" : "the command that starts agents (Settings → Agents)";
+		// Only exact, safe derivations of the approved command can share its local approval.
+		if (l.base && madeFrom(l.base, l.command, l.choices, l.live)) await allowed(agentText(l.base), what, undefined, ASK_WAIT_MS);
+		else await allowed(agentText(l.command), l.choices?.mode === "bypassPermissions" ? `${what}, in Bypass permissions mode (chosen on the board)` : what, undefined, ASK_WAIT_MS);
+		if (!launchCwd(l)) throw new Error(`there's no folder ${l.cwd || l.folder} on ${name}`);
+		const out = await launchRun(l, (e) => log(`run #${l.id} couldn't start: ${e}`), () => stopped || cancelled.has(l.tag));
+		const r = { id: l.id, tag: l.tag, pid: out.pid, unit: out.unit, sent: -1 };
+		mine.set(l.id, r);
+		if (cancelled.has(l.tag)) await stopMine(r);
+		log(`run #${l.id} ${l.resume ? "continues a session" : "started"} (${l.vars.WB_ITEM ?? ""}) in ${launchCwd({ ...l, cwd: out.cwd ?? l.cwd })}`);
+		return out;
+	}
 
 	async function job(m: { id: number; kind: string; payload: unknown }) {
 		let reply: Msg;
@@ -345,18 +364,19 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 
 	/* Runs: their output as it comes, and how they ended. */
 
-	async function follow(r: Mine, force = false) {
-		if (r.ending) return send({ t: "ended", id: r.id, ...r.ending });
+	async function follow(r: Mine) {
+		if (r.ending) return send({ t: "ended", id: r.id, tag: r.tag, ...r.ending });
 		const l = readLog(r);
 		// Its turn ended: its stdin closes, so it finishes (a run that takes messages: dispatch.ts closeInput).
 		closeInput(r, l);
 		let code = exitCode(r);
-		const done = force || (code === null ? !alive(r) : true);
+		const done = code !== null || !alive(r);
 		if (!done) {
-			if (l.offset !== r.sent) {
+			if (l.offset !== r.sent || Date.now() - (r.reportedAt ?? 0) > 30e3) {
 				const after = r.sentEvents ?? 0;
+				await send({ t: "run", id: r.id, tag: r.tag, pid: r.pid, unit: r.unit, live: wire(l, after) });
+				r.reportedAt = Date.now();
 				r.sent = l.offset;
-				await send({ t: "run", id: r.id, live: wire(l, after) });
 				r.sentEvents = l.seq;
 			}
 			return;
@@ -367,13 +387,23 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		// Bounded (wire): the events it hasn't sent first. Sent again on each look until the board says it has it.
 		r.ending = { code, live: wire(last, r.sentEvents ?? 0, { fill: true }) };
 		log(`run #${r.id} ended${code === null ? "" : ` (exit ${code})`}`);
-		await send({ t: "ended", id: r.id, ...r.ending });
+		await send({ t: "ended", id: r.id, tag: r.tag, ...r.ending });
 	}
 
 	async function stopMine(r: Mine) {
+		if (r.stopping) return;
+		if (!cancelled.has(r.tag)) {
+			cancelled.add(r.tag);
+			setTimeout(() => cancelled.delete(r.tag), ASK_WAIT_MS + 60e3).unref();
+		}
+		r.stopping = true;
 		mine.set(r.id, r);
-		await terminate(r);
-		await follow(r, true);
+		try {
+			await terminate(r);
+			await follow(r);
+		} finally {
+			r.stopping = false;
+		}
 	}
 
 	let following = false;

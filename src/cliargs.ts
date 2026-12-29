@@ -14,6 +14,15 @@ export const OPTION_SPEC = {
 	body: { type: "string" },
 	branch: { type: "string" },
 	session: { type: "string" },
+	provider: { type: "string" },
+	claim: { type: "boolean" },
+	attempt: { type: "string" },
+	version: { type: "string" },
+	revision: { type: "string" },
+	"merge-target": { type: "string" },
+	verification: { type: "string" },
+	remaining: { type: "string" },
+	acceptance: { type: "string" },
 	source: { type: "string" },
 	status: { type: "string" },
 	title: { type: "string" },
@@ -58,6 +67,7 @@ export const OPTION_SPEC = {
 	"not-on": { type: "string", multiple: true },
 	blocks: { type: "string" },
 	pick: { type: "string" },
+	approval: { type: "string" },
 	recommend: { type: "string", multiple: true },
 	default: { type: "string", multiple: true },
 	"decide-by": { type: "string" },
@@ -196,6 +206,8 @@ export type CliRequest = {
 	jobBy?: string;
 	/** CLAUDE_CODE_HOST_SESSION_ID: the session `wb start` links to. */
 	session?: string;
+	provider?: string;
+	run?: number;
 	tty: boolean;
 	/** The port a board here would be on, for the one line of `wb help` that says. */
 	port: number;

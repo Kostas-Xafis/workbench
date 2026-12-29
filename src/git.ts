@@ -25,6 +25,8 @@ export type RepoState = {
 	remoteBranches?: string[];
 	/** origin's branches not merged into `base`, for a branch pushed but never checked out here. */
 	remoteUnmerged?: { name: string; ahead?: number }[];
+	/** Local branch tips, falling back to fetched origin tips for remote-only branches. */
+	tips?: Record<string, string>;
 	worktrees: { path: string; branch: string }[];
 	lastCommit: string;
 };
@@ -103,8 +105,8 @@ export async function repoState(p: Project): Promise<RepoState> {
 			git(cwd, "branch", "--no-merged", base, "--format=%(refname)\t%(committerdate:short)"),
 			git(cwd, "worktree", "list", "--porcelain"),
 			git(cwd, "log", "-1", "--format=%h %cr · %s"),
-			git(cwd, "branch", "--format=%(refname)"),
-			git(cwd, "branch", "-r", "--format=%(refname:short)").catch(() => ""),
+			git(cwd, "branch", "--format=%(refname)\t%(objectname)"),
+			git(cwd, "branch", "-r", "--format=%(refname:short)\t%(objectname)").catch(() => ""),
 			git(cwd, "branch", "-r", "--no-merged", base, "--format=%(refname:short)").catch(() => ""),
 		]);
 		// origin/<name> only; origin/HEAD (shown as "origin") isn't a branch.
@@ -113,6 +115,8 @@ export async function repoState(p: Project): Promise<RepoState> {
 				.filter((r) => r.startsWith("origin/") && r !== "origin/HEAD")
 				.map((r) => r.slice("origin/".length));
 		const remoteUnmerged = fromOrigin(remoteOpen).map((name) => ({ name }) as { name: string; ahead?: number });
+		const locals = heads(local).map((s) => s.split("\t"));
+		const remotes = fromOrigin(remote).map((s) => s.split("\t")).filter(([name]) => name !== "HEAD");
 		// On an integration branch: what isn't merged there either.
 		const unmergedHead = branch && branch !== base ? heads(await git(cwd, "branch", "--no-merged", "HEAD", "--format=%(refname)").catch(() => "")) : undefined;
 		const branches = heads(unmerged).map((l) => {
@@ -144,8 +148,9 @@ export async function repoState(p: Project): Promise<RepoState> {
 			behind,
 			unmerged: branches,
 			...(unmergedHead ? { unmergedHead } : {}),
-			branches: heads(local),
-			remoteBranches: fromOrigin(remote),
+			branches: locals.map(([name]) => name),
+			remoteBranches: remotes.map(([name]) => name),
+			tips: Object.fromEntries([...remotes, ...locals]),
 			remoteUnmerged,
 			worktrees: trees,
 			lastCommit,
@@ -188,6 +193,8 @@ export type PullRequest = {
 	url: string;
 	/** The branch it's from, and when it was merged (ISO, '' when it isn't). Missing from an older app's answer. */
 	branch?: string;
+	base?: string;
+	head?: string;
 	merged_at?: string;
 };
 /** Commits and pull requests that mention an item, by its ref (`k3f9` for wb-k3f9). */
@@ -245,7 +252,7 @@ async function ghPulls(cwd: string) {
 				"--limit",
 				"200",
 				"--json",
-				"number,title,body,headRefName,state,isDraft,reviewDecision,statusCheckRollup,url,mergedAt",
+				"number,title,body,headRefName,headRefOid,baseRefName,state,isDraft,reviewDecision,statusCheckRollup,url,mergedAt",
 			],
 			// The terminal's PATH: under systemd the board's own may not reach gh (~/.local/bin, Homebrew, …).
 			{ cwd, stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: await shellPath(), GH_PROMPT_DISABLED: "1" } },
@@ -290,6 +297,8 @@ export async function codeLinks(p: Project): Promise<CodeLinks> {
 					checks: checkState(pr.statusCheckRollup as GhCheck[]),
 					url: pr.url as string,
 					branch: (pr.headRefName as string) || "",
+					head: (pr.headRefOid as string) || "",
+					base: (pr.baseRefName as string) || "",
 					merged_at: (pr.mergedAt as string) || "",
 				});
 		}

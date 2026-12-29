@@ -4,19 +4,20 @@
  * - A notice ("here's what changed; object if you want") is an item of kind notice. It never counts as waiting on
  *   Kostas: he says Got it, or objects in a line and it goes back to the agent.
  * - Decisions, reviews and notices can say what happens if he says nothing (`default_answer`) and by when
- *   (`decide_by`). When the deadline passes, the default goes ahead exactly as if he had clicked it; the board's
+ *   (`decide_by`). Only routine decisions have timers. The source of a timed answer is recorded. The board’s
  *   timer does it (server.ts), and so does every `wb` command and MCP call (applyDue), so it works with the board off.
  * - A decision with pick "many" is answered with several ticked options; `recommended` marks the agent's pick(s).
  * - Per project, the board takes at most `asks.cap` open asks from agents (capRefusal).
- * - Every ask an agent leaves for Kostas has a way out (wayOut): a review without a default closes with no objections,
- *   a decision's recommendation is its default, and a decision with neither is refused unless it's priority 1.
+ * - A review without a default closes with no objections. Explicit decisions wait for an answer.
  *
  * Every way an ask ends (an answer, Got it, an objection, its default at the deadline) goes through resolveAsk, so
  * whatever should follow an answer has one place to hook in.
  */
+import { revokeAnswer } from "./links";
 import { addNote, getItem, itemOptions, updateItem, type Db, type Item, type ItemPatch } from "./db";
 import { askCap, askDays, ownerFor, yourName } from "./settings";
 import { draftRuling } from "./rulings";
+import { routineDecision } from "./approval";
 
 /** Kinds that can go ahead by themselves: a default answer and a deadline. */
 export const DEFAULT_KINDS = ["decision", "review", "notice"];
@@ -118,11 +119,11 @@ export function defaultText(i: Pick<Item, "default_answer" | "pick">): string {
 }
 
 /** Whether an item goes ahead by itself at its deadline (it may not have one yet). */
-export const goesAhead = (i: Pick<Item, "kind" | "default_answer">) =>
-	DEFAULT_KINDS.includes(i.kind) && (!!i.default_answer || i.kind === "notice");
+export const goesAhead = (i: Pick<Item, "kind" | "default_answer"> & Partial<Pick<Item, "approval">>) =>
+	(i.kind !== "decision" || routineDecision(i)) && DEFAULT_KINDS.includes(i.kind) && (!!i.default_answer || i.kind === "notice");
 
 /** "Goes ahead with X on Fri 14 Nov" ("Closes as seen …" for a notice without a default); '' without a deadline. */
-export function deadlineText(i: Pick<Item, "kind" | "default_answer" | "pick" | "decide_by">): string {
+export function deadlineText(i: Pick<Item, "kind" | "default_answer" | "pick" | "decide_by"> & Partial<Pick<Item, "approval">>): string {
 	if (!i.decide_by || !goesAhead(i)) return "";
 	const what = defaultText(i);
 	if (i.kind === "review" && what === REVIEW_DEFAULT) return `closes with no objections on ${dayLabel(i.decide_by)}`;
@@ -177,10 +178,19 @@ export function cleanAsk(db: Db, patch: ItemPatch, before?: Item): ItemPatch {
 		if (out.default_answer && !DEFAULT_KINDS.includes(kind))
 			throw new Error(`only decisions, reviews and notices take a default; a ${kind} waits until it's done`);
 	}
+	if (kind === "decision" && !routineDecision({ ...before, ...out })) {
+		// A recommendation is useful even when it must never be treated as consent.
+		out.approval = "explicit";
+		out.decide_by = null;
+		out.default_answer = "";
+	} else if (kind !== "decision" && (out.approval ?? before?.approval) === "routine") {
+		if (out.approval === "routine") throw new Error("Only decisions have an approval policy.");
+		out.approval = "explicit";
+	}
 	if (out.decide_by !== undefined && out.decide_by !== before?.decide_by) out.decide_by = parseDecideBy(out.decide_by);
 	if (out.decide_by && !DEFAULT_KINDS.includes(kind)) throw new Error(`only decisions, reviews and notices take a deadline; a ${kind} waits until it's done`);
 	// A deadline by itself, when the agent gives none.
-	const after = { kind, default_answer: out.default_answer ?? before?.default_answer ?? "" } as Item;
+	const after = { ...before, ...out, kind, default_answer: out.default_answer ?? before?.default_answer ?? "" } as Item;
 	const owner = out.owner ?? before?.owner;
 	// Handed (back) to Kostas counts too: a Give back clears the deadline, and the ask must get its way out again.
 	const gained =
@@ -238,10 +248,8 @@ export function leftBehind(patch: ItemPatch, before?: Item): ItemPatch {
 }
 
 /**
- * Gives an agent's ask for Kostas its way out, when it's filed or a change makes it one (another kind, or handed to
- * him): a review without a default closes with no objections, a decision's recommendation becomes its default, and
- * cleanAsk then gives it the usual wait. A notice closes as seen by itself. A decision with neither a default nor a
- * recommendation is refused, unless it's priority 1. Items that were already asks, checks and setup are left alone.
+ * An agent's new review closes with no objections. Routine decisions can use the recommendation as
+ * their timed default. Other decisions require an explicit answer at every priority.
  * Returns the patch, and whether the board gave the default.
  */
 export function wayOut(db: Db, given: ItemPatch, before?: Item): { patch: ItemPatch; gave: boolean } {
@@ -250,6 +258,7 @@ export function wayOut(db: Db, given: ItemPatch, before?: Item): { patch: ItemPa
 	const owner = patch.owner || before?.owner || ownerFor(db, kind);
 	const none = { patch, gave: false };
 	if (owner !== "kostas" || kind === "notice" || !DEFAULT_KINDS.includes(kind)) return none;
+	if (kind === "decision" && !routineDecision({ ...before, ...patch })) return none;
 	// Already an ask for Kostas, unless the change left its default behind: then it's worked out again.
 	const dropped = given.default_answer === undefined && patch.default_answer === "";
 	if (before && before.kind === kind && before.owner === "kostas" && !dropped) return none;
@@ -257,20 +266,14 @@ export function wayOut(db: Db, given: ItemPatch, before?: Item): { patch: ItemPa
 	if (kind === "review") return { patch: { ...patch, default_answer: REVIEW_DEFAULT }, gave: true };
 	const rec = listArg(patch.recommended !== undefined ? patch.recommended : (before?.recommended ?? ""));
 	if (rec.length) return { patch: { ...patch, default_answer: rec.length > 1 ? rec : rec[0] }, gave: true };
-	if (Number(patch.priority ?? before?.priority) === 1) return none;
-	const name = yourName(db);
-	const days = askDays(db);
-	throw new Error(`A decision needs your recommendation, so it can go ahead if ${name} says nothing. Nothing was filed. Either:
-- Give recommended (one of the options), or default if it has no options. It becomes the default and goes ahead${days ? ` in ${days} days` : ""} unless ${name} says otherwise.
-- Or, if it can't go ahead without ${name} (money, accounts, something that can't be undone), file it as priority 1.
-- Or decide it yourself, and say what you chose in a notice.`);
+	throw new Error("A routine decision needs recommended, or default if it has no options. Use explicit approval to wait for an answer. Nothing was filed.");
 }
 
 /* ---------- Ending an ask ---------- */
 
 export type How =
 	/** Kostas's answer: an option (or its number), his own words, or for pick many a list ("1, 3", [] = none of them). */
-	| { answer: string | string[] }
+	| { answer: string | string[]; shortcut?: boolean }
 	/** Got it (a notice) or No objections (a review): closes it. */
 	| { ack: true }
 	/** His objection, in his words: back to the agent as a to-do. */
@@ -306,7 +309,7 @@ function readAnswer(i: Item, given: string | string[]): { answer: string; picks?
 }
 
 const isDue = (i: Item, now: Date) =>
-	i.owner === "kostas" && OPEN.includes(i.status) && !!i.decide_by && i.decide_by <= sqlTime(now) && goesAhead(i);
+	i.owner === "kostas" && !i.answer && !i.waiting_on && OPEN.includes(i.status) && !!i.decide_by && i.decide_by <= sqlTime(now) && goesAhead(i);
 
 /**
  * Ends an ask, the one way every path does: the board's buttons, `wb answer`, answer_decision, and the default at
@@ -319,14 +322,26 @@ export function resolveAsk(db: Db, id: number, how: How, author = "kostas") {
 		.transaction(() => {
 			const i = getItem(db, id);
 			if (!i) throw new Error(`no item #${id}`);
-			const back = { owner: "agent" as const, status: i.status === "doing" ? ("doing" as const) : ("todo" as const) };
+			const back = { owner: "agent" as const, status: i.kind === "decision" && i.blocks.length ? ("done" as const) : i.status === "doing" ? ("doing" as const) : ("todo" as const) };
 			if ("answer" in how) {
-				updateItem(db, id, { ...readAnswer(i, how.answer), ...back }, author);
+				if (i.kind !== "decision") throw new Error("Only a decision can be answered.");
+				if (typeof how.answer !== "string" && !(Array.isArray(how.answer) && how.answer.every((s) => typeof s === "string" && s.trim())))
+					throw new Error("Give an answer or a list of choices.");
+				if (how.shortcut && !routineDecision(i)) throw new Error("Open this decision and choose an answer.");
+				const answer = readAnswer(i, how.answer);
+				if (!OPEN.includes(i.status)) throw new Error("This decision is closed.");
+				if (i.owner !== "kostas" || i.answer) {
+					if (i.answer === answer.answer) return i;
+					throw new Error("This decision is no longer waiting for an answer. Reopen it to change the answer.");
+				}
+				db.query("UPDATE items SET answer_source=? WHERE id=?").run(author === "agent" ? "reported" : "human", id);
+				updateItem(db, id, { ...answer, ...back }, author);
 			} else if ("ack" in how) {
 				if (i.kind !== "notice" && i.kind !== "review") throw new Error(`${i.kind === "decision" ? "answer a decision" : `mark the ${i.kind} done`} instead`);
 				addNote(db, id, i.kind === "review" ? "No objections" : "Got it", author);
 				updateItem(db, id, { status: "done" }, author);
 			} else if ("object" in how) {
+				if (i.kind !== "notice" && i.kind !== "review") throw new Error("Only reviews and notices accept objections.");
 				const text = how.object.trim();
 				if (!text) throw new Error("say what you object to");
 				addNote(db, id, `Objection: ${text}`, author);
@@ -346,14 +361,13 @@ export function resolveAsk(db: Db, id: number, how: How, author = "kostas") {
 						// The options changed since the default was set: it still goes ahead, in its own words.
 						a = { answer: what };
 					}
+					db.query("UPDATE items SET answer_source='default' WHERE id=?").run(id);
 					updateItem(db, id, { ...a, ...back }, author);
 				} else updateItem(db, id, { status: "done" }, author);
 			}
 			db.query("UPDATE items SET decide_by = NULL WHERE id = ?").run(id);
-			// An answer, given or gone ahead by default, becomes the project's standing rule, as a draft an agent
-			// rewrites (rulings.ts). Waiting work resumed already: updateItem calls resumeWaiting (links.ts).
-			const done = getItem(db, id)!;
-			if (done.kind === "decision" && done.answer) draftRuling(db, id, author);
+			// A timed default or an agent report cannot create a standing human ruling.
+			if ("answer" in how) draftRuling(db, id, author);
 			return getItem(db, id)!;
 		})
 		.immediate();
@@ -363,8 +377,7 @@ export function resolveAsk(db: Db, id: number, how: How, author = "kostas") {
  * Takes an answer back: the decision is open again, Kostas's to answer, as if it had never been answered. Picking an
  * option is one click, so it has to be undoable: from the reader's "Change answer" and the toast's Undo after an
  * answer. The ruling its answer drafted is retired and forgets that answer, so answering again (the same or another)
- * drafts it afresh. What waited on the decision and was freed by the answer stays freed; an agent already started
- * on it hears nothing from here (the note says what happened).
+ * drafts it afresh. Pending work waits again. If it already started, flag it for review.
  */
 export function reopenAsk(db: Db, id: number, author = "kostas") {
 	return db
@@ -377,6 +390,7 @@ export function reopenAsk(db: Db, id: number, author = "kostas") {
 			addNote(db, id, `Answer taken back: ${i.answer}`, author);
 			// updateItem empties the answer and picks of a decision handed back to Kostas (db.ts).
 			updateItem(db, id, { owner: "kostas", status: "todo" }, author);
+			revokeAnswer(db, id);
 			db.query(
 				"UPDATE rulings SET retired_at = COALESCE(retired_at, datetime('now')), from_answer = '', updated_at = datetime('now') WHERE item_id = ? AND origin = 'answer'",
 			).run(id);
@@ -396,7 +410,7 @@ export function applyDue(db: Db, now = new Date()): string[] {
 		due = db
 			.query(
 				`SELECT id, ref FROM items WHERE owner = 'kostas' AND status IN ('todo', 'doing', 'waiting') AND decide_by IS NOT NULL
-				AND decide_by <= ? AND kind IN ('decision', 'review', 'notice') AND (default_answer != '' OR kind = 'notice')`,
+				AND decide_by <= ? AND (kind IN ('review','notice') OR (kind='decision' AND approval='routine' AND answer='')) AND (default_answer != '' OR kind = 'notice')`,
 			)
 			.all(sqlTime(now)) as { id: number; ref: string }[];
 	} catch {

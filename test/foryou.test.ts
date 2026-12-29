@@ -32,14 +32,14 @@ describe("who an ask waits on", () => {
 	test("by name, id, the owner's name or anyone; nobody else", () => {
 		const { db, maria } = team();
 		expect(forPersonValue(db, "")).toBe("");
-		expect(forPersonValue(db, "Kostas")).toBe("");
+		expect(forPersonValue(db, "Konstantinos")).toBe("");
 		expect(forPersonValue(db, "kostas")).toBe("");
 		expect(forPersonValue(db, " maria ")).toBe(maria.id);
 		expect(forPersonValue(db, maria.id)).toBe(maria.id);
 		expect(forPersonValue(db, "Anyone")).toBe(ANYONE);
 		expect(() => forPersonValue(db, "Nikos")).toThrow('nobody on the board is called "Nikos"');
 		expect(() => addPerson(db, "anyone")).toThrow("means something else");
-		expect([forName(db, ""), forName(db, ANYONE), forName(db, maria.id)]).toEqual(["Kostas", "anyone", "Maria"]);
+		expect([forName(db, ""), forName(db, ANYONE), forName(db, maria.id)]).toEqual(["Konstantinos", "anyone", "Maria"]);
 	});
 
 	test("waits on them, or on anyone; an agent's item waits on nobody", () => {
@@ -61,21 +61,21 @@ describe("who an ask waits on", () => {
 		expect(getItem(db, id)!.notes.at(-1)!.text).toBe("for: Maria → anyone");
 		updateItem(db, id, { for_person: "Maria" }, "kostas");
 		removePerson(db, maria.id);
-		expect(getItem(db, id)).toMatchObject({ for_person: "", for_name: "Kostas" });
+		expect(getItem(db, id)).toMatchObject({ for_person: "", for_name: "Konstantinos" });
 	});
 
 	test("the queue, the lists and the counts per person", () => {
 		const { db, maria, ask } = team();
-		const k = ask("For Kostas");
+		const k = ask("For Konstantinos");
 		const m = ask("For Maria", "Maria");
 		const a = ask("For anyone", "anyone");
 		addItem(db, { title: "An agent's", project: "demo", owner: "agent" });
 		const titles = (person?: string) => buildQueue(db, { person }).items.map((i) => i.title).sort();
-		expect(titles(OWNER_ID)).toEqual(["For Kostas", "For anyone"]);
+		expect(titles(OWNER_ID)).toEqual(["For Konstantinos", "For anyone"]);
 		expect(titles(maria.id)).toEqual(["For Maria", "For anyone"]);
-		expect(titles()).toEqual(["For Kostas", "For Maria", "For anyone"]);
+		expect(titles()).toEqual(["For Konstantinos", "For Maria", "For anyone"]);
 		const q = buildQueue(db, { person: maria.id });
-		expect(q).toMatchObject({ team: true, person: maria.id, people: [{ id: OWNER_ID, name: "Kostas" }, { id: maria.id, name: "Maria" }] });
+		expect(q).toMatchObject({ team: true, person: maria.id, people: [{ id: OWNER_ID, name: "Konstantinos" }, { id: maria.id, name: "Maria" }] });
 		expect(q.items.find((i) => i.id === a)!.for_name).toBe("anyone");
 		expect(listItems(db, { for: maria.id }).map((i) => i.id).sort()).toEqual([m, a].sort());
 		const mine = (person?: string) => projectsWithCounts(db, person).find((p) => p.slug === "demo")!.mine;
@@ -122,31 +122,31 @@ function board(db: DB) {
 describe("each person's Inbox on the board", () => {
 	test("Maria's phone shows her asks, Kostas's his, anyone's on both; one answer closes it for all", async () => {
 		const { db, maria, ask } = team();
-		ask("For Kostas");
+		ask("For Konstantinos");
 		ask("For Maria", "Maria");
 		const a = ask("For anyone", "anyone");
-		const kPhone = addDevice(db, { name: "Kostas's phone" }).device;
+		const kPhone = addDevice(db, { name: "Konstantinos's phone" }).device;
 		const mPhone = addDevice(db, { name: "Maria's phone", person: maria.id }).device;
 		const b = board(db);
 		const inbox = async (all = false) => (await b.call("GET", `/api/queue${all ? "?all=1" : ""}`)).body.items.map((i: any) => i.title).sort();
 		b.as(kPhone);
-		expect(await inbox()).toEqual(["For Kostas", "For anyone"]);
-		expect(await inbox(true)).toEqual(["For Kostas", "For Maria", "For anyone"]);
+		expect(await inbox()).toEqual(["For Konstantinos", "For anyone"]);
+		expect(await inbox(true)).toEqual(["For Konstantinos", "For Maria", "For anyone"]);
 		expect((await b.call("GET", "/api/projects")).body.find((p: any) => p.slug === "demo").mine).toBe(2);
 		b.as(mPhone);
 		expect(await inbox()).toEqual(["For Maria", "For anyone"]);
-		expect(await inbox(true)).toEqual(["For Kostas", "For Maria", "For anyone"]);
+		expect(await inbox(true)).toEqual(["For Konstantinos", "For Maria", "For anyone"]);
 		// Maria finishes the one for anyone: gone from both.
 		const done = await b.call("PATCH", `/api/items/${a}`, { id: String(a) }, { status: "done" });
 		expect(done.status).toBe(200);
 		expect(await inbox()).toEqual(["For Maria"]);
 		b.as(kPhone);
-		expect(await inbox()).toEqual(["For Kostas"]);
+		expect(await inbox()).toEqual(["For Konstantinos"]);
 		// And she can hand one to Kostas by name; history says who did.
 		b.as(mPhone);
 		const m = buildQueue(db, { person: maria.id }).items[0].id;
 		await b.call("PATCH", `/api/items/${m}`, { id: String(m) }, { for_person: "kostas" });
-		expect(getItem(db, m)!.notes.at(-1)).toMatchObject({ author: "Maria", text: "for: Maria → Kostas" });
+		expect(getItem(db, m)!.notes.at(-1)).toMatchObject({ author: "Maria", text: "for: Maria → Konstantinos" });
 	});
 });
 

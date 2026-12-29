@@ -69,6 +69,7 @@ import {
 	type Ruling,
 } from "./rulings";
 import { latestRun, memberWrote, runLine } from "./dispatch";
+import { claim, guardWrite, nextTask, handoff } from "./claims";
 import { noteAlive } from "./alive";
 import { deadlineText, defaultText, itemRecommended, resolveAsk } from "./asks";
 import { staleLabel } from "./stale";
@@ -131,6 +132,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb goal <id> [--done | --drop | --reopen] [--title T] [--due YYYY-MM-DD | --due none] [--body "…"]
                [--active] [--position N]   change one: close it, retitle it, mark it the active goal, move it
   wb add "title" [options]         new item, prints its id
+  wb next [--claim] [--json]       preview or claim the next available task and receive its brief
   wb start <ref> [--session S] [--branch B]   an agent picks it up (session defaults to the
                                    desktop app session it runs in, so the board links to it)
   wb take <ref> [--over | --let-go]   put your name on it, so nobody else starts it; --over takes it from
@@ -140,10 +142,12 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    more): the board puts this one back to todo when that one is answered,
                                    finished or dropped. When it's ${name}'s to answer, file it first:
                                    wb add "..." --kind decision --blocks <this item> does both in one go
+  wb done <ref> ["note"] [--revision SHA] [--merge-target BRANCH] [--verification TEXT] [--remaining TEXT]
+  --attempt ID --version N          attempt for sessionless writes, optional version to reject a stale edit
   wb done <ref> ["note"]            finished (the note says what changed / where)
   wb drop <ref> ["why"]             won't do
   wb note <ref> "text"              add to the history
-  wb answer <ref> "choice"          answer a decision (or the option's number); it goes back to the agent.
+  wb answer <ref> "choice"          record an answer. Linked work returns to the queue when ready.
                                    A pick-many decision takes several: wb answer <ref> 1 3, or "A" "B", or none
   wb seen <ref>                     a notice: got it (a review: no objections); closes it
   wb object <ref> "why"             object to a notice or review: it goes back to the agent with your words
@@ -280,8 +284,9 @@ Options for add/edit:
   --option "choice"          repeat for each choice of a decision; ${name} answers with one click
                              (--option alone makes the item a decision)
   --pick one|many            a decision: one option, or several ticked at once (bundle related choices)
+  --approval explicit|routine   explicit (default) waits for an answer. Routine enables timed defaults for low-risk choices.
   --recommend "choice"       your pick among the options (repeat for pick many); marked on the button
-  --default "answer"         what happens if ${name} says nothing (decisions, reviews, notices): an option,
+  --default "answer"         what happens if ${name} says nothing (routine decisions, reviews, notices): an option,
                              repeat for pick many (--default none: none of them). It goes ahead by itself
   --decide-by DATE           when: 2026-11-14, "in 3 days" or none (default: ${askDaysText(db)})
   --status todo|doing|waiting|done|dropped
@@ -293,8 +298,8 @@ Kinds: task = code work · check = try it on a device · review = something only
 decision = a question only ${name} can answer · setup = accounts, consoles, stores · bug · idea = later/maybe ·
 notice = what changed, for ${name} to see (doesn't wait on them; they say got it or object).
 Agents: decide what you can and keep moving; ask only about money, accounts, stores, what can't be undone
-or what the product should be. Related questions → one --pick many decision, with --recommend (it goes
-ahead by itself). Changed something → a notice, not a review. At most ${askCap(db) || "any number of"} open asks from agents.`;
+or what the product should be. Use --pick many for related choices. --recommend suggests a choice.
+Use --approval routine only for reversible, low-risk decisions. File changes as notices. At most ${askCap(db) || "any number of"} open asks from agents.`;
 
 /** What a command runs on. */
 export type CliCtx = {
@@ -310,6 +315,8 @@ export type CliCtx = {
 	jobBy?: string;
 	/** The session `wb start` links the item to when --session isn't given. */
 	session?: string;
+	provider?: string;
+	run?: number;
 	/** Whether the output goes to a terminal. */
 	tty: boolean;
 	/** Where the board is served, for the links `wb report` prints. */
@@ -383,6 +390,8 @@ export async function runCli(given: CliCtx): Promise<number> {
 	const { currentProject, refIds, idArg, sees, itemSeen } = cliHelpers(ctx);
 	const die: (msg: string) => never = cliHelpers(ctx).die;
 	const cmd = args[0];
+	const who = { person: given.who?.person.id, folder: ctx.cwd, run: ctx.run, device: ctx.device, provider: o.provider ?? ctx.provider,
+		session: view ? undefined : o.session ?? ctx.session, attempt: o.attempt, version: o.version === undefined ? undefined : Number(o.version) };
 	// The item an agent's command acts on, a sign of life on it (alive.ts): looked up first, as `wb image rm` takes the
 	// image away. Reads (wb show, wb ls, wb search) don't count.
 	const actedOn = (() => {
@@ -425,10 +434,13 @@ export async function runCli(given: CliCtx): Promise<number> {
 		if (o.body !== undefined) patch.body = o.body.replaceAll("\\n", "\n");
 		if (o.branch !== undefined) patch.branch = o.branch;
 		if (o.session !== undefined) patch.session = o.session;
+		if (o["merge-target"] !== undefined) patch.merge_target = o["merge-target"];
+		for (const k of ["acceptance", "revision", "verification", "remaining"] as const) if (o[k] !== undefined) patch[k] = o[k];
 		if (o.source !== undefined) patch.sources = o.source;
 		if (o.status) patch.status = o.status as Status;
 		if (o.option) patch.options = o.option;
 		if (o.pick !== undefined) patch.pick = o.pick as Item["pick"];
+		if (o.approval !== undefined) patch.approval = o.approval as Item["approval"];
 		if (o.recommend) patch.recommended = o.recommend;
 		// One --default is an answer as given ("1, 3" works for pick many); several are the picks.
 		if (o.default) patch.default_answer = o.default.length > 1 ? o.default : o.default[0];
@@ -497,6 +509,9 @@ export async function runCli(given: CliCtx): Promise<number> {
 		const member = memberWrote(db, id);
 		if (member) out(`(${memberLine(member)})`);
 		if (i.stale) out(`stale: ${staleLabel(i.stale)} (since ${i.stale.since})`);
+		out(`version ${i.version}${i.session_provider ? " · " + i.session_provider : ""}`);
+		for (const k of ["acceptance", "revision", "merge_target", "verification", "remaining"] as const) if (i[k]) out(`${k}: ${i[k]}`);
+		if (i.needs_review) out("Answer withdrawn. Review this task before continuing.");
 		if (i.branch || i.session)
 			out([i.branch && `branch ${i.branch}`, i.session && `session ${i.session}`].filter(Boolean).join(" · "));
 		if (i.goal_id != null) out(`goal: #${i.goal_id} ${goalTitle(db, i.goal_id)}`);
@@ -512,9 +527,10 @@ export async function runCli(given: CliCtx): Promise<number> {
 			out(
 				`\n${i.pick === "many" ? "options (several can be picked: wb answer <ref> 1 3)" : "options"}:\n${options.map((x, n) => `  ${n + 1}. ${x}${rec.includes(x) ? "  (recommended)" : ""}`).join("\n")}`,
 			);
-		if (i.default_answer) out(`\nif ${yourName(db)} says nothing: ${defaultText(i)}`);
+		if (i.kind === "decision" && !i.answer && i.approval !== "routine") out("\nRequires an explicit answer. Recommendations never grant approval.");
+		else if (i.default_answer) out(`\nif ${yourName(db)} says nothing: ${defaultText(i)}`);
 		if (deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status)) out(`deadline: ${deadlineText(i)}`);
-		if (i.answer) out(`\nanswer: ${i.answer}`);
+		if (i.answer) out(`\nanswer: ${i.answer} (${i.answer_source || "source unknown"})`);
 		const checkRun = runText(db, i.id);
 		if (checkRun) out(`\n${checkRun}`);
 		const linkLine = (l: { ref: string; title: string; status: string; answer: string }) =>
@@ -651,7 +667,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 			if (o.item && itemSeen(resolveItem(db, o.item)) === undefined) die(`no item "${o.item}"`);
 			// An item's branch is what Merge it merges, its session what an agent resumes, and a default answer what
 			// goes ahead by itself at its deadline (asks.ts applyDue): the owner's to set.
-			if (o.branch !== undefined || o.session !== undefined || o.default !== undefined || o.recommend !== undefined || o["decide-by"] !== undefined)
+			if (o.branch !== undefined || o.session !== undefined || o.revision !== undefined || o["merge-target"] !== undefined || o.approval !== undefined || o.default !== undefined || o.recommend !== undefined || o["decide-by"] !== undefined)
 				die(ownerOnly(db, view.who, "set an item's branch, session, default answer, recommendation or deadline")!);
 		}
 		const counted = <T extends object>(i: T): T => (view ? (view.fields(i as Record<string, unknown>), i) : i);
@@ -721,6 +737,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				try {
 					// The same rules as add_item (filing.ts): only agents are checked, capped and given a default.
 					filed = await fileItem(db, {
+						who,
 						item: { ...patch, title, project: currentProject()!, goal_id: goalOption(currentProject()!) },
 						author,
 						byAgent: author === "agent",
@@ -744,6 +761,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 				}
 				const added = getItem(db, filed.id)!;
 				out(`wb-${added.ref}`);
+				if (filed.attempt) err("Attempt " + filed.attempt + " · pass --attempt when no session is linked.");
 				warnAbout(filed.warnings);
 				if (filed.goesAhead) err(`wb: ${filed.goesAhead}`);
 				// An agent's ask that looks like one already answered (rulings.ts): saved, with the ruling it may repeat.
@@ -832,12 +850,20 @@ export async function runCli(given: CliCtx): Promise<number> {
 				} else die('usage: wb image add <ref> <file> "caption" | wb image save <id> <file> | wb image rm <id>');
 				break;
 			}
+			case "next":
 			case "start": {
-				const id = idArg();
-				// Only the owner's wb sets an item's session (a member's --session is refused above; so is what their wb sends).
-				const session = o.session ?? (view ? undefined : ctx.session);
-				updateItem(db, id, { ...patchFromOptions(), status: "doing", ...(session ? { session } : {}) }, author);
-				out(row(getItem(db, id)!, true));
+				if (cmd === "next" && !o.claim) {
+					const item = nextTask(db, currentProject()!, who);
+					if (!item) { out(o.json ? "null" : "No eligible task."); break; }
+					out(o.json ? JSON.stringify(handoff(db, item.id)) : row(item, true));
+					break;
+				}
+				const target = cmd === "start" ? idArg() : currentProject()!;
+				const result = claim(db, target, who, o.branch ? { branch: o.branch } : {}, author);
+				const shown = row(getItem(db, result.id)!, true);
+				if (view) out(shown + "\nAttempt " + result.attempt + " · pass --attempt on writes.");
+				else if (o.json) out(JSON.stringify(result));
+				else out(shown + "\nAttempt " + result.attempt + " · pass --attempt when no session is linked.\n" + JSON.stringify(result.brief, null, 2));
 				break;
 			}
 			case "take": {
@@ -859,18 +885,21 @@ export async function runCli(given: CliCtx): Promise<number> {
 				const on = cmd === "wait" ? refIds(o.on) : [];
 				// An agent waiting on nothing but a merge: its work is finished, and it's told to say so.
 				if (cmd === "wait" && !on.length && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
-				if (on.length) {
-					// Checked before anything changes, so a refused link leaves the item as it was.
-					const no = linkRefusal(db, id, on, author);
-					if (no) die(no);
-					const { status: _, ...rest } = patchFromOptions();
-					if (Object.keys(rest).length) updateItem(db, id, rest, author);
-					waitOn(db, id, on, author);
-					addNote(db, id, note, author);
-				} else if (cmd === "wait") {
-					updateItem(db, id, { ...patchFromOptions(), status }, author);
-					addNote(db, id, note, author);
-				} else updateItem(db, id, { ...patchFromOptions(), status }, author, note);
+				db.transaction(() => {
+					guardWrite(db, id, who, status);
+					if (on.length) {
+						// Checked before anything changes, so a refused link leaves the item as it was.
+						const no = linkRefusal(db, id, on, author);
+						if (no) die(no);
+						const { status: _, ...rest } = patchFromOptions();
+						if (Object.keys(rest).length) updateItem(db, id, rest, author);
+						waitOn(db, id, on, author);
+						addNote(db, id, note, author);
+					} else if (cmd === "wait") {
+						updateItem(db, id, { ...patchFromOptions(), status }, author);
+						addNote(db, id, note, author);
+					} else updateItem(db, id, { ...patchFromOptions(), status }, author, note);
+				}).immediate();
 				out(row(getItem(db, id)!, true));
 				break;
 			}
@@ -934,9 +963,17 @@ export async function runCli(given: CliCtx): Promise<number> {
 					throw e;
 				}
 				const on = refIds(o.on);
-				if (on.length) waitOn(db, id, on, author);
-				removeLinks(db, id, refIds(o["not-on"]), author);
-				updateItem(db, id, patch, author);
+				db.transaction(() => {
+					guardWrite(db, id, who, patch.status);
+					if (on.length && patch.status && patch.status !== "waiting") throw new Error("Cannot add a blocker and leave waiting together.");
+					if (on.length) waitOn(db, id, on, author);
+					removeLinks(db, id, refIds(o["not-on"]), author);
+					if (patch.status === "doing") {
+						if (!who.session && !who.attempt && !who.run) die("Use wb start to claim work.");
+						claim(db, id, who, patch, author);
+					}
+					else updateItem(db, id, patch, author);
+				}).immediate();
 				show(id);
 				const said = changeText(db, id, gave);
 				if (said) err(`wb: ${said}`);
@@ -1373,7 +1410,8 @@ export async function runCli(given: CliCtx): Promise<number> {
 	} catch (e) {
 		err(`wb: ${(e as Error).message}`);
 		return 1;
-	} finally {
+	}
+	{
 		// An agent's command that acts on an item, or from the session an item was started in, is a sign of life (alive.ts).
 		if (author === "agent") noteAlive(db, { ids: [actedOn], session: ctx.session });
 	}

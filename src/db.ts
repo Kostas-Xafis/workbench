@@ -4,13 +4,15 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createTables as createImageTables, itemImages, type ImageInfo } from "./images";
 import { staleOf, type Stale } from "./stale";
+import { createClaims, releaseAttempt } from "./claims";
 import { holderOf } from "./take";
 import { liveRunItems, recent } from "./alive";
 import { blockersOf, clearLinks, createLinkTable, LINK_COUNTS, resumeWaiting, waitersOf, type LinkRef } from "./links";
+import { idBatches } from "./batches";
 import { checkItemGoal, createGoalTables, goalTitle, searchGoals } from "./goals";
 import { createSettingsTable, getSetting, ownerFor } from "./settings";
 import { createTables as createTrackerTables } from "./trackers";
-import { backfillRulings, createTables as createRulingTables, draftRuling, listRulings } from "./rulings";
+import { backfillRulings, createTables as createRulingTables, draftRuling, LEGACY_DECISIONS, listRulings } from "./rulings";
 import { createDeviceTables } from "./devices";
 import { createInviteTable } from "./invites";
 import { createPeopleTables, FOR_PERSON_SQL, forName, forPersonValue } from "./people";
@@ -44,11 +46,24 @@ export type Item = {
 	priority: number;
 	branch: string;
 	session: string;
+	session_provider?: string;
+	session_device?: string;
+	version?: number;
+	needs_review?: number;
+	assigned?: number;
+	acceptance?: string;
+	revision?: string;
+	merge_target?: string;
+	verification?: string;
+	remaining?: string;
 	sources: string;
 	/** JSON array of the choices a decision offers; '' = none. */
 	options: string;
 	/** What Kostas picked or wrote. For a pick-many decision, the picks joined by "; " (the list is `picks`). */
 	answer: string;
+	/** Only a routine decision may apply a timed default. Older boards have no classification. */
+	approval: "explicit" | "routine";
+	answer_source: "" | "human" | "reported" | "default";
 	/** The goal it serves (see goals.ts); null = none. */
 	goal_id: number | null;
 	/** What happens if Kostas says nothing (asks.ts): free words, an option, or for a pick-many decision a JSON list of options. '' = none. */
@@ -126,10 +141,18 @@ export const DB_PATH = process.env.WB_DB ?? join(import.meta.dir ?? ".", "..", "
 export function open(path = DB_PATH) {
 	const db = new Database(path, { create: true, strict: true });
 	// The server and any number of `wb` calls from agents write at the same time.
-	db.run("PRAGMA journal_mode = WAL");
 	db.run("PRAGMA busy_timeout = 5000");
+	// Switching a legacy database to WAL needs an exclusive lock. Two first starts can
+	// collide before SQLite's busy handler runs, so retry this one pragma briefly.
+	for (let n = 0; ; n++) {
+		try { db.run("PRAGMA journal_mode = WAL"); break; }
+		catch (e) {
+			if ((e as {code?: string}).code !== "SQLITE_BUSY" || n >= 4) throw e;
+			Bun.sleepSync(15 * (n + 1));
+		}
+	}
 	db.run("PRAGMA foreign_keys = ON");
-	createSchema(db);
+	db.transaction(() => createSchema(db)).immediate();
 	return db;
 }
 
@@ -189,6 +212,12 @@ export function createSchema(db: Db) {
 		db.run("ALTER TABLE items ADD COLUMN answer TEXT NOT NULL DEFAULT ''");
 	}
 	// Asks that don't block (asks.ts): a default answer with a deadline, several picks, the agent's recommendation.
+	if (!itemCols.includes("approval")) {
+		db.run("ALTER TABLE items ADD COLUMN approval TEXT NOT NULL DEFAULT 'explicit'");
+		// Pending decisions from older boards have no recorded consent to use a timer.
+		if (itemCols.includes("decide_by")) db.run("UPDATE items SET decide_by=NULL WHERE kind='decision' AND owner='kostas' AND status IN ('todo','doing','waiting') AND answer=''");
+	}
+	if (!itemCols.includes("answer_source")) db.run("ALTER TABLE items ADD COLUMN answer_source TEXT NOT NULL DEFAULT ''");
 	if (!itemCols.includes("default_answer")) db.run("ALTER TABLE items ADD COLUMN default_answer TEXT NOT NULL DEFAULT ''");
 	if (!itemCols.includes("decide_by")) db.run("ALTER TABLE items ADD COLUMN decide_by TEXT");
 	if (!itemCols.includes("pick")) db.run("ALTER TABLE items ADD COLUMN pick TEXT NOT NULL DEFAULT 'one'");
@@ -331,6 +360,11 @@ export function createSchema(db: Db) {
 	)`);
 	// Items waiting on other items (see links.ts).
 	createLinkTable(db);
+	createClaims(db);
+	for (const column of ["session_provider", "session_device", "acceptance", "revision", "merge_target", "verification", "remaining"])
+		if (!itemCols.includes(column)) db.run(`ALTER TABLE items ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+	if (!itemCols.includes("needs_review")) db.run("ALTER TABLE items ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0");
+	if (!itemCols.includes("version")) db.run("ALTER TABLE items ADD COLUMN version INTEGER NOT NULL DEFAULT 1");
 	// Screenshots on items (see images.ts).
 	createImageTables(db);
 	// Status trackers (see trackers.ts).
@@ -341,6 +375,9 @@ export function createSchema(db: Db) {
 	createOrgTables(db);
 	// A project's standing answers (see rulings.ts); answers given without them get their drafts now.
 	createRulingTables(db);
+	if (itemCols.includes("answer") && !itemCols.includes("answer_source")) {
+		for (const migration of LEGACY_DECISIONS) db.run(migration);
+	}
 	backfillRulings(db);
 	// Goals above items, and items.goal_id (see goals.ts).
 	createGoalTables(db);
@@ -414,9 +451,15 @@ const EDITABLE = [
 	"priority",
 	"branch",
 	"session",
+	"acceptance",
+	"revision",
+	"merge_target",
+	"verification",
+	"remaining",
 	"sources",
 	"options",
 	"answer",
+	"approval",
 	"goal_id",
 	"default_answer",
 	"decide_by",
@@ -457,9 +500,15 @@ function normalize(patch: ItemPatch): ItemPatch {
 }
 
 export function validate(patch: ItemPatch) {
+	for (const k of ["acceptance", "revision", "merge_target", "verification", "remaining"] as const) {
+		const value = patch[k];
+		if (value !== undefined && (typeof value !== "string" || value.length > 2000)) throw new Error(`${k} must be text of at most 2,000 characters`);
+	}
+	if (patch.revision && !/^[a-f0-9]{7,64}$/i.test(patch.revision)) throw new Error("revision must be a Git commit hash");
 	if (patch.kind !== undefined && !KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
 	if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
 	if (patch.owner !== undefined && !OWNERS.includes(patch.owner)) throw new Error(`owner must be one of ${OWNERS.join(", ")}`);
+	if (patch.approval !== undefined && !["explicit", "routine"].includes(patch.approval)) throw new Error('approval must be "explicit" or "routine"');
 	if (patch.priority !== undefined && ![1, 2, 3].includes(Number(patch.priority)))
 		throw new Error("priority must be 1, 2 or 3");
 	if (patch.title !== undefined && !patch.title.trim()) throw new Error("title can't be empty");
@@ -592,7 +641,7 @@ export function projectForPath(db: Db, dir: string): Project | undefined {
 
 /** `goal`: a goal's id, or "none" for items that serve no goal. */
 /** `for`: only what a person has and waits on that person (an id; people.ts waitsOnPerson). */
-export type ItemFilter = { project?: string; owner?: Owner; status?: Status[]; kind?: Kind; q?: string; goal?: number | "none"; for?: string };
+export type ItemFilter = { project?: string; projects?: ReadonlySet<string>; owner?: Owner; status?: Status[]; kind?: Kind; q?: string; goal?: number | "none"; for?: string };
 
 export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	const where: string[] = [];
@@ -600,6 +649,10 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	if (f.project) {
 		where.push("project = $project");
 		args.project = f.project;
+	}
+	if (f.projects) {
+		where.push("project IN (SELECT value FROM json_each($projects))");
+		args.projects = JSON.stringify([...f.projects]);
 	}
 	if (f.owner) {
 		where.push("owner = $owner");
@@ -648,7 +701,7 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 		if (i.for_person) i.for_name = names.get(i.for_person) ?? (names.set(i.for_person, forName(db, i.for_person)), names.get(i.for_person));
 		lifeOf(i, last.get(i.id), runs.has(i.id), now);
 		takenOf(db, i, now);
-		if (i.session && desktopLink(i.session)) i.desktop = desktopLink(i.session);
+		if (i.session && (!i.session_provider || i.session_provider === "claude") && desktopLink(i.session)) i.desktop = desktopLink(i.session);
 	}
 	return items;
 }
@@ -658,11 +711,12 @@ export function getItem(
 	db: Db,
 	id: number,
 ): (Item & { notes: Note[]; images: ImageInfo[]; waits_on: LinkRef[]; blocks: LinkRef[] }) | undefined {
-	const item = db.query(`SELECT items.*, ${LINK_COUNTS} FROM items WHERE id = ?`).get(id) as Item | null;
+	const item = db.query(`SELECT items.*, ${LINK_COUNTS}, EXISTS(SELECT 1 FROM work_attempts
+		WHERE item_id = items.id AND ended_at IS NULL AND run_id IS NULL) AS assigned FROM items WHERE id = ?`).get(id) as Item | null;
 	if (!item) return undefined;
 	const notes = db.query("SELECT * FROM notes WHERE item_id = ? ORDER BY at, id").all(id) as Note[];
 	const images = itemImages(db, id);
-	const desktop = item.session ? desktopLink(item.session) : "";
+	const desktop = item.session && (!item.session_provider || item.session_provider === "claude") ? desktopLink(item.session) : "";
 	lifeOf(item, notes.at(-1)?.at, liveRunItems(db).has(id));
 	takenOf(db, item);
 	return { ...item, ...(desktop ? { desktop } : {}), for_name: forName(db, item.for_person), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
@@ -675,21 +729,29 @@ export function getItem(
 export function itemsWithNotes(db: Db, ids: number[]): (Item & { notes: Note[] })[] {
 	const rows = new Map<number, Item & { notes: Note[] }>();
 	const runs = liveRunItems(db);
-	for (let n = 0; n < ids.length; n += 500) {
-		const chunk = ids.slice(n, n + 500);
-		const marks = chunk.map(() => "?").join(", ");
+	for (const { chunk, marks } of idBatches(ids)) {
 		for (const item of db.query(`SELECT items.*, ${LINK_COUNTS} FROM items WHERE id IN (${marks})`).all(...chunk) as Item[]) rows.set(item.id, { ...item, notes: [] });
-		for (const note of db.query(`SELECT * FROM notes WHERE item_id IN (${marks}) ORDER BY at, id`).all(...chunk) as Note[]) rows.get(note.item_id)?.notes.push(note);
 	}
+	const notes = notesByItem(db, ids);
 	const out: (Item & { notes: Note[] })[] = [];
 	for (const id of ids) {
 		const item = rows.get(id);
 		if (!item) continue;
+		item.notes = notes.get(id) ?? [];
 		lifeOf(item, item.notes.at(-1)?.at, runs.has(id));
-		const desktop = item.session ? desktopLink(item.session) : "";
+		const desktop = item.session && (!item.session_provider || item.session_provider === "claude") ? desktopLink(item.session) : "";
 		out.push(desktop ? { ...item, desktop } : item);
 	}
 	return out;
+}
+
+export function notesByItem(db: Db, ids: number[]) {
+	const by = new Map<number, Note[]>();
+	for (const { chunk, marks } of idBatches(ids)) {
+		const notes = db.query(`SELECT * FROM notes WHERE item_id IN (${marks}) ORDER BY at, id`).all(...chunk) as Note[];
+		for (const note of notes) (by.get(note.item_id) ?? by.set(note.item_id, []).get(note.item_id)!).push(note);
+	}
+	return by;
 }
 
 /** `taken_name` while someone has it (take.ts). */
@@ -738,10 +800,19 @@ export function addItem(db: Db, item: ItemPatch & { title: string; project: stri
  * where whatever waited on the item carries on (resumeWaiting, links.ts).
  */
 export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", note = ""): void {
+	db.transaction(() => writeItem(db, id, patch, author, note)).immediate();
+}
+
+function writeItem(db: Db, id: number, patch: ItemPatch, author: string, note: string) {
 	patch = normalize(patch);
 	validate(patch);
 	const before = getItem(db, id);
 	if (!before) throw new Error(`no item #${id}`);
+	if (before.kind === "decision" && before.owner === "kostas" && !before.answer && before.approval !== "routine" && !["done", "dropped"].includes(before.status)) {
+		if (!patch.answer && (patch.status === "done" || patch.owner === "agent" || (patch.kind && patch.kind !== before.kind)))
+			throw new Error("This decision needs an answer. Drop it to cancel the request.");
+		if (patch.approval === "routine" && author === "agent") throw new Error("Only the board owner can allow timed defaults for an existing decision.");
+	}
 	// Moved to another project, an item leaves its goal behind unless it is given one there.
 	if (patch.project !== undefined && patch.project !== before.project && patch.goal_id === undefined && before.goal_id != null)
 		patch = { ...patch, goal_id: null };
@@ -758,12 +829,13 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 		if (note.trim()) addNote(db, id, note.trim(), author);
 		return;
 	}
+	if (fields.includes("answer") && !patch.answer) db.query("UPDATE items SET answer_source = '' WHERE id = ?").run(id);
 	const row = Object.fromEntries(fields.map((k) => [k, patch[k]])) as Record<string, string | number>;
 	let doneAt = "";
 	if (patch.status && patch.status !== before.status)
 		doneAt = patch.status === "done" || patch.status === "dropped" ? ", done_at = datetime('now')" : ", done_at = NULL";
 	db.query(
-		`UPDATE items SET ${fields.map((k) => `${k} = $${k}`).join(", ")}, updated_at = datetime('now')${doneAt} WHERE id = $id`,
+		`UPDATE items SET ${fields.map((k) => `${k} = $${k}`).join(", ")}, version = version + 1, updated_at = datetime('now')${doneAt} WHERE id = $id`,
 	).run({ ...row, id });
 	const changes = fields
 		.filter((k) => !SAID_APART.has(k))
@@ -778,6 +850,9 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 	changes.push(...askChanges(before, patch as Partial<Item>, fields));
 	addNote(db, id, changes.join(" · "), author);
 	if (note.trim()) addNote(db, id, note.trim(), author);
+	if ((fields.includes("status") && patch.status !== "doing") || fields.includes("owner") || moved) releaseAttempt(db, id);
+	if ((fields.includes("status") && patch.status !== "todo") || fields.includes("owner") || moved)
+		db.query("UPDATE resume_requests SET state = 'cancelled' WHERE item_id = ? AND state = 'pending'").run(id);
 	// An item that stops waiting waits on nothing; one that is answered, finished or dropped frees what waited on it.
 	if (patch.status && patch.status !== before.status && before.status === "waiting") clearLinks(db, id);
 	// Closed, handed to Kostas or moved away: out of the project's order.
@@ -785,8 +860,8 @@ export function updateItem(db: Db, id: number, patch: ItemPatch, author = "", no
 		db.query("UPDATE items SET rank = NULL WHERE id = ?").run(id);
 	// Made priority 1: where a new priority-1 item goes in the order (order.ts).
 	else if (fields.includes("priority") && Number(patch.priority) === 1) placeInOrder(db, id, "p1");
-	if (fields.includes("status") && (patch.status === "done" || patch.status === "dropped")) resumeWaiting(db, id);
-	else if (fields.includes("answer") && patch.answer?.trim()) resumeWaiting(db, id, "answered");
+	if (fields.includes("answer") && patch.answer?.trim()) resumeWaiting(db, id, "answered");
+	else if (fields.includes("status") && (patch.status === "done" || patch.status === "dropped")) resumeWaiting(db, id);
 }
 
 // Changes said in words rather than as "field: old → new" (the ask fields: askChanges in asks.ts).

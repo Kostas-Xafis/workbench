@@ -6,6 +6,7 @@
  * Only agents are checked: their brief (brief.ts), the cap on open asks, a way out for every ask (wayOut, asks.ts),
  * and rulings their ask may repeat. What Kostas files for himself always goes on as he wrote it.
  */
+import { guardWrite, claim, type Identity } from "./claims";
 import { addItem, getItem, type Db, type Item, type ItemPatch } from "./db";
 import { capRefusal, DEFAULT_KINDS, deadlineText, wayOut } from "./asks";
 import { checkBrief } from "./brief";
@@ -30,9 +31,11 @@ export type Filing = {
 	waitsOn?: number[];
 	/** An item that waits on this new one. */
 	blocks?: number;
+	who?: Identity;
 };
 
 export type Filed = {
+	attempt?: string;
 	id: number;
 	/** What the agent should fix in the brief (saved all the same). */
 	warnings: string[];
@@ -74,17 +77,21 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 	const no = linkRefusal(db, 0, waitsOn, f.author) || (f.blocks !== undefined ? linkRefusal(db, f.blocks, [], f.author) : "");
 	if (no) throw new Refusal(no);
 	const images = f.images ? await f.images.read() : [];
-	const id = addItem(db, { ...item, kind }, f.author);
-	for (const m of images) addImage(db, id, m.image, m.caption, f.author);
-	try {
+	let attempt: string | undefined;
+	const id = db.transaction(() => {
+		if (f.blocks !== undefined && f.who) guardWrite(db, f.blocks, f.who, "waiting");
+		const doing = item.status === "doing" && owner === "agent" && !!f.who;
+		const id = addItem(db, { ...item, kind, ...(doing ? { status: "todo" } : {}) }, f.author);
+		for (const m of images) addImage(db, id, m.image, m.caption, f.author);
+		if (doing && !waitsOn.length) attempt = claim(db, id, { ...f.who, version: undefined, attempt: undefined }, {}, f.author).attempt;
 		if (waitsOn.length) waitOn(db, id, waitsOn, f.author);
 		if (f.blocks !== undefined) waitOn(db, f.blocks, [id], f.author);
-	} catch (e) {
-		throw new Error(`${(e as Error).message}. The item is filed as wb-${getItem(db, id)!.ref}; link it again to wait.`);
-	}
+		return id;
+	}).immediate();
 	const i = getItem(db, id)!;
 	return {
 		id,
+		attempt,
 		warnings,
 		goesAhead: f.byAgent ? goesAheadText(db, i, gave) : "",
 		repeats: f.byAgent && ASKING_KINDS.includes(kind) ? similarRulings(db, i.project, i.title, i.body, { except: id }) : [],
@@ -94,6 +101,7 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 /** "It had no default, so it got one: it closes with no objections on Fri 27 Nov unless Kostas says otherwise." */
 function goesAheadText(db: Db, i: Item, gave: boolean): string {
 	if (i.owner !== "kostas" || !DEFAULT_KINDS.includes(i.kind)) return "";
+	if (i.kind === "decision" && i.approval !== "routine") return "This decision waits for an explicit answer. A recommendation or deadline cannot approve it.";
 	const when = deadlineText(i);
 	if (!when) return "";
 	return `${gave ? "It had no default, so the board gave it one: it" : "It"} ${when} unless ${yourName(db)} says otherwise.`;

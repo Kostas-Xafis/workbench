@@ -140,7 +140,8 @@ describe("item round trip", () => {
 		const started = await call("start_item", { ref: ref.slice(3), branch: "feat/thing" });
 		expect(started.data.item).toMatchObject({ status: "doing", branch: "feat/thing" });
 
-		const done = await call("finish_item", { ref, note: "abc123 on feat/thing: done" });
+		expect((await call("finish_item", { ref, note: "Another client" })).error).toBe(true);
+		const done = await call("finish_item", { ref, attempt: started.data.attempt, note: "abc123 on feat/thing: done" });
 		expect(done.data.item.status).toBe("done");
 		const after = (await call("get_item", { ref })).data.item;
 		expect(after.notes.map((n: any) => n.text)).toContain("abc123 on feat/thing: done");
@@ -184,11 +185,11 @@ describe("add_item's brief checks", () => {
 		expect(r.data.warnings.some((w: string) => w.includes("docs/welcome.md"))).toBe(true);
 		expect(r.text).toContain("It's saved");
 	});
-	test("a decision without a recommendation is refused, or at priority 1 gets a warning; options make it a decision", async () => {
+	test("routine choices need a recommendation, explicit choices get a warning, options imply a decision", async () => {
 		const body = "We need a colour for the button. Red is loud and blue is calm; pick one.";
-		const refused = await call("add_item", { title: "Which colour", options: ["Red", "Blue"], body });
+		const refused = await call("add_item", { title: "Which colour", approval: "routine", options: ["Red", "Blue"], body });
 		expect(refused.error).toBe(true);
-		expect(refused.text).toMatch(/Nothing was filed.*recommended.*priority 1/s);
+		expect(refused.text).toMatch(/routine decision needs recommended.*Nothing was filed/s);
 		const r = await call("add_item", { title: "Which colour", options: ["Red", "Blue"], body, priority: 1 });
 		expect(r.data.item.kind).toBe("decision");
 		expect(r.data.item.default).toBeFalsy();
@@ -202,15 +203,15 @@ describe("add_item's brief checks", () => {
 	test("waiting for nothing but a merge is refused: finished work on a branch is finished", async () => {
 		const made = await call("add_item", { title: "Tidy the importer", body: BRIEF, kind: "task" });
 		const ref = made.data.item.ref;
-		await call("start_item", { ref, branch: "tidy-importer" });
+		const { attempt } = (await call("start_item", { ref, branch: "tidy-importer" })).data;
 		for (const reason of ["PR 257 is open: waiting for CI, then land it", "Done on tidy-importer, waiting to be merged", "Waits for the pull request to be reviewed"]) {
-			const no = await call("wait_item", { ref, reason });
+			const no = await call("wait_item", { ref, attempt, reason });
 			expect(no.error).toBe(true);
 			expect(no.text).toContain("finish it and name the branch");
 		}
 		expect((await call("get_item", { ref })).data.item.status).toBe("doing");
 		// A real blocker, or a merge that went wrong, waits as before.
-		expect((await call("wait_item", { ref, reason: "The merge has conflicts in the importer I can't settle" })).error).toBeFalsy();
+		expect((await call("wait_item", { ref, attempt, reason: "The merge has conflicts in the importer I can't settle" })).error).toBeFalsy();
 		expect((await call("wait_item", { ref, reason: "Needs the copy for the landing page" })).error).toBeFalsy();
 		const done = await call("finish_item", { ref, note: "tidy-importer: the importer reads in one pass" });
 		expect(done.data.item.status).toBe("done");

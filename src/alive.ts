@@ -41,7 +41,8 @@ export function noteAlive(db: Db, { ids = [], session }: { ids?: (number | undef
 		}
 		if (session && SESSION.test(session)) {
 			if (now - (sessions.get(session) ?? 0) >= TOUCH_EVERY) {
-				db.query(`UPDATE items SET alive_at = datetime('now') WHERE session = ? AND status = 'doing' AND ${fresh}`).run(session);
+				db.query(`UPDATE items SET alive_at = datetime('now') WHERE session = ? AND status = 'doing' AND ${fresh}
+					AND NOT EXISTS (SELECT 1 FROM work_attempts WHERE item_id = items.id AND ended_at IS NULL)`).run(session);
 				sessions.set(session, now);
 			}
 		}

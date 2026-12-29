@@ -4,9 +4,9 @@
  * the reports updated since (day pages left out, they're the full log). What waits on the person comes from the
  * items the page already has. `briefText` is the same brief as plain text, for the MCP prompt `today`.
  */
-import { type Db, type Item, listItems } from "./db";
+import { type Db, type Item, listItems, notesByItem } from "./db";
 import { needsKostas } from "./asks";
-import { finishingNote, outcome, picsOf, type NoteLike, type Pic } from "./outcome";
+import { finishingNote, outcome, picsOf, type Pic } from "./outcome";
 
 const OPEN = ["todo", "doing", "waiting"] as const;
 const DAY = 86400e3;
@@ -44,22 +44,26 @@ export type TodayReport = { id: number; project: string; title: string; grp: str
 export type Today = { since: string; project: string; done: TodayDone[]; reports: TodayReport[] };
 
 /** What agents finished and which reports changed since `since`, for one project or (empty) all active ones. */
-export function todayData(db: Db, project = "", since?: string | null): Today {
+export function todayData(db: Db, project = "", since?: string | null, visible?: ReadonlySet<string> | null): Today {
 	const from = sinceTime(since);
 	const live = (col: string) => `${col} IN (SELECT slug FROM projects WHERE archived_at IS NULL)`;
 	const args: Record<string, string> = { $since: from };
 	if (project) args.$project = project;
-	const scope = (col: string) => (project ? `AND ${col} = $project` : `AND ${live(col)}`);
+	if (visible) args.$visible = JSON.stringify([...visible]);
+	const scope = (col: string) => (project ? `AND ${col} = $project` : `AND ${live(col)}`)
+		+ (visible ? ` AND ${col} IN (SELECT value FROM json_each($visible))` : "");
 	const rows = db
 		.query(
 			`SELECT id, ref, project, title, kind, branch, done_at FROM items
-			 WHERE status = 'done' AND owner != 'kostas' AND done_at >= $since ${scope("project")} ORDER BY done_at DESC, id DESC`,
+			 WHERE status = 'done' AND owner != 'kostas' AND done_at >= $since ${scope("project")}
+			 AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL)) ORDER BY done_at DESC, id DESC`,
 		)
 		.all(args) as Omit<TodayDone, "note" | "outcome" | "pics">[];
-	const notesOf = db.query("SELECT at, author, text FROM notes WHERE item_id = ? ORDER BY id");
-	const pics = picsOf(db, rows.map((r) => r.id));
+	const ids = rows.map((r) => r.id);
+	const notesOf = notesByItem(db, ids);
+	const pics = picsOf(db, ids);
 	const done = rows.map((r) => {
-		const notes = notesOf.all(r.id) as NoteLike[];
+		const notes = notesOf.get(r.id) ?? [];
 		return { ...r, note: firstLine(notes.map((n) => n.text).reverse()), outcome: outcome(finishingNote(notes, r.done_at), r.branch), pics: pics.get(r.id) ?? [] };
 	});
 	const reports = db

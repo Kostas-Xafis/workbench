@@ -6,12 +6,12 @@
  * Routes that need the computer itself (git, agents, backups, Usage, sharing through a tunnel, folders) are listed
  * in worker/src/board.ts, which answers them itself in the cloud; here they run as they always have.
  */
+import { claim, guardWrite, checkVersion } from "./claims";
 import { letGo, takeFor } from "./take";
 import {
 	addLink,
 	addNote,
 	addSecret,
-	answerItem,
 	backup,
 	clearIcon,
 	listBackups,
@@ -1057,15 +1057,16 @@ export function boardRoutes(h: BoardHost) {
 		},
 		// What the Inbox and Agents pages can't build alone: what agents finished since `since` (with the finishing
 		// note's first line) and the reports updated since, day pages left out. ?project= (default all), ?since= (any time).
-		"/api/today": (req) => {
+		"/api/today": (req, srv) => {
 			const u = new URL(req.url).searchParams;
-			return json(todayData(db, u.get("project") || "", u.get("since")));
+			return json(todayData(db, u.get("project") || "", u.get("since"), visibleProjects(db, who(req, srv))));
 		},
 		// Catch up (ui/catchup.js): what agents finished since whoever asks last caught up, on any of their devices.
 		// PUT {until}: they've seen it up to then.
 		"/api/catchup": {
 			GET: (req, srv) => {
-				const { since, done } = todayData(db, "", caughtUp(db, who(req, srv).person.id));
+				const viewer = who(req, srv);
+				const { since, done } = todayData(db, "", caughtUp(db, viewer.person.id), visibleProjects(db, viewer));
 				return json({ since, done });
 			},
 			PUT: jsonOnly(async (req, srv) => {
@@ -1522,7 +1523,8 @@ export function boardRoutes(h: BoardHost) {
 				try {
 					// The one way items are filed (filing.ts). What people file on the page is never checked.
 					const body = await req.json();
-					return json({ id: (await fileItem(db, { item: body, author: by(req, srv, "web"), byAgent: false })).id }, 201);
+					if (body.answer || body.picks || body.answer_source) throw new Error("File the item first, then answer the decision.");
+					return json({ id: (await fileItem(db, { who: { person: who(req, srv).person.id, board: true }, item: body, author: by(req, srv, "web"), byAgent: false })).id }, 201);
 				} catch (e) {
 					return fail(e);
 				}
@@ -1536,7 +1538,20 @@ export function boardRoutes(h: BoardHost) {
 			},
 			PATCH: jsonOnly(async (req, srv) => {
 				try {
-					updateItem(db, itemId(req.params.id), await req.json(), by(req, srv, "web"));
+					const patch = await req.json();
+					if ("answer" in patch || "picks" in patch || "answer_source" in patch) throw new Error("Use Answer or Change answer to record a decision.");
+					const id = itemId(req.params.id);
+					const actor = { person: who(req, srv).person.id, board: true, version: patch.version };
+					delete patch.version;
+					db.transaction(() => {
+						const i = getItem(db, id)!;
+						checkVersion(i, actor.version);
+						const reopen = ["done", "dropped"].includes(i.status) && patch.status === "todo";
+						if (!reopen && (patch.status || patch.owner || patch.project || patch.session !== undefined || patch.branch !== undefined))
+							guardWrite(db, id, actor, patch.status);
+						if (patch.status === "doing" && i.owner === "agent") claim(db, id, actor, patch, by(req, srv, "web"));
+						else updateItem(db, id, patch, by(req, srv, "web"));
+					}).immediate();
 					return json(getItem(db, itemId(req.params.id)));
 				} catch (e) {
 					return fail(e);
@@ -1562,8 +1577,8 @@ export function boardRoutes(h: BoardHost) {
 		"/api/items/:id/answer": {
 			POST: jsonOnly(async (req, srv) => {
 				try {
-					const { answer } = await req.json();
-					answerItem(db, itemId(req.params.id), Array.isArray(answer) ? answer.map(String) : String(answer ?? ""), by(req, srv));
+					const { answer, shortcut } = await req.json();
+					resolveAsk(db, itemId(req.params.id), { answer, shortcut }, by(req, srv));
 					return json(getItem(db, itemId(req.params.id)));
 				} catch (e) {
 					return fail(e);
@@ -1616,12 +1631,12 @@ export function boardRoutes(h: BoardHost) {
 				if (!from) return json({ error: "agents start only from the board on this computer, or a phone paired with it" }, 403);
 				try {
 					// take: one of your own tasks, handed to the agent first. explain: a run that only says what the item is.
-					const { item, answer, object, choices, take, explain } = await req.json();
-					const how = answer !== undefined ? { answer: Array.isArray(answer) ? answer.map(String) : String(answer) } : object !== undefined ? { object: String(object) } : {};
+					const { item, answer, shortcut, object, choices, take, explain } = await req.json();
+					const how = answer !== undefined ? { answer, shortcut: shortcut === true } : object !== undefined ? { object: String(object) } : {};
 					const once = checkChoices(choices);
 					if (once.mode === "bypassPermissions" && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
 					const run = await startRun(db, itemId(String(item)), from, { ...how, choices: once, take: take === true, explain: explain === true });
-					return json({ run, item: getItem(db, run.item_id) }, 201);
+					return json({ run, item: getItem(db, answer !== undefined ? itemId(String(item)) : run.item_id) }, 201);
 				} catch (e) {
 					return fail(e);
 				}
@@ -1696,7 +1711,7 @@ export function boardRoutes(h: BoardHost) {
 		"/api/agents": async (req, srv) => {
 			const u = new URL(req.url).searchParams;
 			try {
-				return json(await agentsView(db, { project: u.get("project") || "*", since: u.get("since") || undefined }, runFrom(req, srv)));
+				return json(await agentsView(db, { project: u.get("project") || "*", since: u.get("since") || undefined, visible: visibleProjects(db, who(req, srv)) }, runFrom(req, srv)));
 			} catch (e) {
 				return fail(e);
 			}

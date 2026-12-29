@@ -108,12 +108,12 @@ describe("wb as it's started", () => {
 		return { code: await p.exited, out };
 	};
 	const only = (db: Db = open(file)) => getItem(db, listItems(db, { project: "demo" })[0].id)!;
-	const ask = ["add", "Pick a colour for the button", "--kind", "decision", "--option", "Red", "--option", "Blue", "--body", BRIEF];
+	const ask = ["add", "Pick a colour for the button", "--kind", "decision", "--approval", "routine", "--option", "Red", "--option", "Blue", "--body", BRIEF];
 
 	test("an ask Codex files gets the filing checks, a default and a deadline, and counts as an agent's", async () => {
 		const no = await wb(ask, { CODEX_THREAD_ID: "01a2" });
 		expect(no.code).toBe(1);
-		expect(no.err).toContain("A decision needs your recommendation");
+		expect(no.err).toContain("A routine decision needs recommended");
 		const yes = await wb([...ask, "--recommend", "Red"], { CODEX_THREAD_ID: "01a2" });
 		expect(yes.code).toBe(0);
 		const i = only();
@@ -122,7 +122,7 @@ describe("wb as it's started", () => {
 		expect(i.decide_by).not.toBeNull();
 	});
 	test("so does one from a job that lost its environment: no terminal anywhere", async () => {
-		expect((await wb(ask)).err).toContain("A decision needs your recommendation");
+		expect((await wb(ask)).err).toContain("A routine decision needs recommended");
 	});
 	test("the owner in a terminal: no checks, his name, also when the output is piped or sent to a file", async () => {
 		const add = `bun ${WB} add "Pick a colour" --option Red --option Blue`;

@@ -15,7 +15,7 @@ import { setItemChoice } from "./dispatch";
 import { yourName } from "./settings";
 
 /** Bump when RULES changes in a way projects should pick up. */
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 const START = (v: number) => `<!-- workbench rules v${v}: kept by \`wb integrate\`; run it again to update. Project notes go outside these markers. -->`;
 const END = "<!-- /workbench rules -->";
 const MARKER = /<!-- workbench rules v(\d+)\b[^>]*-->/;
@@ -25,16 +25,18 @@ export const AGENT_FILES = ["AGENTS.md", "CLAUDE.md"];
 /** The rules, as they go into a project's agent file. {{name}} and {{slug}} are filled in. */
 const RULES = `## Open work lives on the workbench
 
-{{name}} tracks every project on one local board, the workbench (\`wb open\` → http://localhost:4321). This project is \`{{slug}}\` there. Open work goes on the board, never in a markdown list: tasks, bugs, ideas, and everything that waits on {{name}}. Use the \`wb\` command, or the workbench MCP server's tools when you have them (named in brackets).
+{{name}} tracks open work across projects on one board. This project is \`{{slug}}\` there. Use \`wb open\` for the board, the \`wb\` command or the Workbench MCP tools for agent work. Keep tasks, bugs, ideas and requests on the board. Never keep a second list in Markdown.
 
-- **A prompt that names an item** (\`wb-\` and four letters or digits) means reading it first: \`wb show <ref>\` (get_item). Its body, notes and pictures are the brief. When {{name}} answers a decision or reports a result, record it on the item word for word (\`wb note\`, add_note) before acting on it.
-- **Your work, while you do it:** \`wb start <ref> --branch <branch>\` when you begin (start_item), or \`wb add "…"\` first when there's no item yet (add_item). \`wb done <ref> "<branch or commit>: what changed"\` when the work is complete (finish_item). **Finished on a branch that isn't merged is done too:** name the branch, and the board shows it as waiting to be merged and notices the merge by itself; never leave finished work in doing or waiting for a merge, a pull request or CI. \`wb wait <ref> "why"\` when you're blocked (wait_item); when it's on another item, say which (\`--on wb-xxxx\`, \`on\`), and your work goes back to to-do by itself the moment that item is answered or finished.
-- **Decide open questions yourself and keep moving:** {{name}} has no time to explain. Ask only about money, accounts, stores, anything that can't be undone, or what the product should be. First read the rulings (\`wb rulings\`, list_rulings): what {{name}} already decided, one line each. Follow them. When you pick up an answered decision, rewrite its drafted ruling as one clear line (\`wb rule <id> "…"\`, update_ruling).
-- **When you must ask,** it's its own item: one \`decision\` for related questions (\`--pick many\`), its brief opening with your recommendation (\`--recommend\`), which goes ahead by itself unless {{name}} objects; a \`check\` (numbered steps, what right and wrong look like); a \`setup\` (each click, what to copy back). Changed something? A \`notice\` says what, never a wording or layout review. Reviews and notices go ahead by themselves after the usual wait. \`--blocks <your item>\` files the ask and waits on it in one step; \`--goal\` attaches it to the goal it serves. {{name}} reads it on a phone without the repo: the content in the body, plain words, no "see docs/x.md", no internal codes. Read \`wb guide\` before your first.
-- **Anything on screen gets a screenshot** on its item: \`wb image add <ref> shot.png "what to look at"\` (attach_image). Keep the file out of the repo.
-- **Long local work** (a build, a training run, a batch job) runs as \`wb job run "what it is" -- <command>\` (job), so the board shows what runs on which computer and when it ends.
-- **Item refs** go in commit messages and PR titles (the ref in brackets at the end of the title), which links them to the item on the board. They never go into code or committed docs (this block names none), and an item is never \`#12\` (that's a pull request).
-- **No \`wb\` and no MCP server** (a cloud session, CI)? End your report with a "For the workbench" list of what to add, start, finish or ask, and {{name}} files it.`;
+- **Read the brief.** When a prompt names an item, first use \`wb show <ref>\` (get_item). Read the body, notes and pictures. Record any answer or result from {{name}} word for word with \`wb note\` (add_note) before acting on it.
+- **Claim the task.** Use \`wb start <ref> --branch <branch>\` (start_item). File new work first with \`wb add "…"\` (add_item). When asked to pick the next task, use \`wb next --claim\` (start_item with ref "next"). Read the returned brief. Keep the attempt for writes, especially without a linked session (\`--attempt\` or MCP \`attempt\`). If another agent holds it, arrange a handoff. Never reopen or take over work implicitly.
+- **Keep the original task.** If blocked, record what passed and the next step. Use \`wb wait <ref> "why" --on <blocker>\` (wait_item with on) or file a new request with \`--blocks <ref>\` (add_item with blocks). The task returns to to-do after the last blocker clears. Follow the answer on the original task.
+- **Finish and verify.** Use \`wb done <ref> "what changed"\` (finish_item). Include the branch, revision, merge target, verification and remaining risks where known. Finished work on an unmerged branch is done too. Name the branch so the board can check delivery. Never leave completed work in doing or waiting for a merge, a pull request or CI.
+- **Decide what you can.** First read \`wb rulings\` (list_rulings) and follow them. Ask about money, accounts, stores, irreversible actions or what the product should be. Record a decision only when {{name}} has given an answer. Turn a draft of a human ruling into one clear line with \`wb rule <id> "…"\` (update_ruling).
+- **Ask clearly.** Read \`wb guide\` before your first request. Give your recommendation and why. Use one decision for related questions (\`--pick many\`). Consequential or uncertain decisions need explicit answers. Only low-risk reversible choices may use \`--approval routine\` for timed defaults. Use a check for numbered steps with expected results, setup for exact clicks and what to copy back, and a notice for what changed. Reviews and notices close after the usual wait. Write for a phone, in plain words with all needed information in the body. Use \`--goal\` for the goal it serves.
+- **Attach evidence.** Anything on screen gets a screenshot on its item with \`wb image add <ref> shot.png "what to look at"\` (attach_image). Keep the file out of the repo.
+- **Long local work** runs under \`wb job run "what it is" -- <command>\` (job) so the board shows where it runs and when it ends.
+- **Item refs** go in brackets at the end of commit titles and PR titles. Keep refs out of code and committed docs. A pull request number is never an item ref.
+- **No wb and no MCP server?** End your report with a "For the workbench" list of what to add, start, finish or ask, and {{name}} files it.`;
 
 export function rulesBlock(db: Db, slug: string) {
 	return blockFor(yourName(db), slug);

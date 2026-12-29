@@ -1,6 +1,7 @@
 // Rulings: drafted from answers, backfilled once, retired, and the warning when a new ask repeats one.
 import { describe, expect, test } from "bun:test";
-import { addItem, addProject, answerItem, getItem, open } from "../src/db";
+import { reopenAsk } from "../src/asks";
+import { addItem, addProject, answerItem, createSchema, getItem, open, resolveItem } from "../src/db";
 import { mcpHttp } from "../src/mcp";
 import {
 	addRuling,
@@ -40,6 +41,8 @@ describe("drafting on answer", () => {
 		answerItem(db, id, "Yes (recommended)");
 		expect(listRulings(db)).toHaveLength(1);
 		expect(listRulings(db)[0]).toMatchObject({ text: "The reader shows which scale is on", drafted: 0 });
+		expect(() => answerItem(db, id, "No")).toThrow(/Reopen/);
+		reopenAsk(db, id);
 		answerItem(db, id, "No");
 		expect(listRulings(db)).toHaveLength(1);
 		expect(listRulings(db)[0]).toMatchObject({ text: "Should the reader show the scale? No", drafted: 1 });
@@ -58,24 +61,53 @@ describe("backfill", () => {
 		const b = decide(db, "Pick the font");
 		decide(db, "Unanswered one");
 		// Answers set the way an older board does it: no ruling drafted.
-		db.query("UPDATE items SET answer = 'CRDT' WHERE id = ?").run(a);
+		db.query("UPDATE items SET answer = 'CRDT',answer_source='human' WHERE id = ?").run(a);
 		db.query("UPDATE items SET answer = 'Serif' WHERE id = ?").run(b);
 		db.query("INSERT INTO notes (item_id, at, author, text) VALUES (?, '2026-10-25 09:00:00', 'kostas', 'answer: — → CRDT')").run(a);
-		expect(backfillRulings(db)).toBe(2);
+		expect(backfillRulings(db)).toBe(1); // The other answer has no recorded author.
 		expect(backfillRulings(db)).toBe(0);
 		const list = listRulings(db, { project: "demo" });
-		expect(list).toHaveLength(2);
+		expect(list).toHaveLength(1);
 		expect(list.every((r) => r.drafted === 1)).toBe(true);
 		expect(list.find((r) => r.item_id === a)!.created_at).toBe("2026-10-25 09:00:00");
 		// Retired drafts count as had: they don't come back.
 		retireRuling(db, list[0].id);
 		expect(backfillRulings(db)).toBe(0);
-		expect(listRulings(db, { retired: "all" })).toHaveLength(2);
+		expect(listRulings(db, { retired: "all" })).toHaveLength(1);
+	});
+	test("a legacy board keeps saved answers and only attributes matching evidence, once", () => {
+		const db = freshDb();
+		const human = decide(db, "Pick the spacing");
+		const timer = decide(db, "Pick the theme");
+		const unknown = decide(db, "Pick the export format");
+		const pending = decide(db, "Review the account");
+		for (const [id, author] of [[human, "kostas"], [timer, "board"], [unknown, "agent"]] as const) {
+			db.query("UPDATE items SET answer='Modern', owner='agent' WHERE id=?").run(id);
+			db.query("INSERT INTO notes(item_id,author,text) VALUES(?,?,?)").run(
+				id, author, "owner: kostas → agent · answer: — → " + (id === unknown ? "Traditional" : "Modern"),
+			);
+		}
+		db.query("INSERT INTO rulings(project,item_id,text,origin,drafted,from_answer) VALUES('demo',?,'Theme','answer',1,'Modern')").run(timer);
+		db.query("UPDATE items SET decide_by='2000-01-01', default_answer='Modern', recommended='[\"Modern\"]' WHERE id=?").run(pending);
+		db.run("ALTER TABLE items DROP COLUMN answer_source");
+		db.run("ALTER TABLE items DROP COLUMN approval");
+		createSchema(db);
+		expect(getItem(db, human)).toMatchObject({ answer: "Modern", answer_source: "human" });
+		expect(getItem(db, timer)).toMatchObject({ answer: "Modern", answer_source: "default" });
+		expect(getItem(db, unknown)).toMatchObject({ answer: "Modern", answer_source: "" });
+		expect(getItem(db, pending)).toMatchObject({ answer: "", recommended: '["Modern"]', approval: "explicit", decide_by: null });
+		expect(listRulings(db).map(r => r.item_id)).toEqual([human]);
+		expect(listRulings(db, { retired: true }).map(r => r.item_id)).toEqual([timer]);
+		const before = listRulings(db, { retired: "all" });
+		db.query("INSERT INTO notes(item_id,author,text) VALUES(?,'web','answer: — → Modern')").run(unknown);
+		createSchema(db);
+		expect(listRulings(db, { retired: "all" })).toEqual(before);
+		expect(getItem(db, unknown)!.answer_source).toBe("");
 	});
 	test("opening the database backfills", () => {
 		const db = freshDb();
 		const id = decide(db, "Pick the colour");
-		db.query("UPDATE items SET answer = 'Blue' WHERE id = ?").run(id);
+		db.query("UPDATE items SET answer = 'Blue', answer_source = 'human' WHERE id = ?").run(id);
 		const again = open(db.filename);
 		expect(listRulings(again).map((r) => r.text)).toEqual(["The colour: Blue"]);
 		open(db.filename);
@@ -148,11 +180,15 @@ describe("over MCP", () => {
 	}
 	const BODY = "Which sound the oscillator makes by default. Options: Classic, Harmonium. My recommendation: Classic, it's what people know.";
 
-	test("answer_decision drafts, update_ruling rewrites, list_rulings and project_overview show it", async () => {
+	test("only a direct human choice drafts a ruling that an agent can clarify", async () => {
 		const added = await call("add_item", { title: "Choose the oscillator's sound", kind: "decision", options: ["Classic", "Harmonium"], recommended: "Classic", body: BODY });
 		const ref = added.data.item.ref;
 		const answered = await call("answer_decision", { ref, answer: "Classic" });
-		expect(answered.text).toContain("update_ruling");
+		expect(answered.data.item.answer_source).toBe("reported");
+		expect((await call("list_rulings")).data.rulings).toHaveLength(0);
+		const item = resolveItem(db, ref)!;
+		reopenAsk(db, item);
+		answerItem(db, item, "Classic");
 		const listed = await call("list_rulings");
 		expect(listed.data.rulings).toHaveLength(1);
 		expect(listed.data.rulings[0]).toMatchObject({ drafted: true, item: ref });

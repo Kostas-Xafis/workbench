@@ -89,7 +89,7 @@ function expire(db: Db) {
 		cutoff,
 	);
 	db.query(
-		"UPDATE run_permissions SET answer = 'deny', answered_at = datetime('now'), answered_by = 'board', message = 'The run has ended.' WHERE answer = '' AND run_id IN (SELECT id FROM runs WHERE ended_at IS NOT NULL)",
+		"UPDATE run_permissions SET answer = 'deny', answered_at = datetime('now'), answered_by = 'board', message = 'The run has ended.' WHERE answer = '' AND run_id IN (SELECT id FROM runs WHERE ended_at IS NOT NULL OR status = 'stopped')",
 	).run();
 }
 
@@ -125,7 +125,7 @@ export function askPermission(db: Db, runId: number, a: { tool_name?: unknown; i
 	const rule = (answer: string, scope = "") =>
 		!!db.query(`SELECT 1 FROM run_permissions WHERE run_id = ? AND answer = ? ${scope ? "AND scope = ? AND tool = ?" : ""} LIMIT 1`).get(...(scope ? [r.id, answer, scope, tool] : [r.id, answer]));
 	let id: number;
-	if (r.ended_at) id = insert("deny", "board", "The run has ended.");
+	if (r.ended_at || r.status === "stopped") id = insert("deny", "board", "The run has ended.");
 	else if (rule("allow", "run")) id = insert("allow", "board", "allowed for this run");
 	else if (rule("timeout"))
 		id = insert(
@@ -215,6 +215,7 @@ export async function tellRun(db: Db, runId: number, message: string, from: From
 		const run = await continueRun(db, r.id, text, from);
 		return { run, item: getItem(db, run.item_id)!, continued: true };
 	}
+	if (r.status === "stopped") throw new Error("Stop was requested. Wait for the computer to confirm it before continuing.");
 	const by = from.by ?? "kostas";
 	// Messages already waiting go first: this one waits behind them.
 	const live = r.live.split(",").includes("tell") && !queuedOf(r).length;

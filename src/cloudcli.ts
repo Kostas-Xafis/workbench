@@ -12,6 +12,7 @@
  *   print what comes back, so they print what they would on this computer.
  * - The few that need this computer (backups, `wb day`, `wb integrate`, …) say so and what to use instead.
  */
+import { sessionIdentity } from "./session";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -135,7 +136,7 @@ async function runOnCloud(cfg: SyncConfig, args: string[], o: Options): Promise<
 		folder: toBoard(process.cwd()),
 		author: wbAuthor(),
 		jobBy: wbJobBy(),
-		session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
+		...sessionIdentity(),
 		tty: !!process.stdout.isTTY,
 		port: Number(process.env.WB_PORT) || 4400,
 		files,
@@ -302,8 +303,8 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		case "stop": {
 			const n = Number(String(args[1] ?? "").replace(/^#/, ""));
 			if (!Number.isInteger(n) || n < 1) throw new Error("usage: wb stop <run> (its number from wb runs)");
-			const r = (await (await cloudFetch(cfg, `/api/runs/${n}/stop`, { method: "POST", body: "{}" })).json()) as { id: number; ref: string; status: string };
-			out(`run #${r.id} on wb-${r.ref}: ${r.status}`);
+			const r = (await (await cloudFetch(cfg, `/api/runs/${n}/stop`, { method: "POST", body: "{}" })).json()) as { id: number; ref: string; status: string; ended_at: string | null };
+			out(`run #${r.id} on wb-${r.ref}: ${r.ended_at ? r.status : "stop requested, waiting for the computer to confirm"}`);
 			return 0;
 		}
 		case "helper": {

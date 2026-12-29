@@ -187,10 +187,39 @@ describe("autopilot", () => {
 		end(next, 1);
 		expect(await runAutopilot(db)).toEqual([]);
 		expect((await autopilotStates(db))[0].why).toBe("Nothing in Next up an agent can run");
-		// Kostas runs it again himself: it's his now, and once that ends well autopilot may pick it again.
+		// A manual retry is allowed. A successful exit without resolving the task stays paused.
 		const again = await startRun(db, a, { where: "local", label: "this computer" });
 		end(again);
-		expect((await runAutopilot(db)).map((x) => x.item_id)).toEqual([a]);
+		expect(getRun(db, again.id)?.incomplete).toBe(1);
+		expect(await runAutopilot(db)).toEqual([]);
+	});
+
+	test("a clean exit without a result and a manual Stop leave the next task eligible", async () => {
+		const a = task("No progress"), b = task("Manual stop"), c = task("Next");
+		setAutopilot(db, "alpha", true);
+		const [first] = await runAutopilot(db);
+		expect(first.item_id).toBe(a);
+		db.query("UPDATE items SET status = 'doing' WHERE id = ?").run(a);
+		end(first);
+		expect(getRun(db, first.id)).toMatchObject({ status: "done", incomplete: 1 });
+		expect(getItem(db, a)?.status).toBe("todo");
+		const manual = await startRun(db, b, { where: "local", label: "this computer" });
+		endRun(db, { ...manual, status: "stopped" }, null, newLive());
+		expect((await runAutopilot(db)).map((x) => x.item_id)).toEqual([c]);
+		expect(launched).toHaveLength(3);
+	});
+
+	test("a rejected launch leaves a human task with its original owner and clears the reservation", async () => {
+		const id = task("Handed over", "alpha", { owner: "kostas", status: "doing" });
+		const launch = launcher.launch;
+		try {
+			launcher.launch = async () => { throw new Error("Helper refused"); };
+			await expect(startRun(db, id, { where: "local", label: "here" }, { take: true })).rejects.toThrow("Helper refused");
+			expect(getItem(db, id)).toMatchObject({ status: "doing", owner: "kostas", taken_by: "" });
+			expect(db.query("SELECT 1 FROM work_attempts WHERE ended_at IS NULL AND item_id = ?").get(id)).toBeNull();
+		} finally {
+			launcher.launch = launch;
+		}
 	});
 
 	test("a start that can't happen is refused, and leaves nothing behind", async () => {

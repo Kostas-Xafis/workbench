@@ -297,7 +297,7 @@ describe("MCP", () => {
 		const o = await call("project_overview");
 		expect(o.text).toContain("## Goals");
 		expect(o.text).toContain("First release");
-		expect(o.text).toMatch(/waiting on Kostas/);
+		expect(o.text).toMatch(/waiting on Konstantinos/);
 		expect(o.text).toContain("blocked by:");
 		expect(o.text).toContain("Pick the store");
 		expect((await call("search", { q: "First release" })).text).toContain("goals (1)");
@@ -353,7 +353,7 @@ describe("wb", () => {
 		const goals = await wb("goals", "--project", "demo");
 		expect(goals.out).toContain("#1 First release (active)");
 		expect(goals.out).toContain("0 of 2 done");
-		expect(goals.out).toContain("1 waiting on Kostas");
+		expect(goals.out).toContain("1 waiting on Konstantinos");
 		expect(goals.out).toContain("blocked by");
 		expect((await wb("ls", "--project", "demo", "--goal", "1")).out.split("\n")).toHaveLength(2);
 		expect((await wb("edit", ref, "--goal", "none")).out).not.toContain("goal: #");

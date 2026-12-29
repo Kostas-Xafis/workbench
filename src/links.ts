@@ -2,7 +2,7 @@
  * Waiting on another item: an item that's blocked says which items it waits on (`item_links`), so answering a
  * decision, or finishing or dropping an item, lets the work that waited on it carry on by itself.
  *
- * A row means "item_id waits on blocker_id". Rows exist only while the waiting item is `waiting`: when it leaves that
+ * A row means "item_id waits on blocker_id". Rows exist while waiting or when a running task needs a replacement answer. When a task leaves waiting
  * status (an agent picks it up, Kostas moves it, it resumes) its rows go, and the history says what happened. A row is
  * also dropped once its blocker is dealt with, so what `blockersOf` lists is what still holds the item up.
  *
@@ -10,6 +10,7 @@
  * Something that sets an answer or a status another way, or wants the resumed items back to act on them, calls
  * `resumeWaiting(db, blockerId, how)` itself: it is cheap and safe to call twice.
  */
+import { getSetting } from "./settings";
 import { addNote, inheritMark, memberAuthor, updateItem, type Db, type Item } from "./db";
 
 /** What the board shows about an item on the other end of a link. */
@@ -35,6 +36,20 @@ export function createLinkTable(db: Db) {
 		PRIMARY KEY (item_id, blocker_id)
 	)`);
 	db.run("CREATE INDEX IF NOT EXISTS item_links_blocker ON item_links(blocker_id)");
+	// A resolved dependency is kept after the active edge is removed. Undo can restore the exact edge.
+	db.run(`CREATE TABLE IF NOT EXISTS item_resolutions (
+		id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		blocker_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		outcome TEXT NOT NULL, answer TEXT NOT NULL, resolved_at TEXT NOT NULL DEFAULT (datetime('now')), revoked_at TEXT
+	)`);
+	db.run("CREATE INDEX IF NOT EXISTS resolution_blocker ON item_resolutions(blocker_id, revoked_at)");
+	db.run(`CREATE TABLE IF NOT EXISTS resume_requests (
+		id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		resolution INTEGER NOT NULL UNIQUE REFERENCES item_resolutions(id) ON DELETE CASCADE,
+		auto INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempt TEXT,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	)`);
+	db.run("CREATE UNIQUE INDEX IF NOT EXISTS pending_resume ON resume_requests(item_id) WHERE state = 'pending'");
 }
 
 /** Dealt with: finished, dropped, or (a decision) answered. */
@@ -44,7 +59,7 @@ export const resolved = (i: { status: string; answer: string }) =>
 /** SQL for the two counts listItems and getItem carry: how many items wait on this one, and how many it waits on. */
 export const LINK_COUNTS = `
 	CASE WHEN items.status IN ('done', 'dropped') OR items.answer != '' THEN 0
-		ELSE (SELECT COUNT(*) FROM item_links l JOIN items w ON w.id = l.item_id WHERE l.blocker_id = items.id AND w.status = 'waiting')
+		ELSE (SELECT COUNT(*) FROM item_links l JOIN items w ON w.id = l.item_id WHERE l.blocker_id = items.id AND (w.status = 'waiting' OR w.needs_review = 1))
 	END AS unblocks,
 	(SELECT COUNT(*) FROM item_links l WHERE l.item_id = items.id) AS waiting_on`;
 
@@ -61,7 +76,7 @@ export function blockersOf(db: Db, id: number): LinkRef[] {
 export function waitersOf(db: Db, id: number): LinkRef[] {
 	return db
 		.query(
-			`SELECT ${REF_COLS} FROM item_links l JOIN items i ON i.id = l.item_id WHERE l.blocker_id = ? AND i.status = 'waiting' ORDER BY l.created_at, i.id`,
+			`SELECT ${REF_COLS} FROM item_links l JOIN items i ON i.id = l.item_id WHERE l.blocker_id = ? AND (i.status = 'waiting' OR i.needs_review = 1) ORDER BY l.created_at, i.id`,
 		)
 		.all(id) as LinkRef[];
 }
@@ -72,7 +87,7 @@ export function unblocks(db: Db, id: number): number {
 	if (!i || resolved(i)) return 0;
 	return (
 		db
-			.query("SELECT COUNT(*) AS n FROM item_links l JOIN items w ON w.id = l.item_id WHERE l.blocker_id = ? AND w.status = 'waiting'")
+			.query("SELECT COUNT(*) AS n FROM item_links l JOIN items w ON w.id = l.item_id WHERE l.blocker_id = ? AND (w.status = 'waiting' OR w.needs_review = 1)")
 			.get(id) as { n: number }
 	).n;
 }
@@ -142,6 +157,7 @@ function unlink(db: Db, id: number, blocker: number) {
 export function removeLinks(db: Db, id: number, targets: number[], author = "") {
 	const had = new Set(blockersOf(db, id).map((l) => l.id));
 	const gone = targets.filter((t) => had.has(t));
+	if (gone.length && row(db, id)?.needs_review) throw new Error("Wait for a replacement answer before removing this dependency.");
 	db.transaction(() => gone.forEach((t) => unlink(db, id, t)))();
 	if (gone.length && author) addNote(db, id, `No longer waits on ${gone.map((t) => label(row(db, t)!)).join(", ")}`, author);
 }
@@ -156,6 +172,10 @@ export function clearLinks(db: Db, id: number) {
  * refused link leaves the item as it was. Returns the items it now waits on.
  */
 export function waitOn(db: Db, id: number, targets: number[], author = "agent"): LinkRef[] {
+	return db.transaction(() => waitOnItems(db, id, targets, author)).immediate();
+}
+
+function waitOnItems(db: Db, id: number, targets: number[], author: string) {
 	const list = [...new Set(targets)];
 	const no = linkRefusal(db, id, list, author);
 	if (no) throw new Error(no);
@@ -195,6 +215,10 @@ function lastWords(db: Db, id: number): string {
  * whoever wants to act on them (the board's notifications compare states; "Answer & send" may start an agent).
  */
 export function resumeWaiting(db: Db, blockerId: number, how?: How): Resumed[] {
+	return db.transaction(() => resolveLinks(db, blockerId, how)).immediate();
+}
+
+function resolveLinks(db: Db, blockerId: number, how?: How): Resumed[] {
 	const b = row(db, blockerId);
 	if (!b) return [];
 	if (!how && !resolved(b)) return [];
@@ -214,17 +238,32 @@ export function resumeWaiting(db: Db, blockerId: number, how?: How): Resumed[] {
 		const w = row(db, id);
 		const what = w && w.project !== b.project ? bare : said;
 		unlink(db, id, blockerId);
-		if (!w || w.status !== "waiting") continue;
+		if (!w) continue;
+		const reviewing = !!db.query("SELECT 1 FROM items WHERE id = ? AND needs_review = 1").get(id);
+		if (w.status !== "waiting" && !reviewing) continue;
+		const resolution = db.query("INSERT INTO item_resolutions(item_id,blocker_id,outcome,answer) VALUES (?,?,?,?) RETURNING id")
+			.get(id, blockerId, how, what) as { id: number };
 		// Still held up by another item that isn't dealt with.
 		const open = blockersOf(db, id).filter((x) => !resolved(x));
 		// Its answer or last words are copied into the waiter's history: so is whose they are (a member's mark).
 		if (what !== bare) inheritMark(db, blockerId, id);
+		if (reviewing && !open.length) {
+			db.query("UPDATE items SET needs_review = 0, version = version + 1 WHERE id = ?").run(id);
+			if (w.status !== "waiting") {
+				addNote(db, id, what + ". Review this change before continuing.", "workbench");
+				continue;
+			}
+		}
 		if (open.length) {
 			addNote(db, id, `${what}. Still waiting on ${open.map(label).join(", ")}.`, "workbench");
 			continue;
 		}
 		updateItem(db, id, { status: "todo" }, "workbench");
 		addNote(db, id, `Unblocked: ${what}`, "workbench");
+		if (w.owner === "agent") {
+			const auto = getSetting(db, "agents.on") && getSetting(db, "agents.unblocked") === "send";
+			db.query("INSERT INTO resume_requests(item_id,resolution,auto) VALUES (?,?,?)").run(id, resolution.id, auto ? 1 : 0);
+		}
 		out.push({ id, ref: w.ref, title: w.title, project: w.project, owner: w.owner });
 	}
 	return out;
@@ -242,4 +281,31 @@ export function topUnblockers(db: Db, project?: string, limit = 5, owner = "kost
 		.filter((r) => r.unblocks > 0)
 		.slice(0, limit)
 		.map((r) => ({ item: row(db, r.id)!, waiters: waitersOf(db, r.id) }));
+}
+
+/** Undo before delivery restores the prerequisite. After launch it is an explicit interruption:
+ * keep the attempt, record the withdrawal and prevent completion until the answer is revisited. */
+export function revokeAnswer(db: Db, blocker: number) {
+	const rows = db.query("SELECT DISTINCT item_id AS id FROM item_resolutions WHERE blocker_id = ? AND outcome = 'answered' AND revoked_at IS NULL").all(blocker) as { id: number }[];
+	db.query("UPDATE item_resolutions SET revoked_at = datetime('now') WHERE blocker_id = ? AND revoked_at IS NULL").run(blocker);
+	for (const { id } of rows) {
+		const i = row(db, id);
+		if (!i) continue;
+		db.query("UPDATE resume_requests SET state = 'cancelled' WHERE item_id = ? AND state = 'pending'").run(id);
+		const started = i.status === "doing" || !!db.query("SELECT 1 FROM runs WHERE item_id = ? AND ended_at IS NULL").get(id);
+		const message = `Answer withdrawn on ${label(row(db, blocker)!)}.`;
+		if (i.status === "done" || i.status === "dropped") {
+			addNote(db, id, message + " Review any work already delivered.", "workbench");
+			continue;
+		}
+		if (started) {
+			addLinks(db, id, [blocker]);
+			addNote(db, id, message + " Pause this work and review the decision before continuing.", "workbench");
+			db.query("UPDATE items SET needs_review = 1, version = version + 1 WHERE id = ?").run(id);
+			db.query("UPDATE runs SET error = ? WHERE item_id = ? AND ended_at IS NULL AND error = ''").run(message, id);
+		} else {
+			waitOn(db, id, [blocker], "workbench");
+			addNote(db, id, message + " Waiting for a new answer.", "workbench");
+		}
+	}
 }

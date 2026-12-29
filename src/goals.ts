@@ -339,7 +339,7 @@ export function dueText(due: string, now = today()): string {
 }
 
 /** One goal as a line: "#3 Title (active) · due … · 4 of 9 done · 3 waiting on Kostas". */
-export function goalLine(g: GoalInfo, name = "Kostas"): string {
+export function goalLine(g: GoalInfo, name = "Konstantinos"): string {
 	const s = g.stats;
 	return [
 		`#${g.id} ${g.title}${g.is_active ? " (active)" : ""}${g.status !== "open" ? ` [${g.status}]` : ""}`,

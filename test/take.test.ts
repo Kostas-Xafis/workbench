@@ -16,7 +16,7 @@ const folder = mkdtempSync(join(process.env.WB_TEST_DIR!, "take-"));
 const board = () => {
 	const db = freshDb();
 	addProject(db, { slug: "repo", name: "Repo", path: folder });
-	updateSettings(db, { name: "Kostas" });
+	updateSettings(db, { name: "Konstantinos" });
 	return { db, maria: addPerson(db, "Maria").id, task: () => addItem(db, { title: "Build it", project: "repo", owner: "agent" }) };
 };
 
@@ -44,8 +44,8 @@ describe("taking an item", () => {
 		expect(() => takeFor(db, t, OWNER_ID, "kostas")).toThrow("Maria has wb-");
 		takeFor(db, t, OWNER_ID, "kostas", { over: true });
 		const i = getItem(db, t)!;
-		expect(i.taken_name).toBe("Kostas");
-		expect(i.notes.at(-1)!.text).toBe("Kostas took it over from Maria");
+		expect(i.taken_name).toBe("Konstantinos");
+		expect(i.notes.at(-1)!.text).toBe("Konstantinos took it over from Maria");
 	});
 
 	test("let go: only whoever has it, or the owner", () => {
@@ -59,7 +59,7 @@ describe("taking an item", () => {
 		expect(getItem(db, t)!.taken_by).toBe("");
 		takeFor(db, t, maria, "Maria");
 		letGo(db, t, OWNER_ID, "kostas");
-		expect(getItem(db, t)!.notes.at(-1)!.text).toBe("Kostas let go of it for Maria");
+		expect(getItem(db, t)!.notes.at(-1)!.text).toBe("Konstantinos let go of it for Maria");
 	});
 
 	test("lets go by itself: finished, or quiet for days", () => {
@@ -96,7 +96,7 @@ describe("taking an item", () => {
 		const asMaria = { ...askerOf(db, null), person: { id: maria, name: "Maria", role: "member" as const, created_at: "" }, owner: false };
 		expect((await wb(["take", ref], asMaria)).text).toContain("(Maria has it)");
 		expect((await wb(["take", ref])).code).not.toBe(0);
-		expect((await wb(["take", ref, "--over"])).text).toContain("(Kostas has it)");
+		expect((await wb(["take", ref, "--over"])).text).toContain("(Konstantinos has it)");
 		expect((await wb(["take", ref, "--let-go"])).text).not.toContain("has it)");
 	});
 });

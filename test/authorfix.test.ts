@@ -62,7 +62,7 @@ describe("wb tidy --authors", () => {
 			resolveAsk(db, ask("notice"), { ack: true });
 			resolveAsk(db, ask("review"), { ack: true });
 			resolveAsk(db, ask("review"), { object: "The old one was easier to read" });
-			giveBack(db, ask("decision"), "You choose");
+			giveBack(db, ask("decision", { approval: "routine" }), "You choose");
 			deferItem(db, ask("decision"), "tomorrow");
 			takeFor(db, add(db, "Mine to do", {}, "agent"), ME, ME);
 			addImage(db, busy, PNG, "", ME);

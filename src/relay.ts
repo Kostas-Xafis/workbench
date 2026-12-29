@@ -19,6 +19,7 @@
  * - integration_guide is answered here too: it reads the project's folder and Claude Code's settings on this
  *   computer, with the cloud board's projects and your name (cloudGuide, also `wb integrate`).
  */
+import { sessionIdentity } from "./session";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -80,7 +81,7 @@ async function projectFor(cfg: SyncConfig, dir: string) {
 async function cloudBoardView(cfg: SyncConfig): Promise<BoardView> {
 	const projects = (await (await cloudFetch(cfg, "/api/projects")).json()) as BoardView["projects"];
 	const settings = (await (await cloudFetch(cfg, "/api/settings")).json()) as { name?: string };
-	return { name: settings.name || "Kostas", projects };
+	return { name: settings.name || "Konstantinos", projects };
 }
 
 /**
@@ -130,7 +131,7 @@ export async function permissionHere(cfg: SyncConfig, run: number, args: Record<
 export function relaySession(cfg: SyncConfig, state: StdioState) {
 	let projectOnce: Promise<string | undefined> | undefined;
 	const projectNow = () => (projectOnce ??= projectFor(cfg, process.cwd()));
-	const session = /^[\w.:-]{1,120}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : undefined;
+	const { session, provider } = sessionIdentity();
 	const run = /^\d{1,9}$/.test(process.env.WB_RUN ?? "") ? Number(process.env.WB_RUN) : undefined;
 	const write = (m: unknown) => process.stdout.write(`${JSON.stringify(m)}\n`);
 	const failed = (m: Msg, message: string) => {
@@ -172,6 +173,7 @@ export function relaySession(cfg: SyncConfig, state: StdioState) {
 		// The session this runs in, as a stdio server on a computer has it: start_item links it, and the board counts
 		// its calls as a sign of life on the items that record it (alive.ts).
 		if (session) headers["x-wb-session"] = session;
+		if (provider) headers["x-wb-provider"] = provider;
 		// The board run this serves (its command started this server with WB_RUN): the cloud board lists its permission tool.
 		if (run) headers["x-wb-run"] = String(run);
 		const meta = ((m.params?._meta ?? {}) as Record<string, unknown>)[`${M}protocolVersion`];

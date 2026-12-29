@@ -148,14 +148,14 @@ async function unlock(w: Who, ask: Omit<Ask, "title">, log: Pick<VaultAccess, "w
 		store.log({ project: w.project ?? "", session: w.session ?? "", secrets: [], ...log, outcome });
 	if (!(await store.agentsOn())) {
 		await entry("off");
-		throw new VaultRefusal("agents may not ask for secrets on this board (Settings → Data → Vault). Ask Kostas to turn it on, or to give you the value another way.");
+		throw new VaultRefusal("agents may not ask for secrets on this board (Settings → Data → Vault). Ask Konstantinos to turn it on, or to give you the value another way.");
 	}
 	const info = await store.info();
-	if (!info) throw new VaultRefusal("Kostas has no vault yet (the board's Vault button sets one up).");
+	if (!info) throw new VaultRefusal("Konstantinos has no vault yet (the board's Vault button sets one up).");
 	return oneAtATime(async () => {
 		if (Date.now() - deniedAt < COOLDOWN_MS) {
 			await entry("denied");
-			throw new VaultRefusal("Kostas said no to a vault request a moment ago. Don't ask again unless they tell you to.");
+			throw new VaultRefusal("Konstantinos said no to a vault request a moment ago. Don't ask again unless they tell you to.");
 		}
 		let text = ask.text;
 		for (let i = 0; i < TRIES; i++) {
@@ -164,16 +164,16 @@ async function unlock(w: Who, ask: Omit<Ask, "title">, log: Pick<VaultAccess, "w
 				answer = await dialog.ask({ title: "Workbench vault", ...ask, text });
 			} catch (e) {
 				await entry("failed");
-				throw new VaultRefusal(`${(e as Error).message}. Ask Kostas for the value another way.`);
+				throw new VaultRefusal(`${(e as Error).message}. Ask Konstantinos for the value another way.`);
 			}
 			if (answer === null) {
 				deniedAt = Date.now();
 				await entry("denied");
-				throw new VaultRefusal("Kostas said no. Don't ask again unless they tell you to; carry on without it, or ask them what to do.");
+				throw new VaultRefusal("Konstantinos said no. Don't ask again unless they tell you to; carry on without it, or ask them what to do.");
 			}
 			if (typeof answer === "object") {
 				await entry("no-answer");
-				throw new VaultRefusal(`nobody answered the password window within ${ANSWER_SECONDS / 60} minutes. Kostas may be away: carry on with other work, or file what you need for them on the board.`);
+				throw new VaultRefusal(`nobody answered the password window within ${ANSWER_SECONDS / 60} minutes. Konstantinos may be away: carry on with other work, or file what you need for them on the board.`);
 			}
 			const d = await deriveVault(answer, info);
 			const vault = await store.open(d.auth);
@@ -181,7 +181,7 @@ async function unlock(w: Who, ask: Omit<Ask, "title">, log: Pick<VaultAccess, "w
 			text = `Wrong password, try again.\n\n${ask.text}`;
 		}
 		await entry("wrong-password");
-		throw new VaultRefusal("the vault password was wrong every time. Don't ask again unless Kostas tells you to.");
+		throw new VaultRefusal("the vault password was wrong every time. Don't ask again unless Konstantinos tells you to.");
 	});
 }
 

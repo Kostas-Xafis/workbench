@@ -70,9 +70,9 @@ function cleanText(text: unknown): string {
 	return s;
 }
 
-type ItemRow = { id: number; ref: string; project: string; title: string; body: string; answer: string; updated_at: string; member_touched: string };
+type ItemRow = { id: number; ref: string; project: string; title: string; body: string; answer: string; answer_source: string; updated_at: string; member_touched: string };
 const itemRow = (db: Db, id: number) =>
-	db.query("SELECT id, ref, project, title, body, answer, updated_at, member_touched FROM items WHERE id = ?").get(id) as ItemRow | null;
+	db.query("SELECT id, ref, project, title, body, answer, answer_source, updated_at, member_touched FROM items WHERE id = ?").get(id) as ItemRow | null;
 
 /* ---------- Reading ---------- */
 
@@ -157,6 +157,23 @@ export const retireRuling = (db: Db, id: number, author = "") => updateRuling(db
 
 /* ---------- Drafts from answers ---------- */
 
+// Run once when adding answer_source. Require a history entry for the exact saved answer.
+// Keep ambiguous answers and edited rulings intact, including those from imported boards.
+export const LEGACY_DECISIONS = [
+	`UPDATE items AS i SET answer_source = COALESCE((
+		SELECT CASE WHEN instr(text || ' · ', 'answer: — → ' || i.answer || ' · ') = 0 THEN ''
+			WHEN author IN ('kostas','web') THEN 'human'
+			WHEN author = 'agent' THEN 'reported'
+			WHEN author = 'board' THEN 'default' ELSE '' END
+		FROM notes WHERE item_id=i.id AND (text LIKE 'answer: %' OR text LIKE '% · answer: %')
+		ORDER BY id DESC LIMIT 1
+	), '') WHERE kind='decision' AND trim(answer)<>'' AND answer_source=''`,
+	`UPDATE rulings SET retired_at=datetime('now'),updated_at=datetime('now')
+		WHERE origin='answer' AND drafted=1 AND retired_at IS NULL
+		AND EXISTS (SELECT 1 FROM items i WHERE i.id=rulings.item_id AND i.answer_source='default'
+			AND i.answer=rulings.from_answer)`,
+];
+
 /**
  * A first, plain-words line from a decision's title and answer, without an LLM: "<question>: <answer>", the
  * question's "Decide …" / "Choose …" lead-in and the answer's "(recommended)" dropped. An agent rewrites it later.
@@ -179,7 +196,7 @@ export function draftText(title: string, answer: string): string {
  */
 export function draftRuling(db: Db, itemId: number, author = ""): Ruling | undefined {
 	const item = itemRow(db, itemId);
-	if (!item?.answer.trim()) return undefined;
+	if (!item?.answer.trim() || item.answer_source !== "human") return undefined;
 	// Agents read rulings as the owner's: none is drafted from what a member wrote until the owner says OK for
 	// agents on it (routes.ts agents-ok drafts it then).
 	if (item.member_touched) return undefined;
@@ -209,13 +226,16 @@ export function draftRuling(db: Db, itemId: number, author = ""): Ruling | undef
 export function backfillRulings(db: Db): number {
 	const todo = db
 		.query(
-			`SELECT id FROM items i WHERE answer <> '' AND NOT EXISTS (SELECT 1 FROM rulings r WHERE r.item_id = i.id AND r.origin = 'answer')`,
+			`SELECT id FROM items i WHERE answer <> '' AND NOT EXISTS (SELECT 1 FROM rulings r WHERE r.item_id = i.id AND r.origin = 'answer') AND kind = 'decision' AND answer_source = 'human'`,
 		)
 		.all() as { id: number }[];
 	if (!todo.length) return 0;
+	let added = 0;
 	db.transaction(() => {
 		for (const { id } of todo) {
 			const r = draftRuling(db, id, "board");
+			if (!r) continue;
+			added++;
 			// When it was answered: the history line that set the answer, else the item's last change.
 			const at = db
 				.query("SELECT at FROM notes WHERE item_id = ? AND (text LIKE 'answer: %' OR text LIKE '% · answer: %') ORDER BY at DESC, id DESC LIMIT 1")
@@ -224,7 +244,7 @@ export function backfillRulings(db: Db): number {
 			if (r) db.query("UPDATE rulings SET created_at = ?, updated_at = ? WHERE id = ?").run(when, when, r.id);
 		}
 	})();
-	return todo.length;
+	return added;
 }
 
 /* ---------- Matching ---------- */

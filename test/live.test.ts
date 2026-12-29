@@ -305,7 +305,7 @@ describe("permissions on the board", () => {
 		const p = ask("Write", { file_path: "/etc/hosts", content: "x" });
 		answerPermission(db, p.id, "deny");
 		const done = await waitPermission(db, p.id, 1000);
-		expect(permissionResult(done, {})).toEqual({ behavior: "deny", message: "Kostas said no on the board." });
+		expect(permissionResult(done, {})).toEqual({ behavior: "deny", message: "Konstantinos said no on the board." });
 	});
 
 	test("allowed for this run: the same tool goes ahead by itself from then on; another still asks", () => {

@@ -30,6 +30,7 @@ import {
 	getRun,
 	helperContinues,
 	ASK_WAIT_MS,
+	LaunchUnconfirmed,
 	launcher,
 	limits,
 	markMoved,
@@ -52,7 +53,7 @@ import { codeAsked, codePick, type CodeLinks, type RepoState } from "../../src/g
 import { landingGit, landingNightly, type Ask, type DiffStat, type FactsRead, type LandingFacts } from "../../src/landing";
 import { ghRuns, IDLE_MS, limitsOf, maxAgeOf, type RunsAll, type RunsRead } from "../../src/ghruns";
 import { getSetting } from "../../src/settings";
-import { askerOf, OWNER_ID, type Asker } from "../../src/people";
+import { askerOf, OWNER_ID, visibleProjects, type Asker } from "../../src/people";
 import { guestRefusal } from "../../src/access";
 import type { Device } from "../../src/devices";
 
@@ -83,15 +84,15 @@ type Wire = ReadLog;
 type FromHelper =
 	| Hello
 	| { t: "done"; id: number; ok?: unknown; error?: string }
-	| { t: "run"; id: number; live: Wire }
-	| { t: "ended"; id: number; code: number | null; live: Wire }
+	| { t: "run"; id: number; tag?: string; pid?: number; unit?: string; live: Wire }
+	| { t: "ended"; id: number; tag?: string; code: number | null; live: Wire }
 	| { t: "tick" }
 	| { t: "adopt"; id: number };
 /** What it gets back. */
 type ToHelper =
 	| { t: "welcome"; device: string; name: string; runs: RunRef[]; orphans: RunRef[] }
 	| { t: "job"; id: number; kind: string; payload: unknown }
-	| { t: "stop"; id: number }
+	| { t: "stop"; id: number; tag?: string }
 	| { t: "ack"; id: number }
 	/** When to tick next: when the next tracker is due (a minute at most while unblocked work is sent by itself). */
 	| { t: "next"; ms: number };
@@ -114,6 +115,7 @@ export class WhichComputer extends Error {
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 
 export class Helpers {
+	private lastJob = 0;
 	private readonly waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 	private readonly pollers = new Map<string, Set<() => void>>();
 	/** Cache refreshes on their way, by cache key, so a page that polls doesn't ask twice. */
@@ -143,11 +145,12 @@ export class Helpers {
 
 		// The board's own code, with what needs a computer handed to one.
 		launcher.launch = (spec) => this.launch(spec);
+		places.computer = () => "";
 		// Any computer's, a member's too: whose computer runs it is the launcher's to say (runner).
 		places.has = (path) => this.helpers().some((h) => h.folders.includes(path));
-		places.continueWhy = (session, folder) => {
+		places.continueWhy = (session, folder, _computer, run = 0) => {
 			try {
-				const h = this.continuer(session, folder);
+				const h = this.continuer(session, folder, run);
 				return helperContinues(h.version, h.caps) ? "" : `Update the Workbench app on ${h.name} to continue sessions from the board.`;
 			} catch (e) {
 				return (e as Error).message;
@@ -163,7 +166,7 @@ export class Helpers {
 		places.tell = (r, text) => this.tell(r.id, text);
 		places.settle = () => {};
 		costs.of = (sessions, since = 0) => this.costs(sessions, since);
-		agentGit.read = (list) => this.gitForAgents(list);
+		agentGit.read = (list, _only, withCode) => this.gitForAgents(list, withCode);
 		landingGit.facts = (asks, maxAge, fresh) => this.landingFor(asks, maxAge, fresh);
 		landingGit.diff = (p, branch) => this.diffFor(p, branch);
 		ghRuns.all = (list) => this.ghRunsFor(list);
@@ -267,14 +270,18 @@ export class Helpers {
 		}
 		const timeout = o.timeout ?? 20e3;
 		const now = Date.now();
+		// Deleting the last SQLite row can reuse its number. A delayed response must never satisfy the next request.
 		const { id } = this.db
-			.query("INSERT INTO helper_jobs (kind, payload, device, cache, created, expires) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
-			.get(kind, JSON.stringify(payload), h.device, o.cache ?? "", now, now + timeout) as { id: number };
+			.query("INSERT INTO helper_jobs (id, kind, payload, device, cache, created, expires) SELECT MAX(COALESCE(MAX(id), 0) + 1, ?), ?, ?, ?, ?, ?, ? FROM helper_jobs RETURNING id")
+			.get(Math.max(now * 1000, this.lastJob + 1), kind, JSON.stringify(payload), h.device, o.cache ?? "", now, now + timeout) as { id: number };
+		this.lastJob = id;
 		const answer = new Promise<T>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.waiting.delete(id);
-				this.db.query("DELETE FROM helper_jobs WHERE id = ?").run(id);
-				reject(new Error(`${h.name} didn't answer within ${Math.round(timeout / 1000)} s.`));
+				const job = this.db.query("DELETE FROM helper_jobs WHERE id = ? RETURNING taken_at").get(id) as { taken_at: number | null } | null;
+				if (kind === "run" && job?.taken_at !== null)
+					reject(new LaunchUnconfirmed(`Waiting for ${h.name} to confirm the launch was stopped. Open Workbench there to reconnect.`));
+				else reject(new Error(`${h.name} didn't answer within ${Math.round(timeout / 1000)} s.`));
 			}, timeout);
 			this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
 		});
@@ -311,6 +318,7 @@ export class Helpers {
 
 	private done(device: string, m: Extract<FromHelper, { t: "done" }>) {
 		const job = this.db.query("DELETE FROM helper_jobs WHERE id = ? AND device = ? RETURNING cache").get(Number(m.id), device) as { cache: string } | null;
+		if (!job) return;
 		if (job?.cache && m.error === undefined)
 			this.db.query("INSERT OR REPLACE INTO helper_cache (key, value, at) VALUES (?, ?, ?)").run(job.cache, JSON.stringify(m.ok ?? null), Date.now());
 		const w = this.waiting.get(Number(m.id));
@@ -321,13 +329,22 @@ export class Helpers {
 		else w.resolve(m.ok);
 	}
 
+	// A helper may lose the original launch reply while still reporting output or completion.
+	private confirmLaunch(device: string, tag: string, launched: Launched) {
+		const pending = this.db.query("SELECT id FROM helper_jobs WHERE kind='run' AND device=? AND json_extract(payload,'$.tag')=?").get(device, tag) as { id: number } | null;
+		if (pending) this.done(device, { t: "done", id: pending.id, ok: launched });
+	}
+
 	/* ---------- The board's hooks ---------- */
 
-	/** dispatch.ts's launcher: the run's process starts on a computer that has its folder. */
-	/** The computer a continuation of `session` goes to: the one it ran on, when it's online with the folder; else one with the folder. */
-	private continuer(session: string, folder: string): Computer {
-		const before = (this.db.query("SELECT h.device FROM helper_ran h JOIN runs r ON r.id = h.run_id WHERE r.session = ? ORDER BY h.run_id DESC LIMIT 1").get(session) as { device: string } | null)?.device;
-		return before && this.online().some((x) => x.device === before && x.folders.includes(folder)) ? this.pick({ device: before }) : this.pick({ need: folder });
+	/** A checkout on another computer does not hold this session or its worktree. */
+	private continuer(session: string, folder: string, run: number): Computer {
+		// Different providers and people can have identical session labels.
+		const before = this.db.query("SELECT h.device, r.person FROM helper_ran h JOIN runs r ON r.id = h.run_id WHERE r.id = ? AND r.session = ?")
+			.get(run, session) as { device: string; person:string } | null;
+		const h = before && this.online().find((x) => x.device === before.device && x.person === before.person && x.folders.includes(folder));
+		if (!h) throw new NoComputer("Open Workbench on the original computer with this project's folder, or start a fresh run.");
+		return h;
 	}
 
 	/**
@@ -361,15 +378,27 @@ export class Helpers {
 
 	private async launch(spec: Launch): Promise<Launched> {
 		const folder = spec.folder || spec.cwd;
-		const h = spec.resume ? this.continuer(spec.resume, folder) : this.runner(spec, folder);
+		const original = spec.resume ? this.db.query("SELECT continues FROM runs WHERE id = ?").get(spec.id) as { continues: number } | null : null;
+		const h = spec.resume ? this.continuer(spec.resume, folder, original?.continues ?? 0) : this.runner(spec, folder);
 		// An older helper would run a continuation as a fresh run (it knows no resume, folder or base).
 		if (spec.resume && !helperContinues(h.version, h.caps)) throw new Error(`Update the Workbench app on ${h.name} to continue sessions from the board.`);
 		if ((spec.live?.ask && !h.caps?.includes("ask")) || (spec.live?.tell && !h.caps?.includes("tell")))
 			throw new Error(`Update the Workbench app on ${h.name} to answer agents' permissions and send them messages from the board.`);
 		this.db.query("INSERT OR REPLACE INTO helper_runs (run_id, device) VALUES (?, ?)").run(spec.id, h.device);
 		this.db.query("INSERT OR REPLACE INTO helper_ran (run_id, device) VALUES (?, ?)").run(spec.id, h.device);
+		this.db.query("UPDATE runs SET computer = ? WHERE id = ?").run(h.name, spec.id);
+		this.db.query("UPDATE work_attempts SET device = ? WHERE run_id = ? AND ended_at IS NULL").run(h.name, spec.id);
 		// Long enough for the computer's window asking whether a new command may run (ASK_WAIT_MS): a yes starts it.
-		const out = await this.ask<Launched>("run", h.person === OWNER_ID ? spec : this.forMember(spec), { device: h.device, timeout: ASK_WAIT_MS + 30e3 });
+		let out: Launched;
+		try {
+			out = await this.ask<Launched>("run", h.person === OWNER_ID ? spec : this.forMember(spec), { device: h.device, timeout: ASK_WAIT_MS + 30e3 });
+		} catch (e) {
+			const current = getRun(this.db, spec.id);
+			// A lost launch reply may be followed by the helper's progress or final report.
+			if (e instanceof LaunchUnconfirmed && current && (current.ended_at || current.pid))
+				return { pid: current.pid, unit: current.unit, cwd: current.cwd };
+			throw e;
+		}
 		return { pid: Number(out?.pid) || 0, unit: String(out?.unit ?? ""), cwd: typeof out?.cwd === "string" ? out.cwd.slice(0, 1000) : "" };
 	}
 
@@ -423,7 +452,7 @@ export class Helpers {
 	 * project's: GET /api/code reads one item's project under its key),
 	 * else these projects alone, asked under a key of their own. With what isn't known said in words.
 	 */
-	private async gitForAgents(wanted: { slug: string; path: string }[]): Promise<GitRead> {
+	private async gitForAgents(wanted: { slug: string; path: string }[], withCode = true): Promise<GitRead> {
 		const list = wanted.map((p) => ({ slug: p.slug, path: p.path }));
 		const slugs = list.map((p) => p.slug).sort();
 		const live = new Set(
@@ -449,7 +478,7 @@ export class Helpers {
 			const at = (this.db.query("SELECT at FROM helper_cache WHERE key = ?").get(own) as { at: number } | null)?.at ?? null;
 			return { value, at };
 		};
-		const [g, c] = await Promise.all([read<RepoState[]>("git", 30e3, []), read<CodeLinks>("code", 90e3, {})]);
+		const [g, c] = await Promise.all([read<RepoState[]>("git", 30e3, []), withCode ? read<CodeLinks>("code", 90e3, {}) : { value: {} }]);
 		const repos = (g.value ?? []).filter((r) => slugs.includes(r.project));
 		const code = c.value;
 		const limits: string[] = [];
@@ -465,7 +494,7 @@ export class Helpers {
 		if ((repos ?? []).some((r) => r.ok && r.base === undefined))
 			limits.push("The computer that sends git state has an older Workbench app: no commit counts per branch, and the main branch is taken to be main or master. Update the app there.");
 		if (!(repos ?? []).length && list.length && row) limits.push("No computer has these projects' folders, so their git state isn't known.");
-		return { repos: repos ?? [], code: code ?? {}, limits };
+		return { repos: repos ?? [], code: code ?? {}, limits, checkedAt: g.at, stale: !online.length || !g.at || Date.now() - g.at >= 30e3 };
 	}
 
 	/* ---------- The landing desk (src/landing.ts) ---------- */
@@ -567,10 +596,10 @@ export class Helpers {
 				if (!(member ? this.helpers().some((h) => h.person === c.who!.person.id) : this.online().length))
 					return refuse(member ? "None of your computers is online to run it. Open the Workbench app on yours." : NO_COMPUTER_AGENTS, 503);
 				try {
-					const { item, answer, object, from, choices, take, explain, computer } = (await req.json()) as { item?: unknown; answer?: unknown; object?: unknown; from?: unknown; choices?: unknown; take?: unknown; explain?: unknown; computer?: unknown };
+					const { item, answer, shortcut, object, from, choices, take, explain, computer } = (await req.json()) as { item?: unknown; answer?: unknown; shortcut?: boolean; object?: unknown; from?: unknown; choices?: unknown; take?: unknown; explain?: unknown; computer?: unknown };
 					const id = resolveItem(db, String(item));
 					if (id === undefined) throw new Error(`no item ${item}`);
-					const how = answer !== undefined ? { answer: Array.isArray(answer) ? answer.map(String) : String(answer) } : object !== undefined ? { object: String(object) } : {};
+					const how = answer !== undefined ? { answer: answer as string | string[], shortcut: shortcut === true } : object !== undefined ? { object: String(object) } : {};
 					const name = deviceLabel(c);
 					const who: From = {
 						...(from === "cli" ? { where: "cli", label: `wb run on ${name}` } : { where: "local", label: name }),
@@ -584,7 +613,7 @@ export class Helpers {
 					const folder = it ? folderOf(db, it.project) : "";
 					if (folder && (who.person || who.computer)) this.runner({ person: who.person, device: who.device, computer: who.computer }, folder);
 					const run = await startRun(db, id, who, { ...how, choices: checkChoices(choices), take: take === true, explain: explain === true });
-					return json({ run, item: getItem(db, run.item_id) }, 201);
+					return json({ run, item: getItem(db, answer !== undefined ? id : run.item_id) }, 201);
 				} catch (e) {
 					// Asked which of their computers: the page picks one and starts it again (ui/dispatch.js).
 					if (e instanceof WhichComputer) return json({ error: e.message, computers: e.computers }, 409);
@@ -609,7 +638,8 @@ export class Helpers {
 				const name = c.device?.name || "the cloud board";
 				try {
 					const member = c.who && !c.who.owner ? c.who.person.id : "";
-					const view = await agentsView(db, { project: url.searchParams.get("project") || "*", since: url.searchParams.get("since") || undefined }, c.boardOnly ? { where: "local", label: name, ...memberBy(c) } : null);
+					const visible = c.who ? visibleProjects(db, c.who) : null;
+					const view = await agentsView(db, { project: url.searchParams.get("project") || "*", since: url.searchParams.get("since") || undefined, visible }, c.boardOnly ? { where: "local", label: name, ...memberBy(c) } : null);
 					// A member's agents run on their own computers; the owner's on the owner's.
 					if (c.who?.guest) view.start = { allowed: false, why: guestRefusal(db) };
 					else if (!(member ? this.helpers().some((h) => h.person === member) : this.online().length))
@@ -752,13 +782,20 @@ export class Helpers {
 		if (r.ended_at) return json(r);
 		db.query("UPDATE runs SET status = 'stopped' WHERE id = ? AND ended_at IS NULL").run(id);
 		const at = (db.query("SELECT device FROM helper_runs WHERE run_id = ?").get(id) as { device: string } | null)?.device;
+		// If no helper has taken the launch, withdraw it before the computer can reconnect.
+		const unsent = db.query("SELECT id FROM helper_jobs WHERE kind = 'run' AND taken_at IS NULL AND json_extract(payload,'$.tag') = ?").get(r.tag) as { id: number } | null;
+		if (unsent && at) {
+			this.done(at, { t: "done", id: unsent.id, error: "Stop was requested before launch." });
+			endRun(db, { ...r, status: "stopped" }, null, { offset: 0, lines: [], session: r.session, cost: null, result: "", isError: false, refused: {} });
+			db.query("DELETE FROM helper_runs WHERE run_id = ?").run(id);
+			return json(getRun(db, id));
+		}
 		const there = !!at && this.helpers().some((h) => h.device === at);
 		if (there) await this.ask("stop", { id: r.id, pid: r.pid, tag: r.tag, unit: r.unit }, { device: at, timeout: 10e3 }).catch(() => {});
+		// The outstanding row is the durable cancellation. Its computer receives it on every welcome until
+		// it reports "ended". The slot and the item remain reserved even if the helper is currently offline.
 		const now = getRun(db, id)!;
-		// Its computer is gone: what's known is how it ended. (If it comes back, its helper is told to stop it.)
-		if (!now.ended_at && !there)
-			endRun(db, { ...now, status: "stopped" }, null, { offset: 1, lines: now.tail ? now.tail.split("\n") : [], session: now.session, cost: now.cost, result: "", isError: false, refused: {}, cwd: now.cwd });
-		return json(getRun(db, id));
+		return json(now, now.ended_at ? 200 : 202);
 	}
 
 	/* ---------- What helpers send ---------- */
@@ -766,13 +803,15 @@ export class Helpers {
 	/** One message from a helper; what it gets back. */
 	async handle(device: string, m: FromHelper, ws?: WebSocket): Promise<ToHelper[]> {
 		const db = this.db;
+		if (m?.t === "run" || m?.t === "ended") {
+			const assigned = db.query("SELECT r.tag FROM helper_runs h JOIN runs r ON r.id = h.run_id WHERE r.id = ? AND h.device = ?").get(Number(m.id), device) as { tag: string } | null;
+			if (!assigned || (m.tag !== undefined && m.tag !== assigned.tag))
+				return m.t === "run" ? [{ t: "stop", id: Number(m.id), tag: m.tag }] : [{ t: "ack", id: Number(m.id) }];
+		}
 		// A member's computer: it says hello, answers its jobs (only its own runs' are ever sent to it) and reports on
 		// the runs it runs; nothing else it says is taken.
 		if (this.personOf(device) !== OWNER_ID) {
-			const ours = (id: unknown) => !!db.query("SELECT 1 FROM helper_runs WHERE run_id = ? AND device = ?").get(Number(id), device);
-			if (m?.t === "run" || m?.t === "ended") {
-				if (!ours(m.id)) return m.t === "run" ? [{ t: "stop", id: Number(m.id) }] : [{ t: "ack", id: Number(m.id) }];
-			} else if (m?.t !== "hello" && m?.t !== "done") return [];
+			if (!["run", "ended", "hello", "done"].includes(m?.t)) return [];
 		}
 		switch (m?.t) {
 			case "hello":
@@ -784,13 +823,21 @@ export class Helpers {
 			case "run": {
 				const r = getRun(db, Number(m.id));
 				// Ended here (stopped from the board, or it failed to start in time): its process goes too.
-				if (!r || r.ended_at || r.status === "stopped") return [{ t: "stop", id: Number(m.id) }];
+				if (!r || r.ended_at || r.status === "stopped") return [{ t: "stop", id: Number(m.id), tag: r?.tag }];
+				if (!r.pid && m.tag === r.tag && Number.isSafeInteger(m.pid) && Number(m.pid) > 1) {
+					const unit = m.unit === r.tag ? r.tag : "";
+					db.query("UPDATE runs SET pid = ?, unit = ? WHERE id = ?").run(m.pid!, unit, r.id);
+					this.confirmLaunch(device, r.tag, { pid: m.pid!, unit });
+				}
 				save(db, r, wire(m.live));
 				return [];
 			}
 			case "ended": {
 				const r = getRun(db, Number(m.id));
-				if (r && !r.ended_at) endRun(db, r, m.code === null ? null : Number(m.code), wire(m.live));
+				if (r && !r.ended_at) {
+					endRun(db, r, m.code === null ? null : Number(m.code), wire(m.live));
+					if (!r.pid) this.confirmLaunch(device, r.tag, { pid: 0, unit: r.unit });
+				}
 				db.query("DELETE FROM helper_runs WHERE run_id = ?").run(Number(m.id));
 				this.changed();
 				return [{ t: "ack", id: Number(m.id) }];
@@ -798,6 +845,7 @@ export class Helpers {
 			case "adopt":
 				// A run that was going before this board was in the cloud (or whose helper's row went): its process is on that computer.
 				db.query("INSERT OR IGNORE INTO helper_runs (run_id, device) SELECT id, ? FROM runs WHERE id = ? AND ended_at IS NULL").run(device, Number(m.id));
+				db.query("INSERT OR REPLACE INTO helper_ran SELECT run_id, device FROM helper_runs WHERE run_id = ? AND device = ?").run(Number(m.id), device);
 				return [];
 			case "tick":
 				await this.tick();
@@ -840,9 +888,10 @@ export class Helpers {
 		const orphans = this.deviceOk(device)
 			? (db.query("SELECT id, tag, pid, unit, status, started_at FROM runs WHERE ended_at IS NULL AND pid > 0 AND id NOT IN (SELECT run_id FROM helper_runs)").all() as RunRef[])
 			: [];
-		// Jobs that waited for it (a reconnect) go once it has its welcome.
+		// Jobs that waited for it (a reconnect) go once it has its welcome. Older helpers ignore status on
+		// welcome, so also send Stop explicitly for any already-started process.
 		if (ws) setTimeout(() => this.deliver(device), 0);
-		return [{ t: "welcome", device, name: hello.name, runs, orphans }];
+		return [{ t: "welcome", device, name: hello.name, runs, orphans }, ...runs.filter((r) => r.status === "stopped" && r.pid).map((r) => ({ t: "stop" as const, id: r.id, tag: r.tag }))];
 	}
 
 	/** Every 15 s from a helper: the trackers that are due, unblocked work Settings says to send, and autopilot. */
@@ -978,7 +1027,8 @@ export class Helpers {
 		} catch {}
 		if (!a) return;
 		const others = this.ctx.getWebSockets(a.device).filter((s) => s !== ws);
-		if (!others.length) this.db.query("UPDATE helper_jobs SET taken_at = NULL WHERE device = ?").run(a.device);
+		// Replaying a launch or a message can execute the same work twice. Reconcile those through the run.
+		if (!others.length) this.db.query("UPDATE helper_jobs SET taken_at = NULL WHERE device = ? AND kind NOT IN ('run', 'tell')").run(a.device);
 	}
 }
 

@@ -609,6 +609,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		writeFileSync(join(repo, "landed.txt"), "x");
 		git("add", "landed.txt");
 		git("commit", "-q", "-m", `Merge: landed elsewhere (wb-${landed.ref})`);
+		const revision = git("rev-parse", "HEAD").stdout.toString().trim();
+		expect((await api(`/api/items/${landed.id}`, { method: "PATCH", body: JSON.stringify({ revision, merge_target: "main" }) })).status).toBe(200);
 		git("checkout", "-q", "-b", "feat-ready");
 		writeFileSync(join(repo, "ready.txt"), "a\nb\n");
 		git("add", "ready.txt");
@@ -787,12 +789,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		type State = { slug: string; on: boolean; why: string; run?: { id: number; ref: string } };
 		const put = (on: boolean) => api("/api/projects/repo/autopilot", { method: "PUT", body: JSON.stringify({ on }) });
 		expect(await get<State[]>("/api/autopilot")).toEqual([]);
+		// Earlier mock agents exited without completing work. Only a fresh task is eligible.
+		const { id } = await json<{ id: number }>(post("/api/items", { project: "repo", title: "Next eligible task", owner: "agent" }));
+		const fresh = await get<{ ref: string }>(`/api/items/${id}`);
 		const res = await put(true);
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { project: { autopilot: number }; autopilot: State };
 		expect(body.project.autopilot).toBe(1);
-		// A free slot took the first item at once (Build it, the oldest), through the computer.
-		expect(body.autopilot.run?.ref).toBe(item.ref);
+		expect(body.autopilot.run?.ref).toBe(fresh.ref);
+		expect(body.autopilot.run?.ref).not.toBe(item.ref);
 		const run = body.autopilot.run!;
 		expect((await put(false)).status).toBe(200);
 		expect(await get<State[]>("/api/autopilot")).toEqual([]);
@@ -802,7 +807,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		});
 		expect(done).toMatchObject({ status: "done", started_from: "autopilot" });
 		expect(a.log()).toContain(`run #${run.id} started`);
-		const notes = (await get<{ notes: { text: string }[] }>(`/api/items/${item.ref}`)).notes.map((n) => n.text);
+		const notes = (await get<{ notes: { text: string }[] }>(`/api/items/${id}`)).notes.map((n) => n.text);
 		expect(notes).toContain(`Agent started by autopilot (run #${run.id})`);
 	}, 60e3);
 
@@ -1004,7 +1009,7 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		const log = await json<{ what: string; outcome: string; project: string }[]>(api("/api/vault/access", { headers: { "x-vault-auth": auth } }));
 		expect(log[0]).toMatchObject({ what: "values", outcome: "given", project: "repo" });
 		const listed = await vaultHere(cfg, "vault_list", { reason: "names" }, "repo");
-		expect("error" in listed && listed.error).toContain("Kostas said no");
+		expect("error" in listed && listed.error).toContain("Konstantinos said no");
 	}, 60e3);
 
 	test("a computer that can't keep a WebSocket polls, and gets its jobs all the same", async () => {
@@ -1039,22 +1044,23 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		c.proc.kill();
 	}, 150e3);
 
-	test("Continue is refused, in plain words, when the computer's app is too old to continue a session", async () => {
+	test("Continue keeps the original computer even when another checkout comes online", async () => {
 		// Computer C was killed, but a polling computer counts as online for 90 s after its last poll: removing its device
 		// takes it off the list at once, as Remove does for a computer that's gone for good.
 		expect((await api(`/api/devices/${polled}`, { method: "DELETE", body: "{}" })).status).toBe(200);
 		await until("C gone", async () => !(await get<{ computers: unknown[] }>("/api/helper")).computers.length, 100e3);
 		// A helper as the 0.4.1 app has it: no "continue" in what it says it can do.
-		const claimed = await json<{ token: string }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Old laptop" }) }, ""));
+		const claimed = await json<{ token: string; device: { id: string } }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Old laptop" }) }, ""));
 		const hello = { name: "Old laptop", version: "0.4.1", folders: [repo] };
 		const poll = () => fetch(`${BASE}/api/helper/poll`, { method: "POST", headers: { authorization: `Bearer ${claimed.token}`, "content-type": "application/json" }, body: JSON.stringify({ hello, wait: 0 }) });
 		expect((await poll()).status).toBe(200);
 		const res = await post(`/api/runs/${sessionRun}/continue`, { message: "One more" });
 		expect(res.status).toBe(400);
-		expect(((await res.json()) as { error: string }).error).toBe("Update the Workbench app on Old laptop to continue sessions from the board.");
+		expect(((await res.json()) as { error: string }).error).toContain("original computer");
 		// A fresh run still goes to it, as before.
 		const panel = await get<{ allowed: boolean }>("/api/runs");
 		expect(panel.allowed).toBe(true);
+		expect((await api(`/api/devices/${claimed.device.id}`, { method: "DELETE", body: "{}" })).status).toBe(200);
 	}, 150e3);
 });
 
@@ -1106,12 +1112,16 @@ describe("wb over the network", () => {
 		const t = await wb(["add", "A task for an agent"]);
 		const tref = t.out.trim();
 		const started = await wb(["start", tref, "--session", "s-1", "--branch", "b-1"]);
-		expect(started.out).toBe(`${tref} P2 A task   cli          [doing] A task for an agent  ⎇ b-1  @ s-1\n`);
+		expect(started.out).toContain(`${tref} P2 A task   cli          [doing] A task for an agent  ⎇ b-1  @ s-1\n`);
+		const attempt = started.out.match(/Attempt ([a-f0-9-]+)/)?.[1];
+		expect(attempt).toBeTruthy();
+		expect(started.out).toContain('"objective": "A task for an agent"');
+		expect((await wb(["done", tref, "--session", "other"])).code).toBe(1);
 		expect((await wb(["note", tref, "found", "it"])).code).toBe(0);
 		const shown = await wb(["show", tref]);
 		expect(shown.out).toContain("cli · task · for an agent · doing · P2");
 		expect(shown.out).toContain("kostas: found it");
-		expect((await wb(["done", tref, "fixed", "in abc"])).out).toContain("[done] A task for an agent");
+		expect((await wb(["done", tref, "fixed", "in abc", "--attempt", attempt!])).out).toContain("[done] A task for an agent");
 		expect((await wb(["ls"])).out).not.toContain(tref);
 		expect((await wb(["ls", "--all"])).out).toContain(`${tref} P2 A task   [done] A task for an agent`);
 
@@ -1215,7 +1225,7 @@ describe("wb over the network", () => {
 		// The helper's tests above may have made a vault on this board: either way it's the board's own line.
 		expect((await wb(["vault"])).out).toMatch(/^(no vault yet|vault set up)/);
 		expect((await wb(["devices"])).out).toContain("wb commands");
-		expect((await wb(["guide"])).out).toContain("Kostas");
+		expect((await wb(["guide"])).out).toContain("Konstantinos");
 	});
 
 	test("wb help is the board's, with what needs a computer; those commands say so", async () => {
@@ -1681,3 +1691,60 @@ describe("live updates", () => {
 		mine.ws.close();
 	});
 });
+
+// Exercise workerd's real binding limit. One common completion time forces
+// every page to use id as its tiebreaker, including across batch boundaries.
+test("large-board Agents, Today and Catch up retain order, pictures and member scope", async () => {
+	const post = async (path: string, value: unknown, auth = token) => {
+		const r = await api(path, { method: "POST", body: JSON.stringify(value) }, auth);
+		if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+		return r;
+	};
+	token = ((await (await post("/api/sync/claim", { key: KEY, name: "Scale test" }, "")).json()) as { token: string }).token;
+	const rows = (table: string, columns: string[], rows: unknown[][]) => post("/api/sync/rows", { table, columns, rows });
+	await post("/api/orgs", { name: "Scale team" });
+	const slugs = Array.from({ length: 6 }, (_, i) => `scale-${i}`);
+	await rows("projects", ["slug", "name", "path", "org"], slugs.map((s, i) => [s, s, "/tmp/" + s, i < 3 ? "scale-team" : ""]));
+	const made = await (await post("/api/devices/pairing", { name: "Taylor", orgs: ["scale-team"] })).json() as { pairing: { code: string } };
+	const pair = await post("/api/pair", { code: made.pairing.code, name: "Test phone" }, "");
+	const member = /wb_device=([\w-]+)/.exec(pair.headers.get("set-cookie") ?? "")![1];
+	const at = new Date().toISOString().slice(0, 19).replace("T", " ");
+	const base = 1_000_000;
+	const project = (n: number) => slugs[(n - base) % 6];
+	const all: number[] = [];
+	for (const size of [100, 101, 500, 767, 820]) {
+		const ids = Array.from({ length: size - all.length }, (_, i) => base + all.length + i);
+		await rows("items", ["id", "project", "title", "ref", "status", "done_at"],
+			ids.map((n) => [n, project(n), "Item " + n, "scale" + n, "done", at]));
+		await rows("notes", ["item_id", "author", "text", "at"], ids.map((n) => [n, "agent", "Finished " + n, at]));
+		await rows("images", ["item_id", "caption", "type", "size", "data"], ids.map((n) => [n, "Image " + n, "image/png", 1, { b64: "AA==" }]));
+		all.push(...ids);
+		for (const auth of [token, member]) {
+			const expected = all.filter((n) => auth === token || slugs.indexOf(project(n)) < 3).reverse();
+			for (const path of ["/api/agents?project=*", "/api/today", "/api/catchup"]) {
+				const response = await api(path, {}, auth);
+				if (!response.ok) throw new Error(`${path} at ${size}: ${response.status} ${await response.text()}`);
+				type Entry = { item?: { id: number }; id?: number; pics: { caption: string }[]; note: string };
+				const data = await response.json() as { finished?: Entry[]; counts?: { finished: number }; done: Entry[] };
+				const entries = data.finished ?? data.done;
+				if (data.counts) expect(data.counts.finished).toBe(entries.length);
+				const matched = entries.filter((x) => (x.item?.id ?? x.id!) >= base);
+				expect(matched.map((x) => [x.item?.id ?? x.id, x.note, x.pics.map((p) => p.caption)])).toEqual(
+					expected.map((n) => [n, "Finished " + n, ["Image " + n]]));
+			}
+		}
+	}
+	await rows("items", ["id", "project", "title", "ref", "owner", "status", "updated_at", "alive_at"],
+		[1, 6, 23 * 60, 25 * 60].map((minutes, i) => {
+			const seen = new Date(Date.now() - minutes * 60e3).toISOString().slice(0, 19).replace("T", " ");
+			return [base + 1000 + i, slugs[0], String(minutes), "activity" + i, "agent", "doing", seen, seen];
+		}));
+	for (const auth of [token, member]) {
+		const view = await (await api("/api/agents?project=" + slugs[0], {}, auth)).json() as { counts: Record<string, number> };
+		expect(view.counts).toMatchObject({ running: 1, quiet: 2, stuck: 1 });
+	}
+	const overview = await (await post("/mcp", { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "project_overview", arguments: { project: slugs[0] } } })).text();
+	expect(overview).toContain("## Git");
+	expect(overview).not.toContain("Bun is not defined");
+	expect(overview).toContain("No computer is online");
+}, 60e3);

@@ -3,32 +3,21 @@
  * isn't merged, what's stuck and what finished, in one answer (GET /api/agents), and Merge it (POST
  * /api/items/:id/land, `wb land`), which starts a run that lands a done item's branch (dispatch.ts startLand).
  *
- * - **Running**: the runs the board started that are still going, and the agent items in doing that are alive (alive.ts).
- * - **Waiting to be merged** (`ready`): one entry per branch that isn't merged into the project's main branch, from the
- *   git state the board already reads (git.ts repoState and codeLinks; a merged pull request that names the item counts
- *   as merged). On it are the agent items done in the last READY_DAYS, the newest as its `item`, the rest in `also`;
- *   and open ones nobody is on whose branch has commits the main branch hasn't (or whose work is in main already, under
- *   their name: `open`), which Mark finished closes. A branch merges once nothing on it is open.
- * - **Stuck**: open agent items whose last run failed or was stopped, that have waited long, or that have had no sign
- *   of life for a day while doing (stale.ts); and branches whose merge run failed. What waits on an answer of
- *   Konstantinos's is in the Inbox already, so it's apart (`waits_on_you`).
- * - **Finished**: agent items done since `since` (24 hours unless asked), each with what it did in plain words and its
- *   pictures (outcome.ts).
- *
- * The landing desk (landing.ts) settles what it can first: work found in the main branch (by its branch, or a commit
- * naming the item) gets "Landed: …" and leaves the lane; a branch that's gone with nothing in main is **lost**
- * (its own group, with Ask the agent and Drop); a real one gets what it changes and whether it merges cleanly.
+ * Activity distinguishes live runs and recent signals from quiet assignments. Needs attention covers failed and
+ * incomplete runs, extended silence, blockers and requests for review. Delivery groups finished work by project
+ * and branch. Missing branches without verified revisions stay separate. Finished lists outcomes and checks
+ * for the requested window regardless of delivery status.
  *
  * Git comes through `agentGit.read`, only for the projects with finished work on a branch: on a computer it's read here
  * (at most every 30 s for the state, 90 s for commits and pull requests, which ask `gh`, sharing what GET /api/git and
  * /api/code read); the cloud board hands it to its computer helper's cache (worker/src/helper.ts),
  * and says in `limits` what it couldn't know.
  */
-import { getItem, itemsWithNotes, listItems, projects, type Db, type Item, type Note, type Project } from "./db";
+import { getItem, itemsWithNotes, listItems, notesByItem, projects, type Db, type Item, type Note, type Project } from "./db";
 import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
-import { blockersOf } from "./links";
+import { blockersOf, type LinkRef } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
-import { itemBranches, landedNote, LOST_DAYS, READY_DAYS, settleLanding, wasOnIt, type ItemFacts } from "./landing";
+import { itemBranches, LOST_DAYS, READY_DAYS, settleLanding, wasOnIt, type ItemFacts } from "./landing";
 import { finishingNote, isChange, outcome, picsOf, type Pic } from "./outcome";
 
 /** How far back "waiting to be merged" looks (landing.ts, with the daily pass). */
@@ -37,14 +26,14 @@ const OPEN = ["todo", "doing", "waiting"];
 
 /* ---------- Git, here or from a computer ---------- */
 
-export type GitRead = { repos: RepoState[]; code: CodeLinks; limits: string[] };
+export type GitRead = { repos: RepoState[]; code: CodeLinks; limits: string[]; checkedAt?: number | null; stale?: boolean };
 
 /** Reads the git state of `list`, the projects whose finished work has a branch (`only`: the one slug asked for, or
  * null for every project). What GET /api/git and /api/code read lately is used again (git.ts repoStateOf,
  * codeLinksOf). The cloud board replaces it (worker/src/helper.ts). */
 export const agentGit = {
-	read: async (list: Project[], _only: string | null): Promise<GitRead> => {
-		const [repos, code] = await Promise.all([Promise.all(list.map((p) => repoStateOf(p, 30e3))), Promise.all(list.map((p) => codeLinksOf(p, 90e3)))]);
+	read: async (list: Project[], _only: string | null, withCode = true): Promise<GitRead> => {
+		const [repos, code] = await Promise.all([Promise.all(list.map((p) => repoStateOf(p, 30e3))), Promise.all(withCode ? list.map((p) => codeLinksOf(p, 90e3)) : [])]);
 		return { repos, code: Object.assign({}, ...code), limits: [] };
 	},
 };
@@ -56,9 +45,7 @@ export const forgetGit = forgetGitReads;
  * neither the local branches nor origin's remote-tracking ones have it ("branch not found on this computer"), so it may
  * be merged and deleted, or pushed from elsewhere and never fetched: not known, never taken as merged.
  *
- * `own`: the branches agent items name as their own (open or recently done). The branch the project's checkout is on
- * counts as an integration branch (what's merged there has landed) only when it isn't one of them: a feature branch
- * checked out in the main folder doesn't make everything landed.
+ * The default branch is the integration target. A checkout can move independently of delivery.
  */
 export type BranchState = {
 	known: boolean;
@@ -76,7 +63,7 @@ export type BranchState = {
 export const NOT_FOUND = "branch not found on this computer";
 
 export function branchState(
-	i: Pick<Item, "ref" | "branch" | "project">,
+	i: Pick<Item, "ref" | "branch" | "project" | "revision"> & { done_at?: string | null; merge_target?: string },
 	repo: RepoState | undefined,
 	code: CodeLinks,
 	own: ReadonlySet<string> = new Set(),
@@ -86,17 +73,23 @@ export function branchState(
 	const worktree = repo?.worktrees.find((w) => w.branch === i.branch)?.path ?? "";
 	const none = { known: false, merged: false, base, ahead: null, worktree };
 	if (!i.branch) return { ...none, why: "no branch" };
-	// The landing pass found it in the main branch (its branch merged, or a commit naming the item): landed.
-	if (facts?.landed) return { known: true, merged: true, base: facts.base || base, ahead: 0, worktree };
-	if (code[i.ref]?.prs.some((p) => p.state === "MERGED")) return { known: true, merged: true, base, ahead: 0, worktree };
 	if (!repo?.ok) return { ...none, why: repo?.error || "no git state" };
-	if (i.branch === base || (!base && ["main", "master"].includes(i.branch))) return { known: true, merged: true, base, ahead: 0, worktree };
+	if (i.merge_target && i.merge_target !== base) return { ...none, why: `delivery to ${i.merge_target} unverified` };
+	const tip = repo.tips?.[i.branch];
+	// A PR mention is a link. A matching source, target, time and immutable
+	// revision can prove a squash merge, including after branch deletion.
+	const revision = i.revision?.toLowerCase();
+	const matches = (head?: string) => !!head && /^[0-9a-f]{40,64}$/.test(head)
+		&& (tip ? tip === head : !!revision)
+		&& (!revision || (/^[0-9a-f]{7,64}$/.test(revision) && head.startsWith(revision)));
+	if (code[i.ref]?.prs.some((p) => p.state === "MERGED" && p.branch === i.branch && p.base === base && !!base
+		&& matches(p.head) && wasOnIt(i.done_at ?? null, p.merged_at ?? "")))
+		return { known: true, merged: true, base, ahead: 0, worktree };
+	const verified = facts?.landed && facts.landed.into === base && (!revision || facts.verifiedRevision === revision)
+		&& (facts.where !== "gone" || !!facts.verifiedRevision) && (!repo.tips || facts.tip === tip);
+	if (verified) return { known: true, merged: true, base, ahead: 0, worktree };
+	if (!revision && (i.branch === base || (!base && ["main", "master"].includes(i.branch)))) return { known: true, merged: true, base, ahead: 0, worktree };
 	const open = repo.unmerged.find((b) => b.name === i.branch);
-	// Merged into the branch the project's checkout is on (an integration branch, when that isn't the main one and no
-	// agent item calls it its own): landed.
-	const integration = !!repo.branch && repo.branch !== base && !own.has(repo.branch);
-	if (open && integration && repo.unmergedHead && !repo.unmergedHead.includes(i.branch))
-		return { known: true, merged: true, base, ahead: 0, worktree, into: repo.branch };
 	if (open) return { known: true, merged: false, base, ahead: open.ahead ?? null, worktree };
 	// Pushed to origin and not merged there, though not (or no longer) a branch here.
 	const pushed = repo.remoteUnmerged?.find((b) => b.name === i.branch);
@@ -104,7 +97,10 @@ export function branchState(
 	// An older helper doesn't list the branches: a branch not among the unmerged ones can't be told from a missing one.
 	if (!repo.branches) return { ...none, why: "the computer that sends git state has an older Workbench app" };
 	// A branch git has, not among the unmerged ones: merged.
-	if (repo.branches.includes(i.branch) || repo.remoteBranches?.includes(i.branch)) return { known: true, merged: true, base, ahead: 0, worktree };
+	if (repo.branches.includes(i.branch) || repo.remoteBranches?.includes(i.branch)) {
+		if (revision && !matches(tip)) return { ...none, why: "finished revision unverified" };
+		return { known: true, merged: true, base, ahead: 0, worktree };
+	}
 	return { ...none, why: NOT_FOUND, missing: true, ...(facts?.where === "gone" ? { lost: true } : {}) };
 }
 
@@ -125,6 +121,13 @@ const brief = (i: Item) => ({
 	priority: i.priority,
 	branch: i.branch,
 	session: i.session,
+	session_provider: i.session_provider ?? "",
+	session_device: i.session_device ?? "",
+	revision: i.revision ?? "",
+	merge_target: i.merge_target ?? "",
+	verification: i.verification ?? "",
+	remaining: i.remaining ?? "",
+	needs_review: !!i.needs_review,
 	desktop: i.desktop ?? "",
 	alive: !!i.alive,
 	alive_at: i.alive_at ?? null,
@@ -192,10 +195,12 @@ export type Ready = {
 };
 export type Stuck = {
 	item: AgentItem;
+	note?: string;
+	blocker?: Pick<LinkRef, "id" | "title" | "kind" | "project">;
 	/** A merge run that broke: the other items finished on the branch. */
 	also?: AgentItem[];
 	why: string;
-	reason: "failed" | "stopped" | "waits-on-you" | "waiting" | "no-sign-of-life" | "land-failed" | "land-stopped";
+	reason: "failed" | "stopped" | "incomplete" | "review" | "quiet" | "blocked" | "waits-on-you" | "waiting" | "no-sign-of-life" | "land-failed" | "land-stopped";
 	since: string;
 	run: AgentRun | null;
 	/** Run again (dispatch.ts's restart rule), or Merge it again for a merge run that broke. */
@@ -207,6 +212,10 @@ export type AgentsView = {
 	project: string;
 	since: string;
 	running: Running[];
+	quiet: Stuck[];
+	blocked: Stuck[];
+	git_checked_at: number | null;
+	git_stale: boolean;
 	ready: Ready[];
 	/** Branches of done items that are gone, with nothing naming them in the main branch: Ask the agent, or Drop. */
 	lost: Ready[];
@@ -214,7 +223,7 @@ export type AgentsView = {
 	/** Items that wait on an answer of Konstantinos's: in the Inbox, so not stuck, nor counted as it. */
 	waits_on_you: Stuck[];
 	finished: Finished[];
-	counts: { running: number; ready: number; lost: number; stuck: number; finished: number };
+	counts: { running: number; quiet: number; blocked: number; waits_on_you: number; ready: number; lost: number; stuck: number; finished: number };
 	/** Whether this client may start agents now (on, limits), and why not: Run again and Merge it need it too. */
 	start: { allowed: boolean; why: string };
 	/** What the board couldn't know (git state on the cloud board, a folder git can't read), in words. */
@@ -246,9 +255,9 @@ export function branchBusy(db: Db, project: string, branch: string): string {
 }
 
 /** GET /api/agents: the Agents place in one answer. `from`: who asks (whether they may start agents). */
-export async function agentsView(db: Db, q: { project?: string; since?: string } = {}, from: From | null = null, now = Date.now()): Promise<AgentsView> {
+export async function agentsView(db: Db, q: { project?: string; since?: string; visible?: ReadonlySet<string> | null } = {}, from: From | null = null, now = Date.now()): Promise<AgentsView> {
 	const project = q.project || "*";
-	const list = projectsOf(db, project);
+	const list = projectsOf(db, project).filter((p) => !q.visible || q.visible.has(p.slug));
 	const slugs = new Set(list.map((p) => p.slug));
 	let sinceMs = now - 86400e3;
 	if (q.since) {
@@ -263,25 +272,25 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	const limits: string[] = [];
 
 	// What's open, what finished lately, and the runs on them.
-	const open = listItems(db, { owner: "agent", status: OPEN as Item["status"][] }).filter((i) => slugs.has(i.project));
+	const open = listItems(db, { owner: "agent", status: OPEN as Item["status"][], projects: slugs });
+	const scope = JSON.stringify([...slugs]);
 	const doneIds = (
-		db.query("SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND done_at >= ? ORDER BY done_at DESC, id DESC").all([readyFrom, since].sort()[0]) as { id: number }[]
+		db.query(`SELECT id FROM items WHERE owner = 'agent' AND status = 'done'
+			AND project IN (SELECT value FROM json_each(?))
+			AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL))
+			AND (done_at >= ? OR (branch != '' AND done_at >= ?))
+			ORDER BY done_at DESC, id DESC`).all(scope, since, readyFrom) as { id: number }[]
 	).map((r) => r.id);
-	const done = itemsWithNotes(db, doneIds).filter((i) => slugs.has(i.project));
+	const done = itemsWithNotes(db, doneIds);
 	const latest = new Map(
-		(db.query("SELECT item_id, MAX(id) AS id FROM runs WHERE kind != 'explain' GROUP BY item_id").all() as { item_id: number; id: number }[]).map((r) => [r.item_id, r.id]),
+		(db.query("SELECT item_id, MAX(id) AS id FROM runs WHERE kind != 'explain' AND project IN (SELECT value FROM json_each(?)) GROUP BY item_id").all(scope) as { item_id: number; id: number }[]).map((r) => [r.item_id, r.id]),
 	);
 	const latestRun = (id: number) => (latest.has(id) ? getRun(db, latest.get(id)!) : undefined);
 	const notesOf = (() => {
 		const ids = open.map((i) => i.id);
-		const by = new Map<number, Note[]>();
-		for (let n = 0; n < ids.length; n += 500) {
-			const chunk = ids.slice(n, n + 500);
-			for (const note of db.query(`SELECT * FROM notes WHERE item_id IN (${chunk.map(() => "?").join(", ")}) ORDER BY at, id`).all(...chunk) as Note[])
-				(by.get(note.item_id) ?? by.set(note.item_id, []).get(note.item_id)!).push(note);
-		}
+		const by = notesByItem(db, ids);
 		for (const i of done) by.set(i.id, i.notes);
-		return (id: number) => by.get(id) ?? getItem(db, id)?.notes ?? [];
+		return (id: number) => by.get(id) ?? [];
 	})();
 
 	// Git, for the projects whose work has a branch: finished, or still open (it may be finished in all but name).
@@ -299,7 +308,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	limits.push(...git.limits);
 	// The landing desk's pass (landing.ts): what's landed gets its note and isn't ready any more.
 	let facts = new Map<number, ItemFacts>();
-	if (gitProjects.length)
+	if (gitProjects.length && !git.stale)
 		try {
 			// Open items go through the same pass: it only reads for them (a "Landed" note is for finished work).
 			const pass = await settleLanding(db, gitProjects, [...done.filter((i) => i.branch && (i.done_at ?? "") >= readyFrom), ...openBranch.map((i) => ({ ...i, notes: notesOf(i.id) }))]);
@@ -313,16 +322,16 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 	for (const i of [...open, ...done])
 		if (i.branch && (i.status !== "done" || (i.done_at ?? "") >= readyFrom)) (own.get(i.project) ?? own.set(i.project, new Set()).get(i.project)!).add(i.branch);
 	const branchKey = (i: Pick<Item, "project" | "branch">) => `${i.project}\n${i.branch}`;
-	// A merged pull request from the branch that names one of its items lands the others finished by then too.
-	const prMerged = new Map<string, string>();
+	// Share PR links within the same branch. Check each item's revision independently.
+	const linked = new Map<string, PullRequest[]>();
 	for (const i of [...open, ...done])
 		for (const p of i.branch ? (git.code[i.ref]?.prs ?? []) : [])
-			if (p.state === "MERGED" && p.branch === i.branch && p.merged_at && p.merged_at > (prMerged.get(branchKey(i)) ?? "")) prMerged.set(branchKey(i), p.merged_at);
-	// Landed before (its note): merged, whatever git says now.
-	const stateOf = (i: Item & { notes: Note[] }): BranchState =>
-		(landedNote(i.notes) && !facts.get(i.id)?.landed) || wasOnIt(i.done_at, prMerged.get(branchKey(i)) ?? "")
-			? { known: true, merged: true, base: repoOf.get(i.project)?.base ?? "", ahead: 0, worktree: "" }
-			: branchState(i, repoOf.get(i.project), git.code, own.get(i.project), facts.get(i.id));
+			if (p.branch === i.branch) (linked.get(branchKey(i)) ?? linked.set(branchKey(i), []).get(branchKey(i))!).push(p);
+	const stateOf = (i: Item): BranchState => {
+		if (git.stale) return { known: false, merged: false, base: "", ahead: null, worktree: "", why: "Git status is stale" };
+		const prs = linked.get(branchKey(i)) ?? [];
+		return branchState(i, repoOf.get(i.project), { [i.ref]: { prs, commits: [] } }, own.get(i.project), facts.get(i.id));
+	};
 	const unknown = new Map<string, { n: number; why: string }>();
 
 	const start = from ? await startRefusal(db, from) : { why: "Agents start only from the board on this computer, or a phone paired with it." };
@@ -378,6 +387,8 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 
 	// ---- Stuck, and what waits on an answer ----
 	const stuck: Stuck[] = [];
+	const quiet: Stuck[] = [];
+	const blocked: Stuck[] = [];
 	const waitsOnYou: Stuck[] = [];
 	for (const i of open) {
 		if (taken.has(i.id)) continue;
@@ -388,30 +399,48 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 			return { kind: "run" as const, allowed: !why, why };
 		};
 		// Why it's stuck, and what there is of it already: a run that failed after the work was done reads as such.
-		const add = (why: string, reason: Stuck["reason"], at: string) =>
-			(reason === "waits-on-you" ? waitsOnYou : stuck).push({ item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last), again: again() });
+		const add = (why: string, reason: Stuck["reason"], at: string, link?: LinkRef) => {
+			const dest = reason === "waits-on-you" ? waitsOnYou : reason === "quiet" ? quiet : reason === "blocked" ? blocked : stuck;
+			const blocker = link && { id: link.id, title: link.title, project: link.project, kind: link.kind };
+			dest.push({
+				item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last),
+				note: firstLine(lastWords(notesOf(i.id))?.text ?? ""), blocker,
+				again: reason === "quiet" || reason === "blocked" || reason === "review" ? { kind: "run", allowed: false, why } : again(),
+			});
+		};
+		if (i.needs_review) {
+			add("An answer was withdrawn", "review", i.updated_at);
+			continue;
+		}
+		// A real dependency takes precedence over an earlier failed attempt. Never include a hidden project's title.
+		if (i.status === "waiting") {
+			const links = blockersOf(db, i.id).filter((b) => OPEN.includes(b.status) && !b.answer);
+			const seen = links.filter((b) => !q.visible || q.visible.has(b.project));
+			const ask = seen.find((b) => b.owner === "kostas");
+			if (ask) add(`waits on you: ${ask.title}`, "waits-on-you", i.updated_at, ask);
+			else if (links.length) add("Waiting for another item", "blocked", i.updated_at, seen[0]);
+			if (links.length) continue;
+		}
 		// A run moved to Claude Desktop goes on there: not stuck.
-		if (last?.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped")) {
+		if (last?.ended_at && !last.moved && (last.incomplete || last.status === "failed" || last.status === "stopped")) {
 			const what = last.kind === "land" ? "its merge run" : "its run";
-			if (last.status === "failed") add(`${what} failed${last.error ? `: ${last.error}` : ""}`, "failed", last.ended_at);
+			if (last.incomplete) add("Run ended without a result or blocker", "incomplete", last.ended_at);
+			else if (last.status === "failed") add(`${what} failed${last.error ? `: ${last.error}` : ""}`, "failed", last.ended_at);
 			else add(`${what} was stopped`, "stopped", last.ended_at);
 			continue;
 		}
 		if (i.status === "waiting") {
-			const ask = blockersOf(db, i.id).find((b) => b.owner === "kostas" && OPEN.includes(b.status));
-			if (ask) {
-				add(`waits on you: ${ask.title}`, "waits-on-you", i.stale?.since ?? i.updated_at);
-				continue;
-			}
 			// Waiting on nothing of yours, with the work on its branch: that's waiting to be merged, said plainly.
 			if (work) openReady.push({ i, work });
 			else if (i.stale?.why === "waiting") add(`waiting ${days(ageDays(i.stale.since, now))}`, "waiting", i.stale.since);
+			else add("Waiting for an update", "blocked", i.updated_at);
 			continue;
 		}
 		// To-do with work on its branch, or doing with nobody on it: stalled, or its run has ended (a live agent was
 		// taken above; one in a session of its own that wrote in the last day is still at it).
 		if (work && (i.status !== "doing" || i.stale?.why === "stalled" || !!last?.ended_at)) openReady.push({ i, work });
 		else if (i.status === "doing" && i.stale?.why === "stalled") add(`no sign of life for ${days(ageDays(i.stale.since, now))}`, "no-sign-of-life", i.stale.since);
+		else if (i.status === "doing") add("Activity unconfirmed", "quiet", [i.alive_at || "", i.updated_at].sort()[1]);
 	}
 
 	// ---- Waiting to be merged, one per branch, and merge runs that broke ----
@@ -477,7 +506,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 			base: lead?.s.base ?? facts.get(item.id)?.base ?? "",
 			ahead: lead ? lead.s.ahead : (f?.ahead ?? 0),
 			commits: new Set(all.flatMap((i) => (git.code[i.ref]?.commits ?? []).map((c) => c.hash))).size,
-			pr: prOf(all.flatMap((i) => git.code[i.ref]?.prs ?? [])),
+			pr: prOf(all.flatMap((i) => git.code[i.ref]?.prs ?? []).filter((p) => (!p.branch || p.branch === item.branch) && p.state !== "MERGED")),
 			worktree: lead?.s.worktree ?? "",
 			note: firstLine((lead ? said : lastWords(notesOf(item.id))?.text) ?? ""),
 			outcome: outcome(said, item.branch),
@@ -485,7 +514,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 			last_land: runBrief(merged),
 			// Open work was found by its commits, so what it says of the branch is known.
 			merged: !lead || lead.s.known ? false : null,
-			unknown: !lead || lead.s.known ? "" : lead.s.lost ? "branch gone, and nothing in the main branch names it" : (lead.s.why ?? ""),
+			unknown: !lead || lead.s.known ? "" : lead.s.lost ? "branch gone, delivery unverified" : (lead.s.why ?? ""),
 			diff: f ? { ahead: f.ahead!, files: f.files ?? 0, added: f.added ?? 0, removed: f.removed ?? 0, last: f.last ?? "", clean: f.clean ?? null } : null,
 			...(lead || !first ? {} : { open: first }),
 		});
@@ -516,12 +545,16 @@ export async function agentsView(db: Db, q: { project?: string; since?: string }
 		project,
 		since,
 		running,
+		quiet,
+		blocked,
+		git_checked_at: git.checkedAt ?? null,
+		git_stale: !!git.stale,
 		ready,
 		lost,
 		stuck,
 		waits_on_you: waitsOnYou,
 		finished,
-		counts: { running: running.length, ready: ready.length, lost: lost.length, stuck: stuck.length, finished: finished.length },
+		counts: { running: running.length, quiet: quiet.length, blocked: blocked.length, waits_on_you: waitsOnYou.length, ready: ready.length, lost: lost.length, stuck: stuck.length, finished: finished.length },
 		start: startOk,
 		limits,
 	};
@@ -540,7 +573,9 @@ async function branchCheck(db: Db, i: Item): Promise<{ why?: string; base?: stri
 	} catch {
 		return { why: branchBusy(db, i.project, i.branch) || undefined };
 	}
+	if (git.stale) return { why: "Refresh Git status on an online computer before merging." };
 	const s = branchState(i, git.repos.find((r) => r.project === p.slug), git.code, itemBranches(db, p.slug));
+	if (i.merge_target && s.base !== i.merge_target) return { why: `Verify the merge target ${i.merge_target} before merging.` };
 	if (s.known && s.merged) return { why: `${i.branch} is merged into ${s.base || "the main branch"} already` };
 	return { why: branchBusy(db, i.project, i.branch) || undefined, base: s.base };
 }

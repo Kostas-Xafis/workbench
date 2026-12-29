@@ -112,7 +112,7 @@ describe("resuming", () => {
 		expect(status(t)).toBe("waiting");
 		expect(blockersOf(db, t).map((b) => b.id)).toEqual([d2]);
 		expect(notes(t).at(-1)).toMatch(/was answered: A\. Still waiting on wb-/);
-		updateItem(db, d2, { status: "done" });
+		answerItem(db, d2, "B");
 		expect(status(t)).toBe("todo");
 	});
 	test("an item that was moved on already isn't touched", () => {
@@ -157,7 +157,7 @@ describe("unblocks", () => {
 		expect(listItems(db).find((i) => i.id === d)!.unblocks).toBe(2);
 		expect(getItem(db, d)!.unblocks).toBe(2);
 		expect(listItems(db).find((i) => i.title === "x")!.unblocks).toBe(0);
-		updateItem(db, d, { status: "done" });
+		answerItem(db, d, "B");
 		expect(getItem(db, d)!.unblocks).toBe(0);
 	});
 	test("what Kostas has that unblocks the most comes first within a priority", () => {
@@ -217,7 +217,7 @@ describe("the tools agents use", () => {
 		expect(notes(task).at(-1)).toBe(`Unblocked: ${dref} was answered: A`);
 	});
 	test("wait_item with on, and list_items says what unblocks", async () => {
-		const d = decision("Pick");
+		const d = add("Pick", { kind: "check", owner: "kostas" });
 		const t = add("Task");
 		const dref = `wb-${getItem(db, d)!.ref}`;
 		const r = await call("wait_item", { ref: `wb-${getItem(db, t)!.ref}`, reason: "needs a pick", on: [dref] });

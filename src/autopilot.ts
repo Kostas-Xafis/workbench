@@ -7,15 +7,14 @@
  *
  * It's looked at where unblocked work is sent (dispatch.ts sendUnblocked): the local board's 2 s watch and the cloud
  * board's helper tick. startRun makes every check again with nothing awaited before its insert, so two looks at once
- * can't start two runs. An item whose last autopilot run failed or was stopped isn't picked again until something
- * else starts it (Run, a restart from Stuck): a run that breaks doesn't loop.
+ * can't start two runs. A stopped, failed or unfinished run needs an explicit retry or a new handoff.
  */
 import { getProject, projects, type Db, type Item, type Project } from "./db";
+import { heldForRetry, unavailable } from "./claims";
 import { agentOrder } from "./order";
-import { blockersOf } from "./links";
 import { getSetting } from "./settings";
 import { listTrackers, type MeterView } from "./trackers";
-import { itemRefusal, latestRun, memberWrote, startRefusal, startRun, type From, type Run } from "./dispatch";
+import { itemRefusal, memberWrote, startRefusal, startRun, type From, type Run } from "./dispatch";
 
 export const AUTOPILOT: From = { where: "auto", label: "autopilot", by: "board" };
 
@@ -86,15 +85,10 @@ export function trackerHold(db: Db, project: string): string {
 
 /* ---------- What it would start ---------- */
 
-/** Whether the item's last run was autopilot's and broke: it waits for Kostas (Stuck shows it), not for another try. */
-const brokeOnAutopilot = (db: Db, i: Item) => {
-	const r = latestRun(db, i.id);
-	return !!r?.ended_at && !r.moved && r.started_from === AUTOPILOT.label && (r.status === "failed" || r.status === "stopped");
-};
 /** The first item of the project's Next up an agent can run, or why there's none. */
 export function autopilotPick(db: Db, project: string): { item?: Item; why: string } {
 	// Never what a member wrote or changed (dispatch.ts memberWrote): it waits for the owner.
-	const next = agentOrder(db, project).filter((i) => i.status === "todo" && i.kind !== "idea" && !blockersOf(db, i.id).length && !brokeOnAutopilot(db, i) && !memberWrote(db, i.id));
+	const next = agentOrder(db, project).filter((i) => !unavailable(db, i) && !heldForRetry(db, i.id) && !memberWrote(db, i.id));
 	let first = "";
 	for (const i of next) {
 		const why = itemRefusal(db, i);

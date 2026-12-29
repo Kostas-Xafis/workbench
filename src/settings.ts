@@ -70,7 +70,7 @@ export const OWNER_DEFAULTS = {
 	idea: "agent",
 } as const;
 const YOU: Defs = {
-	name: { about: "Your name", default: "Kostas", check: text(40, { empty: false }) },
+	name: { about: "Your name", default: "Konstantinos", check: text(40, { empty: false }) },
 	// Retired: the board's organizations (orgs.ts) took its place, and the database's next open makes a value here one
 	// of them and clears it. Still declared so an older app that saves it gets no error.
 	org: { about: "The organization this board belonged to (retired: see organizations)", default: "", check: text(60) },

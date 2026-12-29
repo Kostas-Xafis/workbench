@@ -18,6 +18,7 @@ export function fakeDurableStorage(path = ":memory:"): SqlHost {
 	return {
 		sql: {
 			exec(query: string, ...bindings: unknown[]): SqlCursor {
+				if (bindings.length > 100) throw new Error("too many SQL variables: SQLITE_ERROR");
 				if (parseParams(query).params.some((p) => p.kind === "named"))
 					throw new Error(`a Durable Object takes positional bindings only: ${query.slice(0, 80)}`);
 				for (const b of bindings)

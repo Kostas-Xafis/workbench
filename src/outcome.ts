@@ -10,6 +10,7 @@
  * - `picsOf`: the items' pictures, to show beside it.
  */
 import type { Db } from "./db";
+import { idBatches } from "./batches";
 
 /* ---------- Which note ---------- */
 
@@ -198,9 +199,8 @@ export type Pic = { id: number; caption: string; width: number; height: number }
 /** The pictures of these items, by item, oldest first, without their bytes. An item with none isn't in it. */
 export function picsOf(db: Db, ids: number[]): Map<number, Pic[]> {
 	const out = new Map<number, Pic[]>();
-	for (let n = 0; n < ids.length; n += 500) {
-		const chunk = ids.slice(n, n + 500);
-		const rows = db.query(`SELECT id, item_id, caption, width, height FROM images WHERE item_id IN (${chunk.map(() => "?").join(", ")}) ORDER BY id`).all(...chunk) as (Pic & { item_id: number })[];
+	for (const { chunk, marks } of idBatches(ids)) {
+		const rows = db.query(`SELECT id, item_id, caption, width, height FROM images WHERE item_id IN (${marks}) ORDER BY id`).all(...chunk) as (Pic & { item_id: number })[];
 		for (const { item_id, ...pic } of rows) (out.get(item_id) ?? out.set(item_id, []).get(item_id)!).push(pic);
 	}
 	return out;

@@ -5,11 +5,8 @@
  * ready item's branch in its project's repo, cheaply: one `git log --grep` on the main branch for every item ref at
  * once, one `git for-each-ref`, and a few git calls per branch that still exists. For each item it says:
  *
- * - **landed**: in the main branch, by its branch (merged) or by a commit naming the item (wb-xxxx) when the branch is
- *   gone, or still there with nothing that isn't in main already (`git cherry`). The board records "Landed: found in
- *   <main> as <sha> <subject>" on the item once (settleLanding), and it stops waiting to be merged. A branch lands
- *   whole: a commit that names one of its items lands the others finished on it by then.
- * - **gone**, and not landed: lost. The Agents place shows it apart, with Ask the agent and Drop.
+ * - landed on the default branch by ancestry or covered patches. A deleted branch needs a verified revision.
+ * - gone and delivery unconfirmed. Keep that separate from the queue of available branches to merge.
  * - still there and not merged: ready, with what it changes (commits ahead, files, lines, the last commit's subject)
  *   and whether it merges into main without conflicts (`git merge-tree`): "Land N clean" starts a merge run for those.
  *
@@ -30,14 +27,14 @@ const MAX_BRANCHES = 60;
 /** The pass that runs by itself: once a day. */
 export const NIGHT_MS = 24 * 3600e3;
 
-/** Where an item's work was found: `into` the main branch (or the integration branch the checkout is on), `by` its
- * branch being merged there, or a commit naming the item (`at`: when that commit was made, UTC; missing from an older
- * app's answer). */
+/** Verified branch or commit on the default target, with an optional UTC timestamp. */
 export type Landed = { short: string; subject: string; by: "branch" | "ref"; into: string; at?: string };
 /** What the pass found for one item's branch. The numbers are there for a branch that exists and isn't landed. */
 export type BranchFacts = {
 	ref: string;
 	branch: string;
+	tip?: string;
+	verifiedRevision?: string;
 	/** The branch here (local), only on origin (remote, as fetched), or on neither. */
 	where: "local" | "remote" | "gone";
 	landed: Landed | null;
@@ -53,7 +50,7 @@ export type BranchFacts = {
 };
 export type LandingFacts = { project: string; ok: boolean; error?: string; base: string; items: BranchFacts[] };
 /** What a pass is asked about: an item's ref (without wb-) and its branch. */
-export type Want = { ref: string; branch: string };
+export type Want = { ref: string; branch: string; revision?: string };
 
 /* ---------- On the computer ---------- */
 
@@ -87,12 +84,7 @@ async function each<T>(list: T[], n: number, f: (x: T) => Promise<void>) {
 	for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(f));
 }
 
-/**
- * The pass for one project (helper job "landing"): what became of each item's branch. Only reads the repo.
- *
- * Landed means in the main branch, or in the branch the project's checkout is on when that's an integration branch
- * (not the main one, and not a branch an item names as its own: `own`), as agents.ts branchState counts it.
- */
+/** The helper's read-only delivery check against the default branch. The current checkout is independent of it. */
 export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want[], own: string[] = []): Promise<LandingFacts> {
 	const none = { project: p.slug, base: "", items: [] as BranchFacts[] };
 	if (!p.path) return { ...none, ok: false, error: "no path" };
@@ -101,8 +93,7 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 	let env: Promise<Record<string, string>> | null = null;
 	try {
 		const base = await defaultBranch(cwd);
-		const head = await git(cwd, "branch", "--show-current").catch(() => "");
-		const into = [base, ...(head && head !== base && !own.includes(head) ? [head] : [])];
+		const into = [base];
 		const refs = [...new Set(want.map((w) => w.ref.toLowerCase()).filter((r) => /^[2-9a-hjkmnp-z]{4}$/.test(r)))];
 		// Every commit that names one of these items in its subject (where agents put it: "… (wb-xxxx)"; a body that
 		// mentions another item doesn't count), newest first: one git log for all of them, per branch it may be in.
@@ -134,7 +125,7 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 			return r.code === 0 ? true : r.code === 1 ? false : null;
 		};
 		// What a branch that exists says, once per branch (several items may name one).
-		const seen = new Map<string, Promise<{ merged: Landed | null; covered: (into: string) => Promise<boolean>; stats: () => Promise<Partial<BranchFacts>> }>>();
+		const seen = new Map<string, Promise<{ tip: string; merged: Landed | null; covered: (into: string) => Promise<boolean>; stats: () => Promise<Partial<BranchFacts>> }>>();
 		const look = (ref: string) => {
 			let hit = seen.get(ref);
 			if (!hit) {
@@ -170,36 +161,49 @@ export async function landingFacts(p: Pick<Project, "slug" | "path">, want: Want
 							clean,
 						};
 					})());
-					return { merged, covered, stats };
+					return { tip: await git(cwd, "rev-parse", ref), merged, covered, stats };
 				})();
 				seen.set(ref, hit);
 			}
 			return hit;
 		};
 		const items: BranchFacts[] = [];
-		const close: { f: BranchFacts; ref: string }[] = [];
+		const close: { f: BranchFacts; ref: string; revision: string }[] = [];
 		for (const w of want) {
 			const ref = w.ref.toLowerCase();
 			const where = !okBranch(w.branch) ? "gone" : local.has(w.branch) ? "local" : remote.has(w.branch) ? "remote" : "gone";
 			const f: BranchFacts = { ref, branch: w.branch, where, landed: null };
 			items.push(f);
-			if (where === "gone") f.landed = found.get(ref) ?? null;
-			else close.push({ f, ref: refOf(w.branch, where) });
+			close.push({ f, ref: where === "gone" ? "" : refOf(w.branch, where), revision: w.revision?.toLowerCase() ?? "" });
 		}
 		const statted = new Set<string>();
-		await each(close, 6, async ({ f, ref }) => {
+		await each(close, 6, async ({ f, ref, revision }) => {
+			// A deleted branch or a subject reference alone has no verifiable tip.
+			// A finished revision can still be checked directly against the default branch.
+			const valid = /^[0-9a-f]{7,64}$/.test(revision);
+			if (!ref) {
+				if (valid && (await run(cwd, ["merge-base", "--is-ancestor", revision, base])).code === 0) {
+					const [short, subject = ""] = (await git(cwd, "log", "-1", "--format=%h%x1f%s", revision)).split("\x1f");
+					f.landed = { short, subject, into: base, by: "ref" };
+					f.verifiedRevision = revision;
+				}
+				return;
+			}
 			const b = await look(ref);
+			f.tip = b.tip;
+			const contains = !revision || (valid && (await run(cwd, ["merge-base", "--is-ancestor", revision, b.tip])).code === 0);
+			if (contains && revision) f.verifiedRevision = revision;
 			const named = found.get(f.ref);
 			// Merged: by its branch (git says so while the branch is there, so it needs no note), shown as the commit that
 			// names the item when there is one.
-			if (b.merged) {
+			if (b.merged && contains) {
 				f.landed = named ? { ...named, by: "branch" } : b.merged;
 				return;
 			}
 			// Still here and not merged, but a commit names the item, or another one on this branch: landed when nothing on
 			// the branch is missing there.
 			const there = named ?? foundOn.get(f.branch);
-			if (there && (await b.covered(there.into))) {
+			if (contains && there && (await b.covered(there.into))) {
 				f.landed = there;
 				return;
 			}
@@ -269,7 +273,7 @@ export const landingGit = {
 	facts: async (asks: Ask[], maxAge: number, _fresh = false): Promise<FactsRead> => {
 		const facts = await Promise.all(
 			asks.map(({ project: p, want, own }) => {
-				const key = `${p.slug}:${p.path}:${want.map((w) => `${w.ref}=${w.branch}`).sort().join(",")}`;
+				const key = JSON.stringify([p.slug, p.path, want.map((w) => [w.ref, w.branch, w.revision])]);
 				const hit = memo.get(key);
 				if (hit && Date.now() - hit.at < maxAge) return hit.value;
 				const value = landingFacts(p, want, own);
@@ -297,8 +301,7 @@ const msOf = (t: string) => Date.parse(/^\d{4}-\d\d-\d\d \d/.test(t) ? `${t.repl
 /** Whether an item's work was on its branch when that landed (`at`): finished by then, or soon after. */
 export const wasOnIt = (doneAt: string | null, at: string) => !!doneAt && !!at && msOf(doneAt) <= msOf(at) + CLOSED_AFTER;
 
-/** The branches agent items name as their own: open ones, and those done in the last READY_DAYS. The branch the
- * project's checkout is on counts as an integration branch only when it isn't one of them (agents.ts branchState). */
+/** Branches on active or recently finished items. Older helpers still expect this field. */
 export function itemBranches(db: Db, project: string, now = Date.now()): Set<string> {
 	const rows = db
 		.query(
@@ -329,50 +332,31 @@ export type ItemFacts = BranchFacts & { base: string };
 
 /**
  * The pass over `items` (done agent items with a branch), for their projects among `list`: what it found per item id,
- * and "Landed: …" recorded on each one found by a commit naming it (once: an item that has the note isn't asked about
- * again). One whose branch is merged needs no note: git says so as long as the branch is there.
- *
- * A branch that's gone landed whole when a commit names one of its items: the others that were finished by then (wasOnIt)
- * landed with it, and get the note too, rather than reading as lost because the merge named only one.
+ * and a single history note for verified commits. Re-check delivery independently of earlier notes.
  */
 export async function settleLanding(db: Db, list: Project[], items: (Item & { notes: Note[] })[], maxAge = LANDING_MAX_AGE, fresh = false): Promise<{ by: Map<number, ItemFacts>; limits: string[] }> {
 	const by = new Map<number, ItemFacts>();
-	const todo = items.filter((i) => i.branch && !landedNote(i.notes));
+	const todo = items.filter((i) => i.branch);
 	const asks = list
-		.map((p) => ({ project: { slug: p.slug, path: p.path }, want: todo.filter((i) => i.project === p.slug).map((i) => ({ ref: i.ref, branch: i.branch })), own: [] as string[] }))
+		.map((p) => ({ project: { slug: p.slug, path: p.path }, want: todo.filter((i) => i.project === p.slug).map((i) => ({ ref: i.ref, branch: i.branch, revision: i.revision || undefined })), own: [] as string[] }))
 		.filter((a) => a.want.length && a.project.path);
 	for (const a of asks) a.own = [...itemBranches(db, a.project.slug)].sort();
 	if (!asks.length) return { by, limits: [] };
 	const read = await landingGit.facts(asks, maxAge, fresh);
 	const of = new Map(read.facts.filter((f) => f?.ok).map((f) => [f.project, f]));
-	const onBranch = (i: Item) => `${i.project}\n${i.branch}`;
-	// Where each branch landed, by its items: named by a commit now, or before (the note, which was written after it).
-	const landedOn = new Map<string, Landed & { at: string }>();
-	const landed = (i: Item, l: Landed & { at: string }) => {
-		if ((landedOn.get(onBranch(i))?.at ?? "") < l.at) landedOn.set(onBranch(i), l);
-	};
-	for (const i of items) {
-		const note = i.branch ? landedNote(i.notes) : undefined;
-		const [, into, short, subject] = note?.text.match(/^Landed: found in (.+?) as ([0-9a-f]+) ?(.*)/) ?? [];
-		if (note && short) landed(i, { short, subject, by: "ref", into, at: note.at });
-	}
 	for (const i of todo) {
 		const f = of.get(i.project);
 		const it = f?.items.find((x) => x.ref === i.ref.toLowerCase() && x.branch === i.branch);
-		if (!f || !it) continue;
-		by.set(i.id, { ...it, base: f.base });
-		if (it.where === "gone" && it.landed?.by === "ref" && it.landed.at) landed(i, { ...it.landed, at: it.landed.at });
-	}
-	for (const i of todo) {
-		const it = by.get(i.id);
-		if (!it) continue;
-		const whole = it.where === "gone" && !it.landed ? landedOn.get(onBranch(i)) : undefined;
-		if (whole && i.status === "done" && wasOnIt(i.done_at, whole.at)) it.landed = whole;
-		if (it.landed?.by === "ref") {
+		if (!f || !it || (i.merge_target && i.merge_target !== f.base)) continue;
+		// Treat legacy helper results without revision evidence as unknown for a missing branch.
+		const landed = it.landed?.into === f.base && (it.where !== "gone" || !!i.revision) &&
+			(!i.revision || it.verifiedRevision === i.revision.toLowerCase()) ? it.landed : null;
+		by.set(i.id, { ...it, landed, base: f.base });
+		if (landed?.by === "ref") {
 			// Read again: another pass (the page's poll, the daily one) may have just written it.
 			const now = getItem(db, i.id);
-			if (now && now.status === "done" && !landedNote(now.notes))
-				addNote(db, i.id, `${LANDED}${it.landed.into || it.base} as ${it.landed.short} ${it.landed.subject}`.trim(), "workbench");
+			if (now && now.status === "done" && now.branch === i.branch && now.revision === i.revision && now.merge_target === i.merge_target && !landedNote(now.notes))
+				addNote(db, i.id, `${LANDED}${landed.into} as ${landed.short} ${landed.subject}`.trim(), "workbench");
 		}
 	}
 	return { by, limits: read.limits };
@@ -387,7 +371,8 @@ export async function landingNightly(db: Db, last: { get(): number; set(ms: numb
 	if (now - last.get() < NIGHT_MS) return null;
 	last.set(now);
 	const from = sqlTime(now - READY_DAYS * 86400e3);
-	const ids = db.query("SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND branch != '' AND done_at >= ?").all(from) as { id: number }[];
+	const ids = db.query(`SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND branch != '' AND done_at >= ?
+		AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL))`).all(from) as { id: number }[];
 	const items = ids.map((r) => getItem(db, r.id)!).filter(Boolean);
 	const list = projects(db).filter((p) => !p.archived_at && items.some((i) => i.project === p.slug));
 	const before = items.filter((i) => landedNote(i.notes)).length;

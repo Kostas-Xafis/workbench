@@ -8,7 +8,8 @@
  * - It lets go by itself: when the item is done or dropped, and after TAKE_LAPSE_DAYS with no activity on it (no
  *   change, note or agent call since it was taken). Nothing sweeps the column: holderOf reads it that way.
  */
-import { getItem, type Db, type Item } from "./db";
+import { releaseAttempt } from "./claims";
+import { updateItem, getItem, type Db, type Item } from "./db";
 import { getPerson, OWNER_ID, UNKNOWN_PERSON } from "./people";
 import { yourName } from "./settings";
 
@@ -57,10 +58,24 @@ export function takenRefusal(db: Db, i: Item, person: string): string | undefine
  * history. Already theirs: nothing changes. `by` is the history's author.
  */
 export function takeFor(db: Db, id: number, person: string, by: string, o: { over?: boolean; quiet?: boolean } = {}) {
+	return db.transaction(() => takeLocked(db, id, person, by, o)).immediate();
+}
+
+function takeLocked(db: Db, id: number, person: string, by: string, o: { over?: boolean; quiet?: boolean }) {
 	const i = getItem(db, id);
 	if (!i) throw new Error(`no item #${id}`);
 	if (i.status === "done" || i.status === "dropped") throw new Error(`wb-${i.ref} is ${i.status}`);
 	const h = holderOf(db, i);
+	if (o.over && db.query("SELECT 1 FROM runs WHERE item_id = ? AND ended_at IS NULL").get(id))
+		throw new Error("Stop the run and wait for confirmation before taking over.");
+	const attempt = db.query("SELECT person FROM work_attempts WHERE item_id = ? AND ended_at IS NULL").get(id) as {person: string} | null;
+	if (attempt && o.over) {
+		if (person !== OWNER_ID && person !== attempt.person) throw new Error("Only the owner can release another person's agent.");
+		releaseAttempt(db, id);
+		updateItem(db, id, { status: i.waiting_on ? "waiting" : "todo", session: "" }, by);
+		db.query("UPDATE items SET session_provider = '', session_device = '', alive_at = NULL WHERE id = ?").run(id);
+		addNote(db, id, "The previous assignment was released for handoff.", by);
+	} else if (attempt && attempt.person !== person) throw new Error("An agent holds this task. Request a handoff first.");
 	if (h?.person === person) return getItem(db, id)!;
 	if (h && !o.over) throw new Error(`${h.name} has wb-${i.ref} already: take it over to make it yours`);
 	db.query("UPDATE items SET taken_by = ?, taken_at = datetime('now') WHERE id = ?").run(person, id);

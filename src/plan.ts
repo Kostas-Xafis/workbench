@@ -9,11 +9,11 @@
  * checks, ui/dispatch.js sendWhy), so the cloud board and a phone say the same as everywhere else.
  */
 import { listItems, projects, type Db, type Item } from "./db";
-import { blockersOf } from "./links";
+import { memberWrote } from "./dispatch";
+import { heldForRetry, unavailable } from "./claims";
 
 export type NextUp = { id: number; ref: string; project: string; title: string; kind: Item["kind"]; owner: Item["owner"]; status: Item["status"]; priority: number };
 
-const OPEN = ["todo", "doing", "waiting"];
 
 /** A project's autopilot, if the board has one: any truthy `autopilot` field (a column, or a setting carried on it). */
 const autopilot = (p: unknown) => !!(p as Record<string, unknown>).autopilot;
@@ -27,7 +27,7 @@ export function nextUp(db: Db, { project = "" }: { project?: string } = {}): Nex
 	const first = new Map<string, Item>();
 	for (const i of listItems(db, { ...(project ? { project } : {}), owner: "agent", status: ["todo"] })) {
 		if (!order.has(i.project) || first.has(i.project) || i.kind === "idea" || busy.has(i.id)) continue;
-		if (blockersOf(db, i.id).some((b) => OPEN.includes(b.status))) continue;
+		if (unavailable(db, i) || heldForRetry(db, i.id) || memberWrote(db, i.id)) continue;
 		first.set(i.project, i);
 	}
 	return [...first.values()]

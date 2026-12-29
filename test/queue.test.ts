@@ -10,7 +10,7 @@ import { freshDb } from "./helpers";
 type Db = ReturnType<typeof freshDb>;
 const BRIEF = "What this is about, in a sentence or two, so it makes sense by itself.";
 const ask = (db: Db, title: string, more: Record<string, unknown> = {}) =>
-	addItem(db, { title, project: "demo", kind: "decision", owner: "kostas", body: BRIEF, ...more }, "agent");
+	addItem(db, { title, project: "demo", kind: "decision", approval: "routine", owner: "kostas", body: BRIEF, ...more }, "agent");
 // Items made in one test share a second: give them distinct ages, oldest first.
 const age = (db: Db, id: number, days: number) =>
 	db.query("UPDATE items SET created_at = ? WHERE id = ?").run(sqlTime(new Date(Date.now() - days * 86400e3)), id);
@@ -18,7 +18,7 @@ const titles = (db: Db, project = "") => buildQueue(db, { project }).items.map((
 const notes = (db: Db, id: number) => getItem(db, id)!.notes.map((n) => n.text);
 
 describe("the order", () => {
-	test("P1, then what unblocks most, then the active goal, then deadlines soon, then the oldest", () => {
+	test("what unblocks most, priority, deadlines soon, active goal, then the oldest", () => {
 		const db = freshDb();
 		const old = ask(db, "Name the release");
 		age(db, old, 9);
@@ -35,10 +35,10 @@ describe("the order", () => {
 		const p3 = ask(db, "Some day", { priority: 3 });
 		age(db, p3, 20);
 		expect(titles(db)).toEqual([
-			"Launch blocker",
 			"Holds up two tasks",
-			"Serves the goal",
+			"Launch blocker",
 			"Goes ahead tomorrow",
+			"Serves the goal",
 			"Name the release",
 			"Word the welcome screen",
 			"Choose the icon set",

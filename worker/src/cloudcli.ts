@@ -54,6 +54,8 @@ export async function runCloudCli(db: Db, req: Request, origin: string, device =
 		// The agent's own name for a job, from the owner's computer only: a member's job is theirs (routes.ts /api/jobs).
 		jobBy: said === "agent" && (!who || who.owner) && typeof body.jobBy === "string" ? body.jobBy : undefined,
 		session: typeof body.session === "string" && body.session ? body.session : undefined,
+		provider: typeof body.provider === "string" ? body.provider : undefined,
+		run: Number.isSafeInteger(body.run) ? body.run : undefined,
 		tty: !!body.tty,
 		base: origin,
 		device,

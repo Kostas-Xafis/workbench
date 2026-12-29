@@ -370,7 +370,7 @@ const pretty = (t) => t.replace(/session: [^·]*?→ (local_\\S+|—)/g, (_, s) 
 const isPlain = (t) => t !== "created" && !/^(\\w+: .* → .*|body edited|options: .*)( · .*)?$/.test(t);
 const refBtn = (ref) => \`<button class="ref" data-ref="\${ref}" title="Open on the board">wb-\${ref}</button>\`;
 // The owner "kostas" by the name the board had when the page was made.
-const NAME = D.name || "Kostas";
+const NAME = D.name || "Konstantinos";
 const who = (a) => a ? \`<span class="who \${a === "kostas" ? "kostas" : ""}">\${esc(a === "kostas" ? NAME : a)}</span>\` : "";
 
 function itemRow(it) {

@@ -31,7 +31,7 @@ describe("todayData", () => {
 		const a = addItem(db, { project: "demo", title: "Fix the thing", kind: "task", owner: "agent" }, "agent");
 		updateItem(db, a, { status: "done" }, "agent");
 		addNote(db, a, "deadbee on main: fixed\nlong story", "agent");
-		const mine = addItem(db, { project: "demo", title: "Answered", kind: "decision", owner: "kostas" });
+		const mine = addItem(db, { project: "demo", title: "Reviewed", kind: "review", owner: "kostas" });
 		updateItem(db, mine, { status: "done" }, "web");
 		const old = addItem(db, { project: "demo", title: "Old work", kind: "task", owner: "agent" });
 		updateItem(db, old, { status: "done" });

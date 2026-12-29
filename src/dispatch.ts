@@ -14,11 +14,12 @@
  * there is none (the computer restarted, or it was killed). So a restart never leaves a run "running" for ever.
  */
 import { takeFor, takenRefusal } from "./take";
+import { bindRun, reserveRun, unavailable } from "./claims";
 import { agentLimitsOf, getPerson, OWNER_ID } from "./people";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { addNote, getItem, getProject, updateItem, type Db, type Item } from "./db";
 import { toBoard, toLocal } from "./folders";
@@ -47,6 +48,11 @@ export type Run = {
 	ended_at: string | null;
 	status: RunStatus;
 	exit_code: number | null;
+	/** Execution identity is fixed for the lifetime of the session. Empty on older boards. */
+	provider: "claude" | "dsh" | "";
+	computer: string;
+	/** The process exited successfully but left work without a result or a blocker. */
+	incomplete: number;
 	/** The Claude Code session, to continue it with `claude --resume`; '' until known. */
 	session: string;
 	/** The folder it really ran in: the project's, or the git worktree Claude Code made for it (-w), from its first
@@ -138,6 +144,9 @@ export function createRunTables(db: Db) {
 	if (!cols.includes("live")) db.run("ALTER TABLE runs ADD COLUMN live TEXT NOT NULL DEFAULT ''");
 	// Whose run it is (people.ts id): what it counts against (personLimits), and on the cloud board whose computer runs it.
 	if (!cols.includes("person")) db.run("ALTER TABLE runs ADD COLUMN person TEXT NOT NULL DEFAULT 'kostas'");
+	if (!cols.includes("provider")) db.run("ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT ''");
+	if (!cols.includes("computer")) db.run("ALTER TABLE runs ADD COLUMN computer TEXT NOT NULL DEFAULT ''");
+	if (!cols.includes("incomplete")) db.run("ALTER TABLE runs ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0");
 	db.run("CREATE INDEX IF NOT EXISTS runs_item ON runs(item_id, id)");
 	db.run("CREATE INDEX IF NOT EXISTS runs_started ON runs(started_at)");
 	db.run("CREATE INDEX IF NOT EXISTS runs_session ON runs(session)");
@@ -231,8 +240,7 @@ export type Limits = {
 	/** The command that continues a session: Settings' own, or the one made from `command` (resumeCommand). */
 	continueCommand: string;
 };
-export const limits = (db: Db): Limits => {
-	const kind = getSetting<"claude" | "dsh">(db, "agents.kind");
+export const limits = (db: Db, kind = getSetting<"claude" | "dsh">(db, "agents.kind")): Limits => {
 	const command = getSetting<string>(db, kind === "dsh" ? "agents.dsh-command" : "agents.command");
 	return {
 		on: getSetting<boolean>(db, "agents.on"),
@@ -485,10 +493,10 @@ export const choiceLabel = (c: Choices) =>
 
 /** What a run on item `i` starts with: `once` (wb run --model …, for that run), else the item's own choice (NULL is
  * none), else Settings → Agents ('' is none there: the command says). Only what changes the command is in it. */
-export function runChoices(db: Db, i: Pick<Item, "agent_model" | "agent_effort" | "agent_mode">, once: Choices = {}): Choices {
+export function runChoices(db: Db, i: Pick<Item, "agent_model" | "agent_effort" | "agent_mode">, once: Choices = {}, kind = limits(db).kind): Choices {
 	// DeepSeek Harness chooses its model and effort in its own settings, and its permissions from its own command:
 	// the board's model, effort and mode are Claude Code's flags, so they don't go into a DSH run.
-	if (limits(db).kind === "dsh") return {};
+	if (kind === "dsh") return {};
 	const own = { model: i.agent_model, effort: i.agent_effort, mode: i.agent_mode };
 	const out: Choices = {};
 	for (const k of CHOICE_KEYS) {
@@ -605,14 +613,14 @@ export function setItemChoice(db: Db, id: number, patch: Record<string, unknown>
 export function runLine(r: Run): string {
 	const end = r.ended_at ? fromSql(r.ended_at).getTime() : Date.now();
 	return [
-		`#${r.id} ${r.status}`,
+		`#${r.id} ${r.status === "stopped" && !r.ended_at ? "stop requested" : r.incomplete ? "unfinished" : r.status}`,
 		r.continues && `continues #${r.continues}`,
 		r.kind === "land" && "merging the branch",
 		r.kind === "explain" && "explaining it",
 		`started ${r.started_at.slice(0, 16)} UTC from ${r.started_from}`,
 		`${r.ended_at ? "" : "for "}${minutes(end - fromSql(r.started_at).getTime())}`,
 		r.uses,
-		r.moved && "moved to Claude Desktop",
+		r.moved && r.ended_at && "moved to Claude Desktop",
 		r.cost != null && apiValue(r.cost),
 		r.error,
 		r.refused && `refused ${r.refused}`,
@@ -645,10 +653,12 @@ export function runsText(list: Pick<Run, keyof Run>[]): string {
 const ASK_KINDS = ["decision", "review", "notice"];
 /** Whether a project's folder is there to run an agent in. The cloud board asks its computers instead (worker/src/helper.ts). */
 export const places = {
+	computer: () => hostname(),
 	has: (path: string) => existsSync(toLocal(path)),
 	/** Why the computer that would run a continuation of `session` (in `folder`) can't, or ''. On this computer it's
 	 * this code, so ''; the cloud board asks which helper would run it, and refuses one too old (worker/src/helper.ts). */
-	continueWhy: (_session: string, _folder: string): string => "",
+	continueWhy: (_session: string, _folder: string, computer = "", _run = 0): string =>
+		computer && computer !== hostname() ? `Continue this session on ${computer}, where it started.` : "",
 	/** What the computer that runs in `folder` can do with a run while it goes (LiveOpts): here, permission prompts
 	 * to the board, and messages on stdin except on Windows (no named pipes there). The cloud board asks its helpers. */
 	live: (_folder: string): LiveOpts => ({ ask: true, tell: !WINDOWS }),
@@ -683,6 +693,7 @@ export function itemRefusal(db: Db, i: Item, answering = false, taking = false, 
 	if (answering) {
 		if (i.owner !== "kostas" || !ASK_KINDS.includes(i.kind)) return `wb-${i.ref} isn't a decision, review or notice waiting on ${name}`;
 	} else if (taking && takes(i)) {
+		if (blockersOf(db, i.id).length) return `wb-${i.ref} is waiting on another item`;
 		// Yours in any open state, or an agent's idea not yet begun: it starts as a to-do either way.
 		if (i.owner === "agent" && i.status !== "todo") return `wb-${i.ref} is ${i.status} already`;
 	} else {
@@ -698,9 +709,14 @@ export function itemRefusal(db: Db, i: Item, answering = false, taking = false, 
 		if ((i.status === "doing" || i.status === "waiting") && !restartable(db, i))
 			return i.status === "doing" ? `wb-${i.ref} is being worked on already (doing)` : `wb-${i.ref} waits on something (waiting)`;
 	}
-	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
-	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
+	const busy = db.query("SELECT id, status FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number; status: string } | null;
+	if (busy?.status === "stopped") return `Waiting for confirmation that run #${busy.id} has stopped.`;
 	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id})`;
+	if (!answering && !taking && i.status === "todo") {
+		const no = unavailable(db, i, person);
+		if (no) return no;
+	}
+	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
 }
 
 /** Why this item can't be explained now, or undefined: any open item can, whoever has it and however far along it
@@ -813,9 +829,9 @@ export function runPrompt(db: Db, i: Pick<Item, "ref" | "title"> & { id?: number
 		? `\nYou work in a git worktree of your own, on a new branch: commit your work there, and name the branch in finish_item. Merge it only if this project's rules say you do.`
 		: "";
 	return `Work on wb-${i.ref} (${i.title}) from the workbench. ${name} sent it to you from the board; nobody watches this session, so don't ask questions here.
-1. Read it with the wb MCP server's get_item: its body, answer and notes are the brief. Then start_item it.
+1. Read it with the wb MCP server's get_item: its body, answer and notes are the brief. Then call start_item. Read the returned handoff brief and pass the attempt on writes.
 2. Do it, by this project's own rules (its CLAUDE.md or AGENTS.md).
-3. Done: finish_item with a note on what changed and where (commit, branch), merged or not: finished work on an unmerged branch is done, and the board shows it as waiting to be merged. Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
+3. Done: finish_item with a note on what changed, verification, any remaining risks, branch, revision and merge_target where known, merged or not: finished work on an unmerged branch is done, and the board shows it as waiting to be merged. Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
 Without the MCP server, the wb command does the same: wb show, wb start, wb done, wb wait.${whose}`;
 }
 /** What an explaining agent is told (Explain this): read the item and what it names, change nothing, and reply
@@ -902,7 +918,7 @@ export async function startRun(
 	db: Db,
 	itemId: number,
 	from: From,
-	how: { answer?: string | string[]; object?: string; choices?: Choices; take?: boolean; explain?: boolean } = {},
+	how: { request?: number; answer?: string | string[]; shortcut?: boolean; object?: string; choices?: Choices; take?: boolean; explain?: boolean } = {},
 ): Promise<Run> {
 	let i = getItem(db, itemId);
 	if (!i) throw new Error(`no item #${itemId}`);
@@ -927,30 +943,56 @@ export async function startRun(
 	if (now) throw new Error(now);
 	const base = limits(db).command;
 	// Before the ask is answered: a command that can't take the choices refuses the run, and answers nothing.
-	const command = commandWith(base, runChoices(db, i, once));
-	if (taking) {
-		takeItem(db, i, from.by ?? "kostas");
-		i = getItem(db, itemId)!;
+	let request = how.request;
+	const answeringLinked = how.answer !== undefined && i.blocks.length > 0;
+	if (answeringLinked) {
+		// Never send work to another project on the strength of a link. Other newly ready items
+		// use their own project's normal queue. Do not consume a decision while still blocked.
+		const candidate = i.blocks.filter(b => b.project === i!.project && b.owner === "agent")
+			.map(b => getItem(db, b.id)!).find(t => t.waiting_on === 1 && t.kind !== "idea" && !t.needs_review && !takenRefusal(db, t, starter));
+		if (!candidate) throw new Error("No linked task here can run yet. Untick send and save the answer.");
+		commandWith(base, runChoices(db, candidate, once));
+		const saved = db.transaction(() => {
+			const question = getItem(db, itemId)!;
+			if (question.version !== i!.version || !question.blocks.some(b => b.id === candidate.id))
+				throw new Error("This decision changed. Read it again.");
+			resolveAsk(db, itemId, { answer: how.answer!, shortcut: how.shortcut }, from.by ?? OWNER_ID);
+			const task = getItem(db, candidate.id)!;
+			const ready = db.query("SELECT id FROM resume_requests WHERE item_id = ? AND state = 'pending'").get(task.id) as { id: number } | null;
+			const refusal = itemRefusal(db, task, false, false, starter);
+			if (!ready || refusal) throw new Error(refusal || "The linked task still has blockers. Save the answer without sending.");
+			return { task, request: ready.id };
+		}).immediate();
+		i = saved.task;
+		request = saved.request;
 	}
-	if (how.answer !== undefined) i = resolveAsk(db, itemId, { answer: how.answer }, from.by ?? "kostas")!;
+	const command = commandWith(base, runChoices(db, i, once));
+	if (how.answer !== undefined && !answeringLinked) i = resolveAsk(db, itemId, { answer: how.answer, shortcut: how.shortcut }, from.by ?? OWNER_ID)!;
 	else if (how.object !== undefined) {
 		if (i.kind === "decision") throw new Error("answer a decision instead");
 		i = resolveAsk(db, itemId, { object: how.object }, from.by ?? "kostas")!;
 	}
-	// Starting it takes it for whoever started it (take.ts); autopilot takes nothing.
-	if (from.where !== "auto") i = takeFor(db, i.id, starter, from.by ?? "kostas", { quiet: true });
 	const folder = folderOf(db, i.project);
 	const session = crypto.randomUUID();
 	// A restart: the last run on it broke (itemRefusal let it through for that), and this one starts a fresh session.
 	const last = latestRun(db, i.id);
 	const again = last?.ended_at && !last.moved && (last.status === "failed" || last.status === "stopped") ? last : undefined;
 	const id = await launchNew(db, i, from, {
+		take: taking,
+		request,
 		// The session is known now only when the command passes it on; else it comes from the output, if at all.
 		session: command.includes("WB_SESSION") ? session : "",
 		command,
 		cwd: folder,
 		...madeOf(base, command, runChoices(db, i, once)),
 		vars: { WB_PROMPT: runPrompt(db, i, command), WB_SESSION: session },
+	}).catch((error) => {
+		if (!answering) throw error;
+		const message = error instanceof LaunchUnconfirmed
+			? `Answer saved. Waiting for the computer to confirm the launch on wb-${i!.ref}. ${error.message}`
+			: `Answer saved. Couldn’t start the agent on wb-${i!.ref}. Open the task and retry Run. ${error.message}`;
+		addNote(db, itemId, message, "workbench");
+		throw new Error(message);
 	});
 	const uses = chosen(base, command);
 	// Autopilot (autopilot.ts) says so up front: "Agent started by autopilot (run #n)".
@@ -1011,13 +1053,16 @@ function liveFor(db: Db, command: string, folder: string): LiveOpts {
 	return checkLive({ ask: getSetting<boolean>(db, "agents.ask") && !!can.ask && !!fits.ask, tell: getSetting<boolean>(db, "agents.tell") && !!can.tell && !!fits.tell });
 }
 
+/** A helper took the launch request but hasn't confirmed its outcome. Keep its slot until reconciliation. */
+export class LaunchUnconfirmed extends Error {}
+
 /** Inserts a run and starts its process (launcher), or marks it failed and throws. Returns its id. Nothing awaited
  * before the insert, so the checks the caller just made still hold. */
 async function launchNew(
 	db: Db,
 	i: Item,
 	from: From,
-	o: { session: string; command: string; cwd: string; vars: Record<string, string>; continues?: number; folder?: string; base?: string; choices?: Choices; resume?: string; kind?: RunKind },
+	o: { session: string; command: string; cwd: string; vars: Record<string, string>; continues?: number; folder?: string; base?: string; choices?: Choices; resume?: string; kind?: RunKind; provider?: Limits["kind"]; request?: number; take?: boolean },
 ): Promise<number> {
 	const uses = commandChoices(o.command);
 	// What the board can do with it while it runs (Settings → Agents, what the computer can, what the command takes):
@@ -1026,11 +1071,25 @@ async function launchNew(
 	const live = from.person && from.person !== OWNER_ID ? checkLive({ ask: false, tell: false }) : liveFor(db, o.command, o.folder || o.cwd);
 	const command = withLive(o.command, live) ?? o.command;
 	const base = o.base ?? (command !== o.command ? o.command : undefined);
-	const { id } = db
-		.query("INSERT INTO runs (item_id, project, session, started_by, started_from, command, cwd, continues, kind, choices, live, person) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
-		.get(i.id, i.project, o.session, from.by ?? (from.where === "auto" ? "board" : "kostas"), from.label, command, o.cwd, o.continues ?? null, o.kind ?? "run", hasChoices(uses) ? JSON.stringify(uses) : "", liveText(live), from.person ?? OWNER_ID) as { id: number };
-	const tag = tagOf(db, id);
-	db.query("UPDATE runs SET tag = ? WHERE id = ?").run(tag, id);
+	const { id, tag, held } = db.transaction(() => {
+		// CLI and server processes share SQLite. Keep the final slot check, handoff and reservation indivisible.
+		const no = countRefusal(db, from);
+		if (no) throw new Error(no.why);
+		const current = getItem(db, i.id);
+		if (!current || current.version !== i.version || current.project !== i.project || current.status !== i.status || current.owner !== i.owner || current.kind !== i.kind)
+			throw new Error("The item changed before launch. Open it again.");
+		if (from.where === "auto" && memberWrote(db, i.id)) throw new Error("The item changed and needs approval.");
+		if (o.take) takeItem(db, i, from.by ?? OWNER_ID);
+		const held = o.take !== undefined && from.where !== "auto" ? takeFor(db, i.id, from.person ?? OWNER_ID, from.by ?? OWNER_ID, { quiet: true }) : undefined;
+		reserveRun(db, i.id, o.kind ?? "run", o.continues, o.request);
+		const { id } = db
+			.query("INSERT INTO runs (item_id, project, session, started_by, started_from, command, cwd, continues, kind, choices, live, person, provider, computer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+			.get(i.id, i.project, o.session, from.by ?? (from.where === "auto" ? "board" : OWNER_ID), from.label, command, o.cwd, o.continues ?? null, o.kind ?? "run", hasChoices(uses) ? JSON.stringify(uses) : "", liveText(live), from.person ?? OWNER_ID, o.provider ?? limits(db).kind, places.computer()) as { id: number };
+		bindRun(db, i.id, id, o.kind ?? "run");
+		const tag = tagOf(db, id);
+		db.query("UPDATE runs SET tag = ? WHERE id = ?").run(tag, id);
+		return { id, tag, held };
+	}).immediate();
 	const spec: Launch = {
 		id,
 		tag,
@@ -1050,10 +1109,33 @@ async function launchNew(
 	try {
 		const { pid, unit, cwd } = await launcher.launch(spec, (e) => {
 			db.query("UPDATE runs SET error = ? WHERE id = ?").run(`couldn't start: ${e}`, id);
+		}, () => {
+			const current = getRun(db, id);
+			return !current || current.tag !== tag || !!current.ended_at || current.status === "stopped";
 		});
-		db.query("UPDATE runs SET pid = ?, unit = ?, cwd = CASE WHEN ? != '' THEN ? ELSE cwd END WHERE id = ?").run(pid, unit, cwd ?? "", cwd ?? "", id);
+		db.query("UPDATE runs SET pid = ?, unit = ?, cwd = CASE WHEN ? != '' AND cwd = ? THEN ? ELSE cwd END WHERE id = ? AND tag = ?").run(pid, unit, cwd ?? "", o.cwd, cwd ?? "", id, tag);
+		if (cwd && cwd !== o.cwd) db.query("UPDATE work_attempts SET folder = ? WHERE run_id = ? AND item_id = ?").run(cwd, id, i.id);
+		// A stop during asynchronous launch must not leave the new local process unattended.
+		if (launcher.launch === launchRun && getRun(db, id)?.status === "stopped") await stopRun(db, id);
 	} catch (e) {
-		db.query("UPDATE runs SET status = 'failed', ended_at = datetime('now'), error = ? WHERE id = ?").run(`couldn't start: ${(e as Error).message}`, id);
+		if (e instanceof LaunchUnconfirmed) {
+			db.query("UPDATE runs SET status = 'stopped', error = ? WHERE id = ? AND tag = ? AND ended_at IS NULL").run(e.message, id, tag);
+			throw e;
+		}
+		db.transaction(() => {
+			const changed = db.query("UPDATE runs SET status = CASE WHEN status = 'stopped' THEN status ELSE 'failed' END, ended_at = datetime('now'), error = ? WHERE id = ? AND tag = ? AND ended_at IS NULL")
+				.run(`couldn't start: ${(e as Error).message}`, id, tag).changes;
+			if (!changed) return;
+			db.query("UPDATE work_attempts SET ended_at = datetime('now') WHERE run_id = ? AND item_id = ? AND ended_at IS NULL").run(id, i.id);
+			if (!held) return;
+			// Don't undo a concurrent reassignment, decision or edit while the computer was answering.
+			const restored = db.query(`UPDATE items SET owner = ?, kind = ?, status = ?, decide_by = ?, deferred_until = ?, taken_by = ?, taken_at = ?, version = version + 1
+				WHERE id = ? AND version = ? AND owner = ? AND kind = ? AND status = ? AND taken_by = ? AND taken_at IS ?
+				AND (SELECT MAX(id) FROM notes WHERE item_id = items.id) IS ?`)
+				.run(i.owner, i.kind, i.status, i.decide_by, i.deferred_until ?? null, i.taken_by ?? "", i.taken_at ?? null,
+					i.id, held.version!, held.owner, held.kind, held.status, held.taken_by ?? "", held.taken_at ?? null, held.notes.at(-1)?.id ?? null).changes;
+			if (restored && o.take) addNote(db, i.id, `Run #${id} could not start. The handoff was reversed.`, "workbench");
+		}).immediate();
 		throw new Error(`the agent couldn't start: ${(e as Error).message}`);
 	}
 	return id;
@@ -1170,13 +1252,14 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 	if (why) throw new Error(why);
 	const i = getItem(db, r.item_id)!;
 	const folder = folderOf(db, i.project);
-	const l = limits(db);
+	const l = limits(db, providerOf(r));
 	if (!l.continueCommand) throw new Error("set the continue command in Settings → Agents");
-	const choices = runChoices(db, i);
+	const choices = runChoices(db, i, {}, l.kind);
 	const command = commandWith(l.continueCommand, choices);
 	const derived = !getSetting<string>(db, l.kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command");
 	const id = await launchNew(db, i, from, {
 		session: r.session,
+		provider: l.kind,
 		command,
 		cwd: r.cwd || folder,
 		folder,
@@ -1200,19 +1283,24 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 	return getRun(db, id)!;
 }
 
+/** Older sessions predate provider metadata. Their session formats are disjoint. */
+const providerOf = (r: Run): Limits["kind"] => r.provider || (DSH_SESSION.test(r.session) ? "dsh" : "claude");
+
 /** Why run `r`'s session can't be continued now, or undefined. */
 export function continueRefusal(db: Db, r: Run): string | undefined {
 	if (!isSession(r.session)) return `run #${r.id} has no agent session to continue`;
+	if (r.provider && (r.provider === "dsh") !== DSH_SESSION.test(r.session)) return "This session does not match the recorded agent. Start a fresh run.";
 	const same = db.query("SELECT id FROM runs WHERE session = ? AND ended_at IS NULL ORDER BY id LIMIT 1").get(r.session) as { id: number } | null;
 	if (same) return `that session is still running (run #${same.id}): send the message once it ends, or stop it`;
 	const i = getItem(db, r.item_id);
 	if (!i) return `run #${r.id}'s item is gone`;
+	if (i.project !== r.project) return "The item changed projects. Start a fresh run in its new project.";
 	if (!folderOf(db, i.project)) return `the project ${i.project} has no folder on this computer (Settings → Projects)`;
 	const busy = db.query("SELECT id FROM runs WHERE item_id = ? AND ended_at IS NULL").get(i.id) as { id: number } | null;
 	if (busy) return `an agent is on wb-${i.ref} already (run #${busy.id})`;
-	if (!continueCommand(db))
+	if (!limits(db, providerOf(r)).continueCommand)
 		return "The board can't make a continue command from the command in Settings → Agents (it has more than one plain command in it): set the continue command there (agents.continue-command).";
-	return places.continueWhy(r.session, folderOf(db, i.project)) || undefined;
+	return places.continueWhy(r.session, folderOf(db, i.project), r.computer, r.id) || undefined;
 }
 
 /** The first version of the app whose computer helper can continue a session (resume, folder, base, the run's cwd). */
@@ -1259,17 +1347,17 @@ export type Launched = { pid: number; unit: string; cwd?: string };
 /**
  * Where a run's process starts. A fresh run: its folder. A continuation: where Claude Code keeps that session, which is
  * the folder it ran in (it finds a session by its folder): from the session's transcript when it's on this computer,
- * else the folder the run recorded, else the project's (its worktree was removed; Claude Code may not find it there,
- * and then the run fails saying so). '' when none is here.
+ * else the folder the run recorded. A missing worktree cannot silently redirect a continuation to another checkout.
  */
 export function launchCwd(l: Pick<Launch, "cwd" | "folder" | "resume">): string {
 	if (l.resume) {
 		const there = sessionCwd(l.resume);
-		if (there && existsSync(there)) return there;
+		if (there && existsSync(there) && (!l.cwd || l.cwd === l.folder || toLocal(l.cwd) === there)) return there;
 	}
 	// The board names folders as its own; this computer may keep the project elsewhere (folders.ts).
 	const cwd = toLocal(l.cwd);
 	if (cwd && existsSync(cwd)) return cwd;
+	if (l.resume && l.cwd) return "";
 	const folder = toLocal(l.folder ?? "");
 	if (folder && existsSync(folder)) return folder;
 	return "";
@@ -1309,17 +1397,16 @@ export function sessionCwd(session: string): string {
 }
 
 /** Starts a run's process on this computer, in its own session (and systemd scope), its output to its log file. */
-export async function launchRun(l: Launch, onError: (message: string) => void = () => {}): Promise<Launched> {
+export async function launchRun(l: Launch, onError: (message: string) => void = () => {}, cancelled = () => false): Promise<Launched> {
 	const run = { id: l.id, tag: l.tag };
 	const cwd = launchCwd(l);
 	if (!cwd) throw new Error(`there's no folder ${l.cwd || l.folder} here`);
 	mkdirSync(runDir(), { recursive: true, mode: 0o700 });
-	rmSync(exitPath(run), { force: true });
-	const fd = openSync(logPath(run), "w", 0o600);
 	// The exit code goes to a file, so whoever looks later knows how it ended. $0 is the tag, so the process can be
 	// told from another one that got the same pid.
 	const tell = !!l.live?.tell && !WINDOWS;
-	const argv = ["bash", "-c", tell ? feedScript(l.command) : `${l.command}\nprintf '%s' "$?" > "$WB_RUN_EXIT"`, l.tag];
+	const script = tell ? feedScript(l.command) : `${l.command}\nprintf '%s' "$?" > "$WB_RUN_EXIT"`;
+	const argv = ["bash", "-c", `printf '%s' "$$" > "$WB_RUN_EXIT.pid"\n${script}`, l.tag];
 	const scoped = await canScope();
 	// --collect: a run that failed or was stopped leaves no scope behind (failed units otherwise stay loaded).
 	const full = scoped ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${l.tag}`, ...argv] : argv;
@@ -1331,16 +1418,32 @@ export async function launchRun(l: Launch, onError: (message: string) => void = 
 	for (const [k, v] of Object.entries(l.vars)) if (RUN_VARS.includes(k) && typeof v === "string") env[k] = v;
 	env.WB_RUN_EXIT = exitPath(run);
 	if (tell) {
-		for (const p of [inPath(run), closedPath(run), `${inPath(run)}.pid`]) rmSync(p, { force: true });
 		env.WB_RUN_IN = inPath(run);
 		// With --input-format stream-json, Claude Code reads its prompt from stdin, not from its arguments.
 		env.WB_RUN_FIRST = userLine(String(l.vars.WB_PROMPT ?? ""));
 	}
-	const child = spawn(full[0], full.slice(1), { cwd, env, detached: true, windowsHide: true, stdio: ["ignore", fd, fd] });
-	closeSync(fd);
+	if (cancelled()) throw new Error("Stop was requested before launch.");
+	const fd = openSync(logPath(run), "wx", 0o600);
+	const child = (() => {
+		try {
+			return spawn(full[0], full.slice(1), { cwd, env, detached: true, windowsHide: true, stdio: ["ignore", fd, fd] });
+		} finally {
+			closeSync(fd);
+		}
+	})();
 	child.on("error", (e) => onError(e.message));
 	child.unref();
-	return { pid: child.pid ?? 0, unit: scoped ? l.tag : "", cwd: toBoard(cwd) };
+	if (!child.pid) throw new Error("The agent process could not start.");
+	return { pid: child.pid, unit: scoped ? l.tag : "", cwd: toBoard(cwd) };
+}
+
+/** Recover a lost launch reply. Only trust a pid while it still belongs to this attempt. */
+export function recoveredPid(r: Pick<Run, "tag">) {
+	try {
+		const pid = Number(readFileSync(`${exitPath(r)}.pid`, "utf8"));
+		if (Number.isSafeInteger(pid) && pid > 1 && alive({ tag: r.tag, pid })) return pid;
+	} catch {}
+	return 0;
 }
 
 /* Messages to a run while it goes (tell): its stdin is a named pipe next to its log, `<tag>.in`. A small feeder in the
@@ -1818,17 +1921,27 @@ export function forgetLog(r: Pick<Run, "id" | "tag">) {
 	live.delete(r.id);
 	rmSync(logPath(r), { force: true });
 	rmSync(exitPath(r), { force: true });
+	rmSync(`${exitPath(r)}.pid`, { force: true });
 	for (const p of [inPath(r), closedPath(r), `${inPath(r)}.pid`]) rmSync(p, { force: true });
 }
 
 /** Writes how a run ended (`l`: its whole log as read) and the line in its item's history. The cloud board calls
  * this with what its computer helper read. */
 export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, code: number | null, l: ReadLog) {
+	// A second claimant must see the final item state and attempt release together.
+	if (!db.transaction(() => recordEnd(db, r, code, l)).immediate()) return;
+	// Deliver only after committing. Continuing can launch another process.
+	void deliverQueued(db, r.id).catch((e) => console.error(`agents: run #${r.id}'s queued message: ${(e as Error).message}`));
+}
+
+function recordEnd(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, code: number | null, l: ReadLog) {
 	const was = getRun(db, r.id);
-	if (was?.ended_at) return;
+	if (!was || was.item_id !== r.item_id || was.ended_at) return;
 	// Moved to Claude Desktop: stopped here, and it carries on there.
 	const moved = !!was?.moved;
-	const status: RunStatus = r.status === "stopped" ? "stopped" : code === 0 && !l.isError ? "done" : "failed";
+	const status: RunStatus = was?.status === "stopped" || r.status === "stopped" ? "stopped" : code === 0 && !l.isError ? "done" : "failed";
+	const item = status === "done" && was?.kind === "run" && !moved ? getItem(db, r.item_id) : undefined;
+	const incomplete = item && (item.status === "todo" || item.status === "doing" || (item.status === "waiting" && !item.waits_on.length)) ? 1 : 0;
 	// What the agent itself reported, when it ended with an error and said why ("Failed to authenticate: …"): that's
 	// what the card and the history show, not the output's last line, which only says that it ended with one.
 	const said = l.isError ? oneLine(l.result, 300) : "";
@@ -1839,10 +1952,12 @@ export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error
 				: l.isError ? said || "The agent ended with an error." : "";
 	save(db, r, l, true);
 	const changed = db
-		.query("UPDATE runs SET status = ?, exit_code = ?, ended_at = datetime('now'), result = ?, error = ? WHERE id = ? AND ended_at IS NULL")
-		.run(status, code, l.result.slice(0, 4000), error, r.id).changes;
+		.query("UPDATE runs SET status = ?, incomplete = ?, exit_code = ?, ended_at = datetime('now'), result = ?, error = ? WHERE id = ? AND ended_at IS NULL")
+		.run(status, incomplete, code, l.result.slice(0, 4000), error, r.id).changes;
 	if (!changed) return;
 	const done = getRun(db, r.id)!;
+	db.query("UPDATE work_attempts SET ended_at = ?, session = CASE WHEN ? != '' THEN ? ELSE session END WHERE run_id = ? AND item_id = ? AND ended_at IS NULL")
+		.run(done.ended_at, done.session, done.session, r.id, r.item_id);
 	const took = minutes(fromSql(done.ended_at!).getTime() - fromSql(done.started_at).getTime());
 	const word = moved && status === "stopped" ? "moved to Claude Desktop" : { done: "finished", failed: "failed", stopped: "was stopped", running: "" }[status];
 	addNote(
@@ -1850,7 +1965,7 @@ export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error
 		r.item_id,
 		`Agent run #${r.id} ${word} after ${took}${done.cost != null ? ` · ${apiValue(done.cost)}` : ""}${error ? ` · ${error}` : ""}${
 			done.refused ? ` · Its permissions refused ${done.refused} (Settings → Agents → The command)` : ""
-		}${moved && status === "stopped" ? ": it carries on there" : ""}`,
+		}${moved && status === "stopped" ? ": it carries on there" : ""}${incomplete ? ". The item is unfinished. Automatic retries are paused." : ""}`,
 		"workbench",
 	);
 	// An explanation: what it said is the item's from now on, where a phone shows it too. It worked on nothing, so the
@@ -1860,8 +1975,7 @@ export function endRun(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error
 	}
 	// Moved: the work goes on in Claude Desktop, so the item stays as the agent left it.
 	else if (!moved) unpark(db, r.item_id, r.id);
-	// Messages that waited for it to end (live.ts): its session goes on with them, or they're noted when it broke.
-	void deliverQueued(db, r.id).catch((e) => console.error(`agents: run #${r.id}'s queued message: ${(e as Error).message}`));
+	return true;
 }
 
 /** The most of an explanation that goes on the item (it was asked for 250 words). */
@@ -1883,27 +1997,39 @@ function unpark(db: Db, itemId: number, runId: number) {
  */
 export function pollRuns(db: Db): Run[] {
 	for (const r of running(db)) {
+		if (!r.pid && (r.pid = recoveredPid(r))) db.query("UPDATE runs SET pid = ? WHERE id = ? AND tag = ?").run(r.pid, r.id, r.tag);
 		// Just inserted by another process, which hasn't written the pid yet.
 		if (!r.pid && Date.now() - fromSql(r.started_at).getTime() < 30e3) continue;
 		const l = readLog(r);
 		save(db, r, l);
 		closeInput(r, l);
 		let code = exitCode(r);
-		if (code === null && alive(r)) continue;
+		if (code === null && alive(r)) {
+			// A board restart may have interrupted a local Stop before its process group was terminated.
+			if (r.status === "stopped" && !stopping.has(r.tag)) void stopRun(db, r.id).catch((e) => console.error("Stop failed", e));
+			continue;
+		}
 		code ??= exitCode(r); // it may have just written it
 		finish(db, r, code);
 	}
 	return running(db);
 }
 
-/** Stops a run: its whole process group (and scope), politely, then for sure after 3 s. */
+const stopping = new Set<string>();
+/** Stops a run: keep the slot until the process has actually exited. */
 export async function stopRun(db: Db, id: number, by = "kostas"): Promise<Run> {
 	const r = getRun(db, id);
 	if (!r) throw new Error(`no run #${id}`);
 	if (r.ended_at) return r;
 	db.query("UPDATE runs SET status = 'stopped' WHERE id = ? AND ended_at IS NULL").run(id);
-	await terminate(r);
-	finish(db, { ...r, status: "stopped" }, exitCode(r));
+	if (stopping.has(r.tag) || (!r.pid && Date.now() - fromSql(r.started_at).getTime() < 30e3)) return getRun(db, id)!;
+	stopping.add(r.tag);
+	try {
+		await terminate(r);
+		if (!alive(r)) finish(db, { ...r, status: "stopped" }, exitCode(r));
+	} finally {
+		stopping.delete(r.tag);
+	}
 	if (by !== "kostas") addNote(db, r.item_id, `Stopped by ${by}`, "workbench");
 	return getRun(db, id)!;
 }
@@ -1992,27 +2118,16 @@ export function openInDesktop(db: Db, id: number): Run {
 /* ---------- Unblocked work ---------- */
 
 const warned = new Set<string>();
-/**
- * With Settings → Agents "When an agent's work is unblocked: send it", starts an agent on each agent to-do that was
- * unblocked (links.ts writes "Unblocked: …" when it resumes one) since that was set, in the last day, and has had no
- * run since. Whatever process resumed it (the board, `wb`, an agent's MCP server), the board sees it here. Limits
- * apply: what they hold back is sent when they allow, the same day.
- */
+/** An unblock and its delivery request commit together. The launcher consumes the request
+ * in the same transaction as the run ID. A clock timestamp or note can never authorize a run. */
 export async function sendUnblocked(db: Db, now = new Date()): Promise<Run[]> {
 	const l = limits(db);
 	if (!l.on || l.unblocked !== "send") return [];
-	const set = db.query("SELECT MAX(updated_at) AS at FROM settings WHERE key IN ('agents.on', 'agents.unblocked')").get() as { at: string | null };
-	const since = [set.at ?? "", sqlTime(new Date(now.getTime() - 86400e3))].sort().at(-1)!;
-	const rows = db
-		.query(
-			`SELECT n.item_id AS id, MAX(n.at) AS at FROM notes n JOIN items i ON i.id = n.item_id
-			WHERE n.author = 'workbench' AND n.text LIKE 'Unblocked:%' AND n.at >= ? AND i.owner = 'agent' AND i.status = 'todo'
-			AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = n.item_id AND r.started_at >= n.at AND r.kind != 'explain')
-			GROUP BY n.item_id ORDER BY MIN(n.id)`,
-		)
-		.all(since) as { id: number; at: string }[];
+	const rows = db.query(`SELECT q.item_id AS id, q.id AS request FROM resume_requests q JOIN items i ON i.id = q.item_id
+		WHERE q.state = 'pending' AND q.auto = 1 AND i.owner = 'agent' AND i.status = 'todo'
+		ORDER BY q.id`).all() as { id: number; request: number }[];
 	const out: Run[] = [];
-	for (const { id, at } of rows) {
+	for (const { id, request } of rows) {
 		const from: From = { where: "auto", label: "unblocked", by: "board" };
 		const no = await startRefusal(db, from, now);
 		if (no) {
@@ -2024,12 +2139,12 @@ export async function sendUnblocked(db: Db, now = new Date()): Promise<Run[]> {
 		const member = memberWrote(db, id);
 		const why = member ? `${member} wrote or changed it: it waits for ${yourName(db)} to start it` : itemRefusal(db, i);
 		if (why) {
-			if (!warned.has(`${id}:${at}`)) console.log(`agents: not sending wb-${i.ref}: ${why}`);
-			warned.add(`${id}:${at}`);
+			if (!warned.has(`${id}:${request}`)) console.log(`agents: not sending wb-${i.ref}: ${why}`);
+			warned.add(`${id}:${request}`);
 			continue;
 		}
 		try {
-			out.push(await startRun(db, id, from));
+			out.push(await startRun(db, id, from, { request }));
 			console.log(`agents: wb-${i.ref} was unblocked; started run #${out.at(-1)!.id}`);
 		} catch (e) {
 			console.error(`agents: wb-${i.ref}: ${(e as Error).message}`);

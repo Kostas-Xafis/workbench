@@ -62,6 +62,7 @@ beforeAll(() => {
 	commit("r.txt", "r\n", `renamed work (wb-${ref("renamed")})`);
 	git("checkout", "-q", "master");
 	git("merge", "-q", "--no-ff", "-m", `Merge: renamed work (wb-${ref("renamed")})`, "feat-new-name");
+	db.query("UPDATE items SET revision = ? WHERE id = ?").run(git("rev-parse", "master"), ids.renamed);
 	git("branch", "-q", "-D", "feat-new-name");
 	// A body that mentions the lost item doesn't land it.
 	commit("x.txt", "x\n", `unrelated\n\nfollows up wb-${ref("lost")}`);
@@ -82,7 +83,7 @@ afterAll(() => {
 describe("the pass on the computer", () => {
 	test("merged, landed by its ref, lost, clean and conflicting; nothing written to the repo", async () => {
 		const before = looseObjects();
-		const want = ["merged", "renamed", "lost", "clean", "conflict"].map((k) => ({ ref: ref(k), branch: getItem(db, ids[k])!.branch }));
+		const want = ["merged", "renamed", "lost", "clean", "conflict"].map((k) => ({ ref: ref(k), branch: getItem(db, ids[k])!.branch, revision: getItem(db, ids[k])!.revision }));
 		const f = await landingFacts({ slug: "repo", path: repo }, want);
 		expect(f.ok).toBe(true);
 		expect(f.base).toBe("master");
@@ -144,12 +145,12 @@ describe("on the board", () => {
 		expect(notes("renamed")).toHaveLength(1);
 	});
 
-	test("an item with its Landed note stays landed when git can't say any more", async () => {
+	test("a past Landed note is history, never proof when git can't say any more", async () => {
 		const real = landingGit.facts;
 		landingGit.facts = async () => ({ facts: [], limits: ["the computer is away"] });
 		try {
 			const v = await agentsView(db, { project: "repo" }, here);
-			expect(v.ready.map((x) => x.item.id)).not.toContain(ids.renamed);
+			expect(v.finished.find((x) => x.item.id === ids.renamed)?.merged).toBeNull();
 			expect(v.limits).toContain("the computer is away");
 		} finally {
 			landingGit.facts = real;
@@ -168,9 +169,9 @@ describe("on the board", () => {
 			const items = [ids.clean, ids.lost, ids.renamed].map((id) => getItem(db, id)!);
 			const p = { slug: "repo", name: "Repo", path: repo, icon: "", sort: 0, archived_at: null, report_order: "[]" };
 			const out = await settleLanding(db, [p], items);
-			// The one with its note isn't asked about again.
+			// The previous note does not suppress revalidation.
 			expect(asked).toHaveLength(1);
-			expect(asked[0].refs.sort()).toEqual([ref("clean"), ref("lost")].sort());
+			expect(asked[0].refs.sort()).toEqual([ref("clean"), ref("lost"), ref("renamed")].sort());
 			expect(asked[0].own).toContain("feat-clean");
 			expect(out.by.get(ids.lost)?.where).toBe("gone");
 		} finally {
@@ -185,6 +186,7 @@ describe("on the board", () => {
 		commit("l.txt", "l\n", `later (wb-${getItem(db, id)!.ref})`);
 		git("checkout", "-q", "master");
 		git("merge", "-q", "--no-ff", "-m", `Merge: later (wb-${getItem(db, id)!.ref})`, "feat-later-renamed");
+		db.query("UPDATE items SET revision = ? WHERE id = ?").run(git("rev-parse", "master"), id);
 		let last = 0;
 		const keep = { get: () => last, set: (ms: number) => (last = ms) };
 		const now = Date.now();
@@ -293,9 +295,10 @@ describe("a branch with several items lands whole", () => {
 		for (const k of ["kept1", "kept2", "kept3"]) expect([k, s.ready.includes(ids[k]), s.lost.includes(ids[k]), s.merged(k)]).toEqual([k, false, false, true]);
 	});
 
-	test("merged and deleted, the merge naming one: the others finished by then landed with it, each with its note", async () => {
+	test("merged and deleted, each item needs evidence for its own revision", async () => {
 		work("feat-gone", ["gone1", "gone2", "gone3"], (k) => `${k} without a name`);
 		git("merge", "-q", "--no-ff", "-m", `Merge feat-gone (wb-${ref("gone2")})`, "feat-gone");
+		db.query("UPDATE items SET revision = ? WHERE branch = ?").run(git("rev-parse", "master"), "feat-gone");
 		git("branch", "-q", "-D", "feat-gone");
 		// Finished on a branch of that name long after it landed: not in that merge.
 		ids.after = addItem(db, { title: "After", project: "repo", owner: "agent", branch: "feat-gone" });

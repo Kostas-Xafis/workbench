@@ -228,7 +228,7 @@ describe("a member with one organization", () => {
 		expect(await ok("/api/rulings")).toContain("Ruling SITEOK");
 		expect(await ok("/api/search", {})).toBeDefined();
 		const settings = JSON.parse(await ok("/api/settings"));
-		expect(settings.name).toBe("Kostas");
+		expect(settings.name).toBe("Konstantinos");
 		expect(settings["agents.command"]).toBeUndefined();
 	});
 
@@ -464,7 +464,7 @@ describe("a member, as the review probed", () => {
 	test("8: wb over the network records a member's writes under their name, whatever author it sends", async () => {
 		const b = seeded();
 		const { runCloudCli } = await import("../worker/src/cloudcli");
-		for (const author of ["web", "agent", "Kostas", "kostas", "Someone"]) {
+		for (const author of ["web", "agent", "Konstantinos", "kostas", "Someone"]) {
 			const req = new Request("https://b/api/sync/cli", { method: "POST", body: JSON.stringify({ args: ["note", `wb-${b.ids.site.item}`, `as ${author}`], options: {}, cwd: "/", author }) });
 			const r = (await (await runCloudCli(b.db, req, "https://b", b.phone.id, askerOf(b.db, b.phone))).json()) as { code: number };
 			expect(r.code).toBe(0);
@@ -709,7 +709,7 @@ describe("a member, as the third probe found", () => {
 		const b = seeded();
 		const { memberWrote, sendUnblocked } = await import("../src/dispatch");
 		const task = addItem(b.db, { title: "Owner agent task SITEOK", project: "site", owner: "agent", kind: "task" }, "kostas");
-		const ask = addItem(b.db, { title: "Owner decision SITEOK", project: "site", owner: "kostas", kind: "decision", options: ["Yes", "No"] }, "agent");
+		const ask = addItem(b.db, { title: "Owner check SITEOK", project: "site", owner: "kostas", kind: "check" }, "agent");
 		waitOn(b.db, task, [ask], "agent");
 		expect((await b.call("POST", "/api/items/:id/notes", { id: getItem(b.db, ask)!.ref }, { text: "do something else entirely" })).status).toBe(200);
 		updateItem(b.db, ask, { status: "done" }, "kostas");
@@ -720,10 +720,10 @@ describe("a member, as the third probe found", () => {
 		expect((await sendUnblocked(b.db)).length).toBe(0);
 		// A default answer, a recommendation or a deadline would go ahead by itself: hers to read, not to set.
 		const q = getItem(b.db, addItem(b.db, { title: "Question SITEOK", project: "site", kind: "decision", options: ["A", "B"] }, "agent"))!.ref;
-		for (const body of [{ default_answer: "B" }, { recommended: ["B"] }, { decide_by: "2030-01-01" }])
+		for (const body of [{ approval: "routine" }, { default_answer: "B" }, { recommended: ["B"] }, { decide_by: "2030-01-01" }])
 			expect((await b.call("PATCH", "/api/items/:id", { id: q }, body)).status).toBe(403);
 		expect((await b.call("POST", "/api/items", {}, { project: "site", title: "Mine", kind: "decision", options: ["A"], default_answer: "A" })).status).toBe(403);
-		for (const flag of [["--default", "B"], ["--recommend", "B"], ["--decide-by", "2030-01-01"]]) expect((await wbAs(b, ["edit", `wb-${q}`, ...flag])).code).toBe(1);
+		for (const flag of [["--approval", "routine"], ["--default", "B"], ["--recommend", "B"], ["--decide-by", "2030-01-01"]]) expect((await wbAs(b, ["edit", `wb-${q}`, ...flag])).code).toBe(1);
 		expect(getItem(b.db, idOf(b, q))!.default_answer).toBe("");
 		// Her answer drafts no ruling (agents read rulings as the owner's) until the owner says OK.
 		expect((await b.call("POST", "/api/items/:id/answer", { id: q }, { answer: "B" })).status).toBe(200);

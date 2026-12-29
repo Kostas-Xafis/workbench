@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { thisComputer } from "./jobs";
+import { sessionIdentity } from "./session";
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { backup, BACKUP_DIR, backupsKeep, listBackups, open, projects, pruneBackups } from "./db";
@@ -71,7 +73,8 @@ const ctx: CliCtx = {
 	cwd: process.cwd(),
 	author,
 	jobBy: wbJobBy(),
-	session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
+	...sessionIdentity(),
+	device: thisComputer(),
 	tty: !!process.stdout.isTTY,
 	base: `http://localhost:${PORT}`,
 	port: PORT,
@@ -234,7 +237,7 @@ else
 				const n = Number(String(args[1] ?? "").replace(/^#/, ""));
 				if (!Number.isInteger(n) || n < 1) die("usage: wb stop <run> (its number from wb runs)");
 				const r = await stopRun(db, n);
-				console.log(`run #${r.id} on wb-${r.ref}: ${r.status}`);
+				console.log(`run #${r.id} on wb-${r.ref}: ${r.ended_at ? r.status : "stop requested, waiting for the process to exit"}`);
 				break;
 			}
 			case "serve": {

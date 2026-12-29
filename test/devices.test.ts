@@ -82,8 +82,8 @@ describe("pairing codes", () => {
 describe("devices", () => {
 	test("the board keeps only the token's hash; the token finds the device", () => {
 		const db = freshDb();
-		const { device, token } = addDevice(db, { name: "  Kostas's   phone ", ip: "10.0.0.2", ua: "x" });
-		expect(device.name).toBe("Kostas's phone");
+		const { device, token } = addDevice(db, { name: "  Konstantinos's   phone ", ip: "10.0.0.2", ua: "x" });
+		expect(device.name).toBe("Konstantinos's phone");
 		expect(token.length).toBeGreaterThanOrEqual(43);
 		const row = db.query("SELECT * FROM devices").get() as Record<string, string>;
 		expect(Object.values(row)).not.toContain(token);

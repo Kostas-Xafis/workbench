@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addItem, addNote, addProject, getItem, listItems, resolveItem, updateItem, type Db } from "../src/db";
+import { addItem, addNote, addProject, answerItem, getItem, listItems, resolveItem, updateItem, type Db } from "../src/db";
 import { forgetAlive, noteAlive } from "../src/alive";
 import { agentGit, agentsView, branchState, firstLine, forgetGit, landItem, type GitRead } from "../src/agents";
 import { getRun, landPrompt, latestRun, pollRuns, startRun, stopRun, type From, type Run } from "../src/dispatch";
@@ -229,11 +229,11 @@ describe("git: the main branch and how far each branch is ahead", () => {
 		expect(s.unmerged).toEqual([expect.objectContaining({ name: "feature", ahead: 2 })]);
 		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, s, {})).toMatchObject({ known: true, merged: false, ahead: 2, base: "master" });
 		expect(branchState({ ref: "k3f9", branch: "done-branch", project: "g" }, s, {})).toMatchObject({ known: true, merged: true });
-		// A merged pull request that names the item counts as merged, whatever the local branches say.
+		// A mention in a merged pull request cannot hide unmerged work.
 		const merged = { "k3f9": { commits: [], prs: [{ number: 4, title: "x", state: "MERGED", draft: false, review: "", checks: "" as const, url: "" }] } };
-		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, s, merged).merged).toBe(true);
+		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, s, merged).merged).toBe(false);
 		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, { ...s, ok: false, error: "no such folder" }, {})).toMatchObject({ known: false, why: "no such folder" });
-		// A project whose checkout sits on an integration branch: what's merged there has landed.
+		// Checking out an arbitrary integration branch cannot change the delivery target.
 		git("checkout", "-qb", "overnight");
 		git("merge", "-q", "--no-edit", "feature");
 		git("checkout", "-qb", "later", "master");
@@ -243,7 +243,7 @@ describe("git: the main branch and how far each branch is ahead", () => {
 		git("checkout", "-q", "overnight");
 		const o = await repoState({ slug: "g", name: "G", path: repo, icon: "", sort: 0, archived_at: null, report_order: "[]" });
 		expect(o.branch).toBe("overnight");
-		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, o, {})).toMatchObject({ known: true, merged: true, into: "overnight" });
+		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, o, {})).toMatchObject({ known: true, merged: false, ahead: 2 });
 		expect(branchState({ ref: "k3f9", branch: "later", project: "g" }, o, {})).toMatchObject({ known: true, merged: false, ahead: 1 });
 		// ...unless an agent item calls the checked-out branch its own: then it's a feature branch, nothing landed there.
 		expect(branchState({ ref: "k3f9", branch: "feature", project: "g" }, o, {}, new Set(["overnight"]))).toMatchObject({ known: true, merged: false, ahead: 2 });
@@ -295,12 +295,42 @@ describe("git: the main branch and how far each branch is ahead", () => {
 		const ready = Object.fromEntries(v.ready.map((r) => [r.item.id, r]));
 		// The landing pass (landing.ts) found nothing naming it on master either: lost, in a group of its own.
 		expect(ready[gone]).toBeUndefined();
-		expect(v.lost.find((r) => r.item.id === gone)).toMatchObject({ merged: null, unknown: "branch gone, and nothing in the main branch names it", ahead: null });
+		expect(v.lost.find((r) => r.item.id === gone)).toMatchObject({ merged: null, unknown: "branch gone, delivery unverified", ahead: null });
 		expect(ready[pushed]).toMatchObject({ merged: false, unknown: "", ahead: 1 });
 	});
 });
 
 describe("Running now", () => {
+	test("an answered dependency does not count as another delivery", async () => {
+		const db = freshDb();
+		const ask = addItem(db, { project: "demo", title: "Which format?", kind: "decision", owner: "kostas", options: ["A", "B"] });
+		const task = addItem(db, { project: "demo", title: "Export", owner: "agent" });
+		waitOn(db, task, [ask]);
+		answerItem(db, ask, "A");
+		updateItem(db, task, { status: "done" }, "agent", "Exported");
+		const v = await agentsView(db);
+		expect(v.finished.map((x) => x.item.id)).toEqual([task]);
+		expect(v.ready).toEqual([]);
+	});
+
+	test("every assignment stays visible at one and six minutes, then 23 and 25 hours", async () => {
+		const db = freshDb();
+		for (const age of ["-1 minute", "-6 minutes", "-23 hours", "-25 hours"]) {
+			const id = addItem(db, { project: "demo", title: age, owner: "agent", status: "doing" });
+			addNote(db, id, "Testing imports", "agent");
+			ago(db, id, "updated_at", age);
+			ago(db, id, "alive_at", age);
+			notesAgo(db, id, age);
+		}
+		const waiting = addItem(db, { project: "demo", title: "Blocked", status: "waiting", owner: "agent" });
+		const v = await agentsView(db);
+		expect(v.running.map((x) => x.item.title)).toEqual(["-1 minute"]);
+		expect(v.quiet.map((x) => x.item.title).sort()).toEqual(["-23 hours", "-6 minutes"]);
+		expect(v.quiet.every((x) => x.note === "Testing imports" && !x.again.allowed)).toBe(true);
+		expect(v.stuck.map((x) => x.item.title)).toEqual(["-25 hours"]);
+		expect(v.blocked.map((x) => x.item.id)).toEqual([waiting]);
+	});
+
 	test("lists what's alive and in doing; a waiting item an agent touched waits on you, not running", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "run", name: "Run", path: "" });
@@ -398,7 +428,7 @@ describe("GET /api/agents", () => {
 		expect(Object.keys(fin).map(Number).sort()).toEqual([ready, merged].sort());
 		expect(fin[merged]).toMatchObject({ merged: true, note: "merged into master", branch: "feature-m" });
 		expect(fin[ready]).toMatchObject({ merged: false, ahead: 3, commits: 1 });
-		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 3, finished: 2 });
+		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 3, finished: 2, quiet: 0, blocked: 0, waits_on_you: 1 });
 		expect(v.start).toEqual({ allowed: true, why: "" });
 		expect(v.limits).toEqual([]);
 
@@ -444,6 +474,37 @@ describe("Waiting to be merged: one card per branch", () => {
 		return { db, done, view: (project = "*") => agentsView(db, { project }, here) };
 	};
 	const ids = (list: { id: number }[]) => list.map((i) => i.id);
+
+	test("a stale helper cannot certify delivery or start a merge", async () => {
+		const { db, done, view } = setup();
+		const id = done("Earlier delivery", "feature-merged");
+		const read = agentGit.read;
+		agentGit.read = async (...args) => ({ ...(await read(...args)), stale: true, checkedAt: 123 });
+		const v = await view();
+		expect(v).toMatchObject({ git_checked_at: 123, git_stale: true });
+		expect(v.finished[0].merged).toBeNull();
+		await expect(landItem(db, id, here)).rejects.toThrow("Refresh Git");
+	});
+
+	test("a different requested target stays unverified and cannot be merged to the default", async () => {
+		const { db, done, view } = setup();
+		const id = done("For release", "feature-merged");
+		db.query("UPDATE items SET merge_target = 'release' WHERE id = ?").run(id);
+		expect((await view()).finished[0].merged).toBeNull();
+		await expect(landItem(db, id, here)).rejects.toThrow("Verify the merge target release");
+	});
+
+	test("a squash merge does not cover subsequent commits on the branch", async () => {
+		const { db, done, view } = setup();
+		const id = done("Earlier delivery");
+		const head = "c".repeat(40);
+		const tips = { "feature-x": head };
+		const pr = { number: 3, title: "", state: "MERGED", draft: false, review: "", checks: "" as const, url: "", branch: "feature-x", base: "master", head, merged_at: new Date().toISOString() };
+		fakeGit([{ tips, unmerged: [{ name: "feature-x", date: "", ahead: 1 }] }], { [getItem(db, id)!.ref]: { prs: [pr], commits: [] } });
+		expect((await view()).finished[0].merged).toBe(true);
+		tips["feature-x"] = "d".repeat(40);
+		expect((await view()).finished[0].merged).toBe(false);
+	});
 
 	test("the newest finished item's, with the others under it; the same name in another project is another branch", async () => {
 		const { db, done, view } = setup();
@@ -515,11 +576,22 @@ describe("Waiting to be merged: one card per branch", () => {
 		const { db, done, view } = setup();
 		const [a, b] = ["One", "Two"].map((t) => done(t));
 		const read = agentGit.read;
-		const pr = { number: 3, title: "", state: "MERGED", draft: false, review: "", checks: "" as const, url: "", branch: "feature-x", merged_at: new Date(Date.now() - 50 * 60e3).toISOString() };
+		const head = "b".repeat(40);
+		db.query("UPDATE items SET revision = ?").run(head);
+		const pr = { number: 3, title: "", state: "MERGED", draft: false, review: "", checks: "" as const, url: "", branch: "feature-x", base: "master", head, merged_at: new Date(Date.now() - 50 * 60e3).toISOString() };
 		agentGit.read = async (...args) => ({ ...(await read(...args)), code: { [getItem(db, a)!.ref]: { commits: [], prs: [pr] } } });
 		const v = await view();
 		expect(v.ready).toEqual([]);
 		expect(v.finished.map((f) => f.merged)).toEqual([true, true]);
+		pr.branch = "unrelated";
+		expect((await view()).finished.map((f) => f.merged)).toEqual([false, false]);
+		pr.branch = "feature-x";
+		pr.base = "staging";
+		expect((await view()).finished.map((f) => f.merged)).toEqual([false, false]);
+		pr.base = "master";
+		pr.head = "c".repeat(40);
+		expect((await view()).finished.map((f) => f.merged)).toEqual([false, false]);
+		pr.head = head;
 		// Finished long after it: still to merge.
 		pr.merged_at = new Date(Date.now() - 5 * 3600e3).toISOString();
 		expect((await view()).ready.map((r) => r.item.id)).toEqual([b]);

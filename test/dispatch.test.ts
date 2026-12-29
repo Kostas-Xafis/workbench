@@ -314,6 +314,23 @@ describe("dispatch", () => {
 		expect((await stopRun(db, r.id)).status).toBe("stopped");
 	});
 
+	test("a restart after Stop recovers a silent process even if the launch reply was lost", async () => {
+		await clear();
+		set({ "agents.command": "sleep 20" });
+		const r = await startRun(db, task(), here);
+		try {
+			db.query("UPDATE runs SET pid = 0, status = 'stopped' WHERE id = ?").run(r.id);
+			forgetRuns();
+			const result = await ended(r.id);
+			expect(result.status).toBe("stopped");
+			expect(result.pid).toBeGreaterThan(1);
+			expect(db.query("SELECT run_id FROM work_attempts WHERE run_id = ? AND ended_at IS NULL").get(r.id)).toBeNull();
+		} finally {
+			db.query("UPDATE runs SET pid = ? WHERE id = ? AND pid = 0").run(r.pid, r.id);
+			await stopRun(db, r.id);
+		}
+	});
+
 	test("a board restart: a run still going is picked up, one that died meanwhile is closed", async () => {
 		await clear();
 		set({ "agents.command": cmd("FAKE_SLEEP=1") });
@@ -853,7 +870,7 @@ describe("continuing a session", () => {
 			expect(sessionCwd(session)).toBe(wt);
 			expect(sessionCwd(crypto.randomUUID())).toBe("");
 			expect(launchCwd({ cwd: folder, folder, resume: session })).toBe(wt);
-			expect(launchCwd({ cwd: join(dir, "removed"), folder, resume: crypto.randomUUID() })).toBe(folder);
+			expect(launchCwd({ cwd: join(dir, "removed"), folder, resume: crypto.randomUUID() })).toBe("");
 			expect(launchCwd({ cwd: join(dir, "removed"), folder: join(dir, "also-gone") })).toBe("");
 		} finally {
 			if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
@@ -863,6 +880,22 @@ describe("continuing a session", () => {
 });
 
 describe("restarting an item", () => {
+	test("Continue uses the original provider even after changing the default", async () => {
+		await clear();
+		set({ "agents.command": cmd(), "agents.kind": "claude" });
+		const first = await ended((await startRun(db, task(), here)).id);
+		expect(first.provider).toBe("claude");
+		expect(first.computer).toBeTruthy();
+		set({ "agents.kind": "dsh", "agents.dsh-command": "false" });
+		try {
+			const next = await ended((await continueRun(db, first.id, "Still here", here)).id);
+			expect(next).toMatchObject({ provider: "claude", session: first.session, computer: first.computer, cwd: first.cwd, status: "done" });
+			expect(next.command).toContain(fake);
+		} finally {
+			set({ "agents.kind": "claude", "agents.dsh-command": null });
+		}
+	});
+
 	test("doing or waiting on nothing, after a failed or stopped run: a fresh session; never while one runs", async () => {
 		await clear();
 		set({ "agents.command": cmd("FAKE_EXIT=1"), "agents.at-once": null });

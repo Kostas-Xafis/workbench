@@ -18,6 +18,8 @@
  * can be removed: it's an agent's way to replace a picture it got wrong, and the item's history keeps the line.
  */
 // `text`, not `file`: the cloud board (worker/) bundles this with esbuild, which takes no file imports.
+import { claim, guardWrite, nextTask } from "./claims";
+import { sessionIdentity } from "./session";
 import iconSvg from "../ui/icon.svg" with { type: "text" };
 import {
 	addLink,
@@ -58,7 +60,7 @@ import { activeGoal, addGoal, dueText, GOAL_STATUSES, goalLine, goalsWithStats, 
 import { runData, runText } from "./checkruns";
 import { integrationGuide } from "./integrate";
 import { removeLinks, topUnblockers, waitOn } from "./links";
-import { repoState } from "./git";
+import { agentGit } from "./agents";
 import { addImage, imageBytes, imageData, imageInfo, imageSummary, prepareImage, removeImage, type Prepared } from "./images";
 import { PRESETS } from "./presets";
 import {
@@ -132,8 +134,9 @@ const CAPABILITIES = { tools: {}, resources: {}, prompts: {}, completions: {} };
 // {{name}} and {{owner-defaults}} in what agents read are filled in per request (personal), from the board's settings.
 const INSTRUCTIONS = `{{name}}'s local board of open work across projects. Open work lives here, never in markdown lists.
 - Items are wb-xxxx. A prompt naming one: get_item first, its body and notes are the brief. Starting work {{name}} gave you: start_item its item (list_items q) or add_item one; finish_item with what changed and where. Finished on a branch that isn't merged is done too: finish_item naming the branch (the board shows it as waiting to be merged, and notices the merge); never leave it doing or waiting for a merge, a PR or CI. What you leave for {{name}} is its own item.
+- Claim an assigned item with start_item or pass ref "next" for the next eligible task. Use its brief and pass the returned attempt on subsequent writes. Pass the version to reject a stale edit. When blocked or finished, include verification, remaining risks, branch, revision and merge_target where known.
 - Kinds: task, bug (code); check ({{name}} tries it on a device: write steps); review (only {{name}} can judge); decision (only {{name}} can answer); setup (accounts, consoles, stores); notice (what changed; doesn't wait on them); idea. {{owner-defaults}} {{name}} is owner kostas.
-- Decide yourself and keep moving; ask only about money, accounts, stores, what can't be undone, or what the product should be. Related questions → one decision (pick "many") with recommended: it goes ahead unless {{name}} objects. Changed something → a notice, not a review.
+- Decide yourself and keep moving; ask only about money, accounts, stores, what can't be undone, or what the product should be. Use pick "many" for related choices. Only reversible low-risk decisions may use approval "routine" for timed defaults. File changes as notices.
 - Blocked on {{name}}? add_item with blocks: <your item> files the ask and waits in one call (or wait_item on). Your item returns to todo when it's answered: don't poll. The board may run you unwatched: put questions on the board, not in the chat. Agents never start agents.
 - {{name}} reads on a phone: an item stands alone, in plain words, with a screenshot (attach_image) for anything on screen.
 - Rulings are {{name}}'s standing answers (project_overview, list_rulings): read before you ask, and follow them. Picking up an answered decision: rewrite its drafted ruling as one clear line (update_ruling). add_ruling only for a rule {{name}} states.
@@ -187,12 +190,14 @@ const mismatch = (message: string) => new RpcError(-32020, `Header mismatch: ${m
 
 /** One client connection: a stdio process, or a single HTTP request. */
 type Conn = {
+	folder?: string;
 	transport: "stdio" | "http";
 	db: Db;
 	/** The default project for tools and prompts. */
 	project?: string;
 	/** The desktop-app session the client runs in (stdio), so start_item links it. */
 	session?: string;
+	provider?: string;
 	/** The legacy revision `initialize` picked (stdio). */
 	legacy?: string;
 	/** The HTTP MCP-Protocol-Version header. */
@@ -316,6 +321,12 @@ const str = (description: string, more: Schema = {}): Schema => ({ type: "string
 // Instructions say it once: tools default to this folder's project; pass project (a slug, or "*" for all where it lists).
 const PROJECT: Schema = { type: "string" };
 const ALL_PROJECTS: Schema = { type: "string" };
+const HANDOFF_FIELDS = {
+	branch: { type: "string" }, revision: { type: "string" }, merge_target: { type: "string" },
+	verification: { type: "string" }, remaining: { type: "string" },
+} as const;
+const handoffFields = (a: Partial<Record<keyof typeof HANDOFF_FIELDS, string>>) => ({ branch: a.branch, revision: a.revision, merge_target: a.merge_target, verification: a.verification, remaining: a.remaining });
+const WRITE_GUARD = { attempt: { type: "string" }, version: { type: "integer" } } as const;
 const REF: Schema = { type: "string", minLength: 1 };
 const obj = (properties: Record<string, Schema>, required: string[] = []): Schema => ({
 	type: "object",
@@ -361,7 +372,7 @@ function itemLine(c: Conn, i: Item, withProject: boolean) {
 		i.area ? `(${i.area})` : "",
 	].filter(Boolean);
 	const due = OPEN.includes(i.status) && i.owner === "kostas" ? deadlineText(i) : "";
-	const extra = [i.member_touched && `(${memberLine(i.member_touched)})`, i.goal_id != null && `goal: ${goalTitle(c.db, i.goal_id)}`, i.branch && `branch ${i.branch}`, i.answer && `answered: ${i.answer}`, due, i.image_count && `${i.image_count} image${i.image_count > 1 ? "s" : ""}`, i.unblocks && `unblocks ${i.unblocks}`, i.stale && staleLabel(i.stale)].filter(Boolean).join(" · ");
+	const extra = [i.member_touched && `(${memberLine(i.member_touched)})`, i.goal_id != null && `goal: ${goalTitle(c.db, i.goal_id)}`, i.branch && `branch ${i.branch}`, i.answer && `answered: ${i.answer} (${i.answer_source || "source unknown"})`, i.kind === "decision" && !i.answer && i.approval !== "routine" && "explicit answer required", due, i.image_count && `${i.image_count} image${i.image_count > 1 ? "s" : ""}`, i.unblocks && `unblocks ${i.unblocks}`, i.stale && staleLabel(i.stale)].filter(Boolean).join(" · ");
 	return `${bits.join(" ")}: ${i.title}${extra ? ` · ${extra}` : ""}`;
 }
 
@@ -400,9 +411,10 @@ function itemText(c: Conn, i: NonNullable<ReturnType<typeof getItem>>) {
 	const rec = itemRecommended(i);
 	if (options.length)
 		lines.push("", i.pick === "many" ? "options (several can be picked):" : "options:", ...options.map((o, n) => `  ${n + 1}. ${o}${rec.includes(o) ? " (recommended)" : ""}`));
-	if (i.default_answer) lines.push("", `if ${yourName(c.db)} says nothing: ${defaultText(i)}`);
+	if (i.kind === "decision" && !i.answer && i.approval !== "routine") lines.push("", "Requires an explicit answer. Recommendations never grant approval.");
+	else if (i.default_answer) lines.push("", `if ${yourName(c.db)} says nothing: ${defaultText(i)}`);
 	if (deadlineText(i) && OPEN.includes(i.status)) lines.push(`deadline: ${deadlineText(i)}`);
-	if (i.answer) lines.push("", `answer: ${i.answer}`);
+	if (i.answer) lines.push("", `answer: ${i.answer} (${i.answer_source || "source unknown"})`);
 	const checkRun = runText(c.db, i.id);
 	if (checkRun) lines.push("", checkRun);
 	if (i.waits_on.length) lines.push("", "waits on:", ...i.waits_on.map((l) => `  ${linkLine(l)}`));
@@ -429,8 +441,19 @@ const itemJson = (i: Item) => ({
 	member: i.member_touched ? memberLine(i.member_touched) : undefined,
 	branch: i.branch || undefined,
 	session: i.session || undefined,
+	version: i.version,
+	session_provider: i.session_provider || undefined,
+	session_device: i.session_device || undefined,
+	acceptance: i.acceptance || undefined,
+	revision: i.revision || undefined,
+	merge_target: i.merge_target || undefined,
+	verification: i.verification || undefined,
+	remaining: i.remaining || undefined,
+	needs_review: !!i.needs_review || undefined,
 	options: itemOptions(i).length ? itemOptions(i) : undefined,
 	answer: i.answer || undefined,
+	answer_source: i.answer_source || undefined,
+	approval: i.kind === "decision" ? i.approval : undefined,
 	pick: i.pick === "many" ? "many" : undefined,
 	picks: i.picks ? itemPicks(i) : undefined,
 	recommended: itemRecommended(i).length ? itemRecommended(i) : undefined,
@@ -554,9 +577,12 @@ async function overview(c: Conn, slug: string) {
 	out.push(...(rulings.length ? rulings.map((r) => `- ${rulingLine(r)}`) : ["none yet"]));
 	const trackers = listTrackers(c.db, slug);
 	out.push("", "## Trackers", ...(trackers.length ? trackers.map((t) => `- ${trackerBlock(t)}`) : ["none"]));
-	const g = p.path ? await repoState(p) : null;
 	out.push("", "## Git");
-	if (!g) out.push("no folder");
+	const git = p.path ? await agentGit.read([p], slug, false).catch(() => null) : null;
+	const g = git?.repos.find((repo) => repo.project === slug);
+	if (git?.checkedAt) out.push(`${git.stale ? "Cached" : "Checked"} ${new Date(git.checkedAt).toISOString()}`);
+	if (git) out.push(...git.limits);
+	if (!g) out.push(p.path ? "Git status unavailable" : "no folder");
 	else if (!g.ok) out.push(g.error ?? "not a repository");
 	else {
 		const facts = [
@@ -664,19 +690,21 @@ function reportId(a: Record<string, any>, c: Conn) {
 
 /** The fields that let an ask go ahead without {{name}} (asks.ts), on add_item and update_item. */
 const ASK_PARAMS: Record<string, Schema> = {
+	approval: { type: "string", enum: ["explicit", "routine"], description: "Default explicit. Routine permits a timer." },
 	default: {
 		anyOf: [{ type: "string" }, { type: "array", items: { type: "string" }, maxItems: 12 }],
-		description: "What goes ahead at decide_by if {{name}} says nothing (default: the recommendation).",
+		description: "Routine choices only. Uses recommended if omitted.",
 	},
 	decide_by: str('A date, "in 3 days" or "none". Default: the usual wait (Settings → Agents).'),
 	pick: { type: "string", enum: ["one", "many"] },
 	recommended: {
 		anyOf: [{ type: "string" }, { type: "array", items: { type: "string" }, maxItems: 12 }],
-		description: "Your pick (a list for pick many); the default if there is none.",
+		description: "Your suggestion, or a list for pick many.",
 	},
 };
 /** The ask fields of a tool call as an item patch. */
 const askPatch = (a: Record<string, any>): ItemPatch => ({
+	...(a.approval !== undefined ? { approval: a.approval } : {}),
 	...(a.default !== undefined ? { default_answer: a.default } : {}),
 	...(a.decide_by !== undefined ? { decide_by: a.decide_by } : {}),
 	...(a.pick !== undefined ? { pick: a.pick } : {}),
@@ -721,7 +749,7 @@ const ALIASES: Record<string, { tool: string; args: Json }> = {
 const TOOLS: Tool[] = [
 	{
 		name: "list_projects",
-		description: "Projects: slug, name, folder, open items for {{name}} and for agents.",
+		description: "List projects, folders and open counts by owner.",
 		input: obj({}),
 		hints: RO,
 		run(_, c) {
@@ -745,7 +773,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "project_overview",
-		description: "A project at a glance: open items, rulings, stale work, trackers, git state, reports, links. A good first call.",
+		description: "Project summary with open and stale items, rulings, trackers, Git, reports and links.",
 		input: obj({ project: PROJECT }),
 		hints: RO,
 		async run(a, c) {
@@ -755,8 +783,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "goal",
-		description:
-			"A project's goals. list: date, progress, blockers, active first. add: only when {{name}} asked (else propose in a decision); add_item takes its number as goal. update: change fields; status done or dropped; active; position.",
+		description: "List goals with progress and blockers. Update priority or state by title or number. Only add when asked.",
 		input: obj(
 			{
 				action: action(["list", "add", "update"]),
@@ -813,8 +840,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "integration_guide",
-		description:
-			"Sets a project up for the workbench: what's done (project, rules block in AGENTS.md or CLAUDE.md, MCP server, permissions) and the steps left; says what to ask {{name}} first. Same as `wb integrate`.",
+		description: "Check project setup, agent rules, MCP and permissions. Reports remaining steps and required approvals.",
 		input: obj({
 			folder: str("Absolute path; default the project's."),
 			project: PROJECT,
@@ -831,7 +857,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "search",
-		description: "Finds items, reports, links and goals by words.",
+		description: "Search items, reports, links and goals.",
 		input: obj({ q: str("Words.", { minLength: 1 }), project: ALL_PROJECTS }, ["q"]),
 		hints: RO,
 		run(a, c) {
@@ -851,7 +877,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "list_items",
-		description: "Items, most urgent first. Default: open ones of the current project.",
+		description: "List by urgency. Defaults to open items here.",
 		input: obj({
 			project: ALL_PROJECTS,
 			owner: { type: "string", enum: OWNERS },
@@ -882,7 +908,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "get_item",
-		description: "One item with its history, links and latest run. Its body and notes are the brief.",
+		description: "Read the brief, history, links and latest run.",
 		input: obj({ ref: REF }, ["ref"]),
 		hints: RO,
 		run(a, c) {
@@ -892,7 +918,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "add_item",
-		description: `Files an item; warns what's missing. A decision needs recommended unless priority 1.\n\n${BRIEF_RULES_SHORT}`,
+		description: `Files an item and flags missing details.\n\n${BRIEF_RULES_SHORT}`,
 		input: obj(
 			{
 				title: str("Plain words.", { minLength: 1, maxLength: 300 }),
@@ -903,6 +929,8 @@ const TOOLS: Tool[] = [
 				priority: { type: "integer", enum: [1, 2, 3], description: "1 launch blocker, 2 default, 3 later." },
 				area: { type: "string" },
 				body: str("The whole brief, markdown."),
+				acceptance: { type: "string" },
+				...WRITE_GUARD,
 				images: {
 					type: "array",
 					maxItems: 12,
@@ -927,7 +955,9 @@ const TOOLS: Tool[] = [
 			let filed: Filed;
 			try {
 				filed = await fileItem(c.db, {
+					who: { ...c, attempt: a.attempt, version: a.version },
 					item: {
+						acceptance: a.acceptance,
 						title: a.title,
 						kind: a.kind,
 						// Without one, the board's setting for the kind.
@@ -956,6 +986,10 @@ const TOOLS: Tool[] = [
 			}
 			const { id, repeats } = filed;
 			const out = changed(c, id, blocked !== undefined ? `Added (wb-${getItem(c.db, blocked)!.ref} now waits on it)` : "Added", filed.warnings);
+			if (filed.attempt) {
+				out.text += "\nAttempt " + filed.attempt + " · pass as attempt on writes.";
+				out.data = { ...out.data, attempt: filed.attempt };
+			}
 			if (filed.goesAhead) {
 				out.text += `\n\n${filed.goesAhead}`;
 				out.data = { ...out.data, goes_ahead: filed.goesAhead };
@@ -982,7 +1016,10 @@ const TOOLS: Tool[] = [
 				priority: { type: "integer", enum: [1, 2, 3] },
 				area: { type: "string" },
 				body: str("Replaces the details."),
+				acceptance: { type: "string" },
+				...WRITE_GUARD,
 				options: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 12, description: "Replaces the choices." },
+				approval: { type: "string", enum: ["explicit", "routine"] },
 				default: ASK_PARAMS.default,
 				decide_by: { type: "string" },
 				pick: { type: "string", enum: ["one", "many"] },
@@ -1000,7 +1037,7 @@ const TOOLS: Tool[] = [
 		run(a, c) {
 			const id = itemId(c, a.ref);
 			let patch: ItemPatch = askPatch(a);
-			for (const k of ["title", "kind", "owner", "status", "priority", "area", "body", "options", "branch"] as const)
+			for (const k of ["title", "kind", "owner", "status", "priority", "area", "body", "options", "branch", "acceptance"] as const)
 				if (a[k] !== undefined) (patch as Json)[k] = a[k];
 			if (a.project !== undefined) patch.project = projectOf(c, a.project)!;
 			if (a.for !== undefined) patch.for_person = a.for;
@@ -1012,9 +1049,18 @@ const TOOLS: Tool[] = [
 			} catch (e) {
 				throw new ToolError((e as Error).message);
 			}
-			if (a.waits_on?.length) waitOn(c.db, id, a.waits_on.map((r: string) => itemId(c, r)), "agent");
-			if (a.not_waiting_on?.length) removeLinks(c.db, id, a.not_waiting_on.map((r: string) => itemId(c, r)));
-			updateItem(c.db, id, patch, "agent", a.note ?? "");
+			c.db.transaction(() => {
+				const who = { ...c, attempt: a.attempt, version: a.version };
+				guardWrite(c.db, id, who, patch.status);
+				if (a.waits_on?.length && patch.status && patch.status !== "waiting") throw new Error("Cannot add a blocker and leave waiting together.");
+				if (a.waits_on?.length) waitOn(c.db, id, a.waits_on.map((r: string) => itemId(c, r)), "agent");
+				if (a.not_waiting_on?.length) removeLinks(c.db, id, a.not_waiting_on.map((r: string) => itemId(c, r)), "agent");
+				if (patch.status === "doing") {
+					if (!c.session && !a.attempt && !c.run) throw new Error("Use start_item to claim work.");
+					claim(c.db, id, who, patch);
+					if (a.note?.trim()) addNote(c.db, id, a.note.trim(), "agent");
+				} else updateItem(c.db, id, patch, "agent", a.note ?? "");
+			}).immediate();
 			const i = getItem(c.db, id)!;
 			// A status change or a note says nothing new about the brief; rewording it does.
 			const reworded = a.title !== undefined || a.body !== undefined || a.kind !== undefined || a.owner !== undefined;
@@ -1027,8 +1073,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "attach_image",
-		description:
-			"Puts a picture under an item's details. Needs a file: `adb exec-out screencap -p > shot.png`, Playwright's page.screenshot({ path }) or `chromium --headless --screenshot=shot.png <url>`.",
+		description: "Attach a screenshot with a caption to an item.",
 		input: obj({ ref: REF, ...IMAGE_SOURCE, caption: CAPTION }, ["ref", "caption"]),
 		hints: WRITE,
 		async run(a, c) {
@@ -1041,7 +1086,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "image",
-		description: "get: shows a picture attached to an item (ids in get_item). remove: takes a wrong or outdated one off; the history keeps a line.",
+		description: "Show or remove an attachment by its get_item image ID. Removals stay in history.",
 		input: obj({ action: action(["get", "remove"]), id: { type: "integer", description: "The image's id." } }, ["action", "id"]),
 		hints: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 		run: byAction({
@@ -1063,14 +1108,17 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "start_item",
-		description: "Marks an item doing and links it to this session.",
-		input: obj({ ref: REF, branch: str("Your branch."), session: str("Default: this server's.") }, ["ref"]),
-		hints: { ...WRITE, idempotentHint: true },
+		description: 'Claim ref or "next". Keep the returned attempt for writes.',
+		input: obj({ ref: REF, project: PROJECT, branch: { type: "string" }, session: { type: "string" }, provider: { type: "string" }, ...WRITE_GUARD }, ["ref"]),
+		hints: WRITE,
 		run(a, c) {
-			const id = itemId(c, a.ref);
-			const session = a.session ?? c.session;
-			updateItem(c.db, id, { status: "doing", ...(a.branch ? { branch: a.branch } : {}), ...(session ? { session } : {}) }, "agent");
-			return changed(c, id, "Started");
+			const target = a.ref === "next" ? projectOf(c, a.project)! : itemId(c, a.ref);
+			const who = { ...c, session: a.session ?? c.session, provider: a.provider ?? c.provider, attempt: a.attempt, version: a.version };
+			const { id, attempt, brief } = claim(c.db, target, who, a.branch ? { branch: a.branch } : {});
+			const out = changed(c, id, "Started");
+			out.data = { ...out.data, attempt, brief };
+			out.text += "\nAttempt " + attempt + " · pass as attempt on writes.\n" + JSON.stringify(brief);
+			return out;
 		},
 	},
 	{
@@ -1080,6 +1128,8 @@ const TOOLS: Tool[] = [
 		input: obj(
 			{
 				ref: REF,
+				...WRITE_GUARD,
+				...HANDOFF_FIELDS,
 				reason: str("What it waits on.", { minLength: 1 }),
 				on: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 12, description: "Items it waits on (all of them)." },
 			},
@@ -1088,39 +1138,50 @@ const TOOLS: Tool[] = [
 		hints: WRITE,
 		run(a, c) {
 			const id = itemId(c, a.ref);
-			// Waiting on nothing but a merge: it's finished, and says so instead.
-			if (!a.on?.length && waitsForMerge(a.reason)) throw new Error(MERGE_WAIT);
-			if (a.on?.length) waitOn(c.db, id, a.on.map((r: string) => itemId(c, r)), "agent");
-			else updateItem(c.db, id, { status: "waiting" }, "agent");
-			addNote(c.db, id, a.reason.trim(), "agent");
+			c.db.transaction(() => {
+				guardWrite(c.db, id, { ...c, attempt: a.attempt, version: a.version }, "waiting");
+				// Waiting on nothing but a merge: it's finished, and says so instead.
+				if (!a.on?.length && waitsForMerge(a.reason)) throw new Error(MERGE_WAIT);
+				if (a.on?.length) {
+					updateItem(c.db, id, handoffFields(a), "agent");
+					waitOn(c.db, id, a.on.map((r: string) => itemId(c, r)), "agent");
+				} else updateItem(c.db, id, { ...handoffFields(a), status: "waiting" }, "agent");
+				addNote(c.db, id, a.reason.trim(), "agent");
+			}).immediate();
 			return changed(c, id, "Waiting:");
 		},
 	},
 	{
 		name: "finish_item",
 		description: "Marks done: the work is complete, merged or not. Note: what changed and where (commit, branch, PR). Items waiting on it go back to todo.",
-		input: obj({ ref: REF, note: str("What changed and where.") }, ["ref"]),
+		input: obj({ ref: REF, ...WRITE_GUARD, ...HANDOFF_FIELDS, note: str("What changed and where.") }, ["ref"]),
 		hints: WRITE,
 		run(a, c) {
 			const id = itemId(c, a.ref);
-			updateItem(c.db, id, { status: "done" }, "agent", a.note ?? "");
+			c.db.transaction(() => {
+				guardWrite(c.db, id, { ...c, attempt: a.attempt, version: a.version }, "done");
+				updateItem(c.db, id, { status: "done", ...handoffFields(a) }, "agent", a.note ?? "");
+			}).immediate();
 			return changed(c, id, "Done:");
 		},
 	},
 	{
 		name: "drop_item",
 		description: "Closes an item as dropped, with why.",
-		input: obj({ ref: REF, reason: str("Why.") }, ["ref"]),
+		input: obj({ ref: REF, ...WRITE_GUARD, reason: str("Why.") }, ["ref"]),
 		hints: WRITE,
 		run(a, c) {
 			const id = itemId(c, a.ref);
-			updateItem(c.db, id, { status: "dropped" }, "agent", a.reason ?? "");
+			c.db.transaction(() => {
+				guardWrite(c.db, id, { ...c, attempt: a.attempt, version: a.version }, "dropped");
+				updateItem(c.db, id, { status: "dropped" }, "agent", a.reason ?? "");
+			}).immediate();
 			return changed(c, id, "Dropped:");
 		},
 	},
 	{
 		name: "add_note",
-		description: "Adds a line to an item's history: progress, a result, or {{name}}'s words from the conversation.",
+		description: "Log progress, results or the user’s exact words.",
 		input: obj({ ref: REF, text: str("Markdown.", { minLength: 1 }) }, ["ref", "text"]),
 		hints: WRITE,
 		run(a, c) {
@@ -1131,8 +1192,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "answer_decision",
-		description:
-			"Records the answer to a decision, only one {{name}} gave in the conversation. An option, its number or their words; pick many: a list.",
+		description: "Record only an answer the user gave in this conversation. Use a list for multiple choices.",
 		input: obj(
 			{
 				ref: REF,
@@ -1155,7 +1215,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "list_rulings",
-		description: "{{name}}'s standing answers, one line each. Read before you ask; follow them.",
+		description: "Read and follow standing decisions before asking.",
 		input: obj({
 			project: ALL_PROJECTS,
 			q: str("Words."),
@@ -1171,7 +1231,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "add_ruling",
-		description: "Writes down one of {{name}}'s standing answers, one plain line. Only what {{name}} decided, never your preference.",
+		description: "Record a rule the user stated in one line.",
 		input: obj(
 			{
 				text: str("One line.", { minLength: 1, maxLength: 400 }),
@@ -1190,8 +1250,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "update_ruling",
-		description:
-			'Rewrites a ruling: turn a drafted "<question>: <answer>" into one clear line, never changing what was decided. Or moves it, or retire it when it no longer holds.',
+		description: "Clarify a draft without changing its meaning, move or retire a ruling.",
 		input: obj(
 			{
 				id: { type: "integer", minimum: 1 },
@@ -1220,8 +1279,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "report",
-		description:
-			"HTML report pages in a project's sidebar. list; read (text or html); publish a self-contained page (the same name adds a version): it runs sandboxed with a `wb` object (wb.items(), wb.trackers(), wb.git(), wb.fetch(source, path), wb.state) and CSS vars --wb-bg, --wb-ink, --wb-accent; icon sets a report's icon. Every report needs its own icon, in colour.",
+		description: "Sandboxed HTML reports. Publish a full page with a unique colour icon. Reusing the name adds a version. API includes wb.items(), wb.git(), wb.trackers(), wb.fetch(source,path) and wb.state. Theme vars --wb-bg, --wb-ink, --wb-accent.",
 		input: obj(
 			{
 				action: action(["list", "read", "publish", "icon"]),
@@ -1298,7 +1356,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "add_link",
-		description: "Adds a bookmark to a project's sidebar: a console, a dashboard, a deployed page.",
+		description: "Bookmark a URL in the project sidebar.",
 		input: obj(
 			{
 				label: str("Name.", { minLength: 1, maxLength: 120 }),
@@ -1317,8 +1375,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "vault_list",
-		description:
-			"Names and notes of the vault secrets a project may use, never a value. {{name}} allows it in a window on their computer (waits up to 2 minutes). Once per session at most.",
+		description: "List names and notes only. Local approval required within 2 minutes. Once per session.",
 		input: obj(
 			{
 				reason: str("One sentence {{name}} reads.", { minLength: 3, maxLength: 300 }),
@@ -1334,8 +1391,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "vault_get",
-		description:
-			"Vault secrets by name (vault_list), after {{name}} allows it in a window on their computer (waits up to 2 minutes). Ask for all one task needs in one call. deliver file (default): a private .env file, deleted after 15 minutes; you get its path: `set -a; . <path>; set +a`. Never print, copy or commit the values. text: the values in the reply, only when you must place one yourself.",
+		description: "Request all needed secrets once. Local approval required within 2 minutes. Default returns a private .env path valid for 15 minutes. Use text only when essential. Never print, copy or commit values.",
 		input: obj(
 			{
 				names: { type: "array", items: str("E.g. CLOUDFLARE_API_TOKEN.", { minLength: 1, maxLength: 200 }), minItems: 1, maxItems: 20 },
@@ -1354,8 +1410,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "tracker",
-		description:
-			"Status trackers: live readings such as quotas (EAS builds, CI minutes), each meter ok, warn or bad. list (with the global ones); get (with history); record a manual tracker's reading; refresh self-reading ones now; define (add or change; kind manual, command or a preset: presets lists them); remove (only when {{name}} asks). A command runs on {{name}}'s computer every interval: only when asked. With a max, meters warn at 75% and turn bad at 90% unless warn/bad say otherwise.",
+		description: "Monitor quotas and status. List includes globals. Get history, record manual readings, refresh, or define by manual, command or preset. Only remove or schedule local commands when asked. With a max, warn at 75% and flag bad at 90% by default.",
 		input: obj(
 			{
 				action: action(["list", "get", "record", "refresh", "define", "remove", "presets"]),
@@ -1470,8 +1525,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "job",
-		description:
-			'Long local work (a build, a training run), shown per computer on the board. Best run as `wb job run "title" -- <command>`, which reports itself. Else start (gives its id), update now and then, finish.',
+		description: "Track long jobs by computer. Prefer `wb job run \"title\" -- <command>`. Otherwise start, update and finish using the returned id.",
 		input: obj(
 			{
 				action: action(["start", "update", "finish"]),
@@ -1582,7 +1636,7 @@ async function callTool(params: Json, c: Conn, era: Era): Promise<Json> {
 	const bad = check(args, tool.input, "");
 	if (bad) return fail(bad);
 	// A sign of life (alive.ts): a call that acts on an item (reads don't count), or from the session an item was
-	// started in. After the call, so start_item's own session counts, and whether the call worked or not. The image's
+	// started in. After the call, so start_item's own session counts, and only if the operation succeeded. The image's
 	// item is looked up first: remove takes the image away.
 	const acted = ACTS_ON_ITEM.has(tool.name)
 		? typeof args.ref === "string"
@@ -1596,6 +1650,7 @@ async function callTool(params: Json, c: Conn, era: Era): Promise<Json> {
 		// Defaults whose deadline passed go ahead first, so what the tool reads or changes is current (asks.ts).
 		applyDue(c.db);
 		const out = await tool.run(args, c);
+		alive();
 		const content: Json[] = [{ type: "text", text: out.text }];
 		if (out.image) content.push({ type: "image", ...out.image });
 		if (since(era, "2025-06-18")) for (const l of out.links ?? []) content.push({ type: "resource_link", ...l });
@@ -1604,8 +1659,6 @@ async function callTool(params: Json, c: Conn, era: Era): Promise<Json> {
 		if (e instanceof RpcError) throw e;
 		// Everything a tool refuses (a bad ref, a validation rule) is something the model can fix.
 		return fail((e as Error).message || String(e));
-	} finally {
-		alive();
 	}
 }
 
@@ -1692,9 +1745,9 @@ type Prompt = {
 };
 
 const TRACKING = `Track it on the workbench with this server's tools:
-- start_item now (it links this session to the item); add the branch once you have one.
+- Use start_item to claim it. Read the brief and keep the returned attempt for writes. Add the branch once you have one.
 - add_note for what {{name}} should know along the way; wait_item when you're blocked, saying on what. When it's something {{name}} has to answer or do, file it as its own item and wait on it (add_item with blocks: this item, or wait_item with on): the board resumes you when it's answered.
-- finish_item with a note on what changed and where (commit, branch, PR), as soon as the work is complete: on a branch that isn't merged yet, it's still done.
+- finish_item with a note, verification, remaining risks, branch, revision and merge_target where known, as soon as the work is complete: on a branch that isn't merged yet, it's still done.
 - Decide what you can yourself. Anything you leave for {{name}} is its own item (add_item): a check, a decision with your recommendation, or a notice of what changed. It makes sense without opening anything else, with a screenshot for anything on screen (attach_image).
 - This item's images, if it lists any, are part of the brief: read them with get_image.`;
 
@@ -1740,7 +1793,7 @@ const PROMPTS: Prompt[] = [
 				.map((x) => x.i);
 			const list = items.length ? items.map((i) => `- ${itemLine(c, i, false)}`).join("\n") : "(nothing open for agents)";
 			const focus = goal ? `\nThe active goal is "${goal.title}"${goal.due ? `, ${dueText(goal.due)}` : ""}: prefer work that serves it (those items name it).\n` : "";
-			return `Here is the open agent work in ${slug}, most urgent first (doing, then todo in the order ${yourName(c.db)} set, then the rest${goal ? " with the active goal's first" : ""} by priority, then waiting):\n${focus}\n${list}\n\nPick the item to do next: one already in progress in this session, else the first todo in the list${goal ? " (for work with no set order, the active goal's first)" : ""}. Read it with get_item, tell me which one you picked and why in a sentence, then do it.\n\n${personal(TRACKING, c)}`;
+			return `Here is the open agent work in ${slug}, most urgent first (doing, then todo in the order ${yourName(c.db)} set, then the rest${goal ? " with the active goal's first" : ""} by priority, then waiting):\n${focus}\n${list}\n\nThe next eligible task is ${nextTask(c.db, slug)?.title ?? "unavailable"}. Resume an existing assignment in this session or use start_item with ref "next" and project "${slug}" for an atomic claim. Use the returned brief and get_item for full context. Don't start it twice.\n\n${personal(TRACKING, c)}`;
 		},
 	},
 	{
@@ -1955,9 +2008,10 @@ export function stdioSession(state: StdioState) {
 			transport: "stdio",
 			db: d,
 			project: defaultProject(d),
-			session: process.env.CLAUDE_CODE_HOST_SESSION_ID,
-			run: runOf(process.env.WB_RUN),
+			...sessionIdentity(),
+
 			device: thisComputer(),
+			folder: process.cwd(),
 			get legacy() {
 				return state.agreed;
 			},
@@ -2103,7 +2157,7 @@ export async function mcpHttp(req: Request, db: Db, { loopback, cloud = false, d
 	const session = req.headers.get("x-wb-session")?.trim();
 	// The run the board started that this connection serves (the relay sends WB_RUN as x-wb-run): its permission prompt.
 	const run = runOf(req.headers.get("x-wb-run"));
-	const conn: Conn = { transport: "http", db, project, header: hv ?? undefined, ...(session && /^[\w.:-]{1,120}$/.test(session) ? { session } : {}), ...(run ? { run } : {}), ...(device ? { device } : {}) };
+	const conn: Conn = { transport: "http", db, provider: req.headers.get("x-wb-provider") ?? undefined, project, header: hv ?? undefined, ...(session && /^[\w.:-]{1,120}$/.test(session) ? { session } : {}), ...(run ? { run } : {}), ...(device ? { device } : {}) };
 
 	const one = async (m: unknown): Promise<{ reply: Json | null; status: number }> => {
 		if (!validRpc(m)) return answer(m, conn);

@@ -385,7 +385,7 @@ function bugBody(db: Db, item: Item, s: Step, total: number, words: string, righ
 		`Found by running the check wb-${item.ref} (${item.title}) on ${device || "a device"}.`,
 		stepMd,
 		right ? `**What should happen**\n${right}` : "**What should happen**\nAs the step above says.",
-		`**What ${yourName(db) || "Kostas"} saw**\n${words ? quote(words) : "No words: see the photo."}`,
+		`**What ${yourName(db) || "Konstantinos"} saw**\n${words ? quote(words) : "No words: see the photo."}`,
 	].join("\n\n");
 }
 

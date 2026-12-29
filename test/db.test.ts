@@ -160,7 +160,7 @@ describe("reports", () => {
 describe("settings", () => {
 	test("defaults, writes and checks", () => {
 		const d = freshDb();
-		expect(getSetting(d, "name")).toBe("Kostas");
+		expect(getSetting(d, "name")).toBe("Konstantinos");
 		expect(getSetting(d, "backups.keep")).toBe(14);
 		updateSettings(d, { name: "Sam", "day.start": 6 });
 		expect(getSettings(d)).toMatchObject({ name: "Sam", "day.start": 6 });

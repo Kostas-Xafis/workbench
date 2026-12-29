@@ -11,7 +11,7 @@ import { freshDb } from "./helpers";
 
 const board = () => {
 	const db = freshDb();
-	updateSettings(db, { name: "Kostas", "agents.on": true, "agents.at-once": 3, "agents.per-day": 5, "agents.day-dollars": 0 });
+	updateSettings(db, { name: "Konstantinos", "agents.on": true, "agents.at-once": 3, "agents.per-day": 5, "agents.day-dollars": 0 });
 	return { db, maria: addPerson(db, "Maria").id, ana: addPerson(db, "Ana").id };
 };
 /** A run row, as if it had started: `ended` or still going. */

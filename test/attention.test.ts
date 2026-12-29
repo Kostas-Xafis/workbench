@@ -1,5 +1,4 @@
-// The attention round's pieces working together: an answer (clicked or gone ahead by default) resumes the work that
-// waits on it and drafts a ruling; notices never count as waiting on Kostas, in goals or stale flags.
+// Both explicit answers and timed defaults release waiting work. Only human answers draft a ruling.
 import { describe, expect, test } from "bun:test";
 import { addItem, answerItem, getItem, updateItem } from "../src/db";
 import { applyDue, resolveAsk, sqlTime } from "../src/asks";
@@ -24,17 +23,17 @@ describe("attention round, together", () => {
 		expect(listRulings(db, { project: "demo" }).some((r) => r.text.includes("PDF"))).toBe(true);
 	});
 
-	test("a default that goes ahead at its deadline does the same", () => {
+	test("a routine default releases work at its deadline and records the source without drafting a ruling", () => {
 		const db = freshDb();
-		const d = addItem(db, { title: "Choose the export format", project: "demo", kind: "decision", owner: "kostas", options: ["PDF", "PNG"], default_answer: "2", body: BRIEF }, "agent");
+		const d = addItem(db, { title: "Choose the export format", project: "demo", kind: "decision", owner: "kostas", options: ["PDF", "PNG"], approval: "routine", default_answer: "2", body: BRIEF }, "agent");
 		const t = addItem(db, { title: "Build the export", project: "demo" }, "agent");
 		updateItem(db, t, { status: "doing" }, "agent");
 		waitOn(db, t, [d], "agent");
 		db.query("UPDATE items SET decide_by = ? WHERE id = ?").run(sqlTime(new Date(Date.now() - 3600e3)), d);
 		applyDue(db);
-		expect(getItem(db, d)!.answer).toBe("PNG");
+		expect(getItem(db, d)).toMatchObject({ status: "done", answer: "PNG", answer_source: "default" });
 		expect(getItem(db, t)!.status).toBe("todo");
-		expect(listRulings(db, { project: "demo" }).some((r) => r.text.includes("PNG"))).toBe(true);
+		expect(listRulings(db, { project: "demo" })).toHaveLength(0);
 	});
 
 	test("Got it on a notice resumes what waits on it, and drafts no ruling", () => {

@@ -403,7 +403,7 @@ export class MemberView {
 	 * what waits on an item, and what it waits on, are counted again from what they see; what describes the owner's
 	 * computer (commands, run folders, process ids, which device started a run, its session there) goes. */
 	fields(r: Record<string, unknown>) {
-		for (const k of ["command", "continueCommand", "cwd", "pid", "tag", "started_from"]) delete r[k];
+		for (const k of ["command", "continueCommand", "cwd", "pid", "tag", "started_from", "session_device", "computer"]) delete r[k];
 		if (typeof r.item_id === "number" && "started_at" in r) for (const k of ["session", "desktop"]) delete r[k];
 		// A project's folder only as maskedPath has it (no account name): a member's own computer finds its copy by it,
 		// and by its remote, to run their agents. Where the owner's own computers keep it goes.
@@ -625,7 +625,7 @@ function bodyRefusal(db: Db, a: Asker, body: Record<string, unknown>): string | 
 /* ---------- What a member writes ---------- */
 
 /** Item fields only the owner sets: what Merge it merges, what an agent resumes, what goes ahead by itself. */
-const OWNER_FIELDS = ["branch", "session", "default_answer", "recommended", "decide_by"];
+const OWNER_FIELDS = ["branch", "session", "revision", "merge_target", "default_answer", "recommended", "decide_by", "approval"];
 
 /* ---------- The guard ---------- */
 
