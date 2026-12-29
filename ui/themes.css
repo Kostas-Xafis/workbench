@@ -1,0 +1,53 @@
+/* Each preview uses the same tokens as the page. The mode still controls the system widgets,
+   status colors and charts in base.css and the individual views. */
+:root[data-palette] { --st-yours: var(--accent); --st-yours-bg: var(--accent-bg); }
+.lk-preview[data-palette="classic"] {
+	--bg: #f6f5f2; --card: #ffffff; --sunk: #efede8; --ink: #1d1c1a; --muted: #6f6b64; --accent: #3d5afe; --accent-bg: #e8ecff;
+}
+:root[data-tone="dark"] .lk-preview[data-palette="classic"] {
+	--bg: #151514; --card: #1f1f1d; --sunk: #191918; --ink: #ecebe8; --muted: #a29e96; --accent: #8c9eff; --accent-bg: #23284a;
+}
+:root[data-palette="tide"], .lk-preview[data-palette="tide"] {
+	--bg: #f0f7f6; --card: #fcfffe; --sunk: #dfefed; --ink: #112e34; --muted: #46666c; --faint: #607d82; --line: #cbdedb; --hover: #e0efed;
+	--accent: #006c69; --accent-ink: #ffffff; --accent-bg: #d3efea;
+	--st-running: #345ba1; --st-running-bg: #e5eeff;
+}
+:root[data-tone="dark"][data-palette="tide"], :root[data-tone="dark"] .lk-preview[data-palette="tide"] {
+	--bg: #0c2027; --card: #142d35; --sunk: #091a21; --ink: #e4f6f4; --muted: #99bcbf; --faint: #72989f; --line: #2a4650; --hover: #1e3c46;
+	--accent: #5de0cb; --accent-ink: #072726; --accent-bg: #14403f;
+	--st-running: #8cbbff; --st-running-bg: #1b3555;
+}
+:root[data-palette="dune"], .lk-preview[data-palette="dune"] {
+	--bg: #fbf5eb; --card: #fffdf8; --sunk: #f2e7d6; --ink: #39261e; --muted: #745c4d; --faint: #947966; --line: #e8d9c6; --hover: #f4e9dc;
+	--accent: #a14420; --accent-ink: #ffffff; --accent-bg: #f9e3d3;
+}
+:root[data-tone="dark"][data-palette="dune"], :root[data-tone="dark"] .lk-preview[data-palette="dune"] {
+	--bg: #211b18; --card: #302722; --sunk: #1b1614; --ink: #faede0; --muted: #c3ad9c; --faint: #a28a7a; --line: #4a3b32; --hover: #3c3029;
+	--accent: #ffac79; --accent-ink: #391d0c; --accent-bg: #503122;
+}
+:root[data-palette="iris"], .lk-preview[data-palette="iris"] {
+	--bg: #f6f4fc; --card: #fefeff; --sunk: #ebe6f8; --ink: #28223d; --muted: #635c78; --faint: #847c99; --line: #ded8ef; --hover: #eee9fa;
+	--accent: #6b3dbf; --accent-ink: #ffffff; --accent-bg: #ede4ff;
+}
+:root[data-tone="dark"][data-palette="iris"], :root[data-tone="dark"] .lk-preview[data-palette="iris"] {
+	--bg: #1a1727; --card: #262238; --sunk: #151320; --ink: #f3edff; --muted: #bbb1d5; --faint: #9489b0; --line: #403954; --hover: #352f47;
+	--accent: #c2a5ff; --accent-ink: #271443; --accent-bg: #402f61;
+}
+
+#lk-theme { flex-direction: column; align-items: stretch; gap: var(--sp-3); container-type: inline-size; }
+#lk-theme > .so-ctl { display: block; width: 100%; }
+.lk-palettes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+.lk-palettes label { position: relative; display: grid; gap: var(--sp-2); cursor: pointer; font-size: var(--fs-13); }
+.lk-palettes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.lk-preview { display: block; width: 100%; height: auto; border-radius: var(--r-md); }
+.lk-tile { border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--line); }
+.lk-palettes label:hover .lk-tile { box-shadow: 0 0 0 1px var(--muted); }
+.lk-palettes input:checked + .lk-tile { box-shadow: 0 0 0 2px var(--accent); }
+.lk-palettes input:focus-visible + .lk-tile { outline: 2px solid var(--ink); outline-offset: 3px; }
+.lk-name { display: flex; align-items: center; gap: var(--sp-1); justify-content: center; }
+.lk-name svg { display: none; width: 14px; height: 14px; }
+.lk-palettes input:checked ~ .lk-name { color: var(--accent); font-weight: 600; }
+.lk-palettes input:checked ~ .lk-name svg { display: block; }
+@container (max-width: 430px) {
+	.lk-palettes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

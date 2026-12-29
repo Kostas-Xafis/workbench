@@ -76,6 +76,7 @@ import setupJs from "../ui/setup.js" with { type: "file" };
 import shareJs from "../ui/share.js" with { type: "file" };
 import swJs from "../ui/sw.js" with { type: "file" };
 import takeJs from "../ui/take.js" with { type: "file" };
+import themesCss from "../ui/themes.css" with { type: "file" };
 import timeJs from "../ui/time.js" with { type: "file" };
 import topCss from "../ui/top.css" with { type: "file" };
 import trackersCss from "../ui/trackers.css" with { type: "file" };
@@ -159,6 +160,7 @@ export const UI: Record<string, string> = {
 	"share.js": shareJs,
 	"sw.js": swJs,
 	"take.js": takeJs,
+	"themes.css": themesCss,
 	"time.js": timeJs,
 	"top.css": topCss,
 	"trackers.css": trackersCss,

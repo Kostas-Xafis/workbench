@@ -5,7 +5,7 @@ import type { Report } from "./db";
  * so `window.wb` asks the board that frames it, which answers read-only questions only.
  */
 const CLIENT = `(() => {
-	// The theme picked on the board (Settings → About): ?wbtheme= on the frame's address, so the first paint is
+	// The theme picked on the board (Settings → Appearance): ?wbtheme= on the frame's address, so the first paint is
 	// right, then "theme" messages. The --wb-* colours follow it, and so do the page's own prefers-color-scheme
 	// rules: where the pick differs from the system, their media queries are flipped.
 	let theme = "";
@@ -31,14 +31,26 @@ const CLIENT = `(() => {
 		for (const s of document.styleSheets) { try { walk(s.cssRules); } catch {} }
 		for (const el of document.querySelectorAll("link[media], style[media], source[media]")) fix(el, () => el.media, (t) => { el.media = t; });
 	};
-	const setTheme = (t) => { theme = t === "light" || t === "dark" ? t : ""; applyTheme(); };
-	setTheme(new URLSearchParams(location.search).get("wbtheme"));
+	// A custom palette follows the same path as the mode. Allow only the seven hex colors from
+	// settings-look.js, and put them before the report's styles so it can still override the defaults.
+	const palette = document.getElementById("wb-colors");
+	const tokens = ["bg", "card", "ink", "muted", "line", "hover", "accent"];
+	const setTheme = (t, colors) => {
+		theme = t === "light" || t === "dark" ? t : "";
+		const values = typeof colors === "string" ? colors.split(".") : [];
+		palette.textContent = values.length === tokens.length && values.every((v) => /^[0-9a-f]{6}$/i.test(v))
+			? ":root[data-wb-palette]{" + tokens.map((k, i) => "--wb-" + k + ":#" + values[i]).join(";") + "}" : "";
+		document.documentElement.toggleAttribute("data-wb-palette", !!palette.textContent);
+		applyTheme();
+	};
+	const query = new URLSearchParams(location.search);
+	setTheme(query.get("wbtheme"), query.get("wbcolors"));
 	addEventListener("DOMContentLoaded", applyTheme);
 	addEventListener("load", applyTheme);
 	os.addEventListener("change", applyTheme);
 	// In the desktop app (the board adds wbapp=1), zoom keys and Ctrl + scroll go up to the board, which zooms the
 	// whole window; a browser zooms by itself, so nothing is caught there.
-	if (parent !== window && new URLSearchParams(location.search).get("wbapp") === "1") {
+	if (parent !== window && query.get("wbapp") === "1") {
 		const zoom = (step) => parent.postMessage({ wb: 1, event: "zoom", step }, "*");
 		addEventListener("keydown", (e) => {
 			if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -68,7 +80,7 @@ const CLIENT = `(() => {
 		const m = e.data;
 		if (e.source !== parent || !m || m.wb !== 1) return;
 		if (m.event === "refresh") return refresh.forEach((f) => { try { f(); } catch (err) { console.error(err); } });
-		if (m.event === "theme") return setTheme(m.theme);
+		if (m.event === "theme") return setTheme(m.theme, m.colors);
 		const p = pending.get(m.id);
 		if (!p) return;
 		pending.delete(m.id);
@@ -131,7 +143,7 @@ export const REPORT_CSP =
 
 export function withBridge(html: string, report: Pick<Report, "id" | "project" | "name" | "title">, version: number) {
 	const meta = JSON.stringify({ ...report, version }).replace(/</g, "\\u003c");
-	const head = `<script>${CLIENT.replace("__REPORT__", () => meta)}</script><style>${THEME}</style>`;
+	const head = `<style>${THEME}</style><style id="wb-colors"></style><script>${CLIENT.replace("__REPORT__", () => meta)}</script>`;
 	const at = html.match(/<head\b[^>]*>/i);
 	if (at) return html.slice(0, at.index! + at[0].length) + head + html.slice(at.index! + at[0].length);
 	const doctype = html.match(/^\s*<!doctype[^>]*>/i);
