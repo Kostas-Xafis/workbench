@@ -203,7 +203,7 @@ function cuRender(moved = false) {
 		${s.type === "cover" || s.type === "end" ? "" : `<div class="cu-foot"><button type="button" class="ghost" data-cu="prev"${cu.at ? "" : " disabled"} aria-label="Back">${cuIcon(CU_ARROW.prev)}</button><span>${cu.at + (cu.slides[0].type === "cover" ? 0 : 1)} of ${last - (cu.slides[0].type === "cover" ? 1 : 0)}</span><button type="button" class="primary" data-cu="next">Next ${cuIcon(CU_ARROW.next)}</button></div>`}`);
 	if (moved) {
 		// The slide comes in from the side it was asked from; the next picture is fetched ahead, so it's there at once.
-		$(".cu-slide", catchEl).animate?.(matchMedia("(prefers-reduced-motion: reduce)").matches ? [] : [{ opacity: 0, translate: `${24 * cu.dir}px 0` }, { opacity: 1, translate: "0 0" }], { duration: 180, easing: "ease-out" });
+		playMotion($(".cu-slide", catchEl), [{ opacity: 0, transform: `translateX(${24 * cu.dir}px)` }, { opacity: 1, transform: "none" }], 180);
 		$(".cu-slide", catchEl).scrollTop = 0;
 		catchEl.focus({ preventScroll: true });
 	}

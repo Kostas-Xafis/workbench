@@ -41,6 +41,10 @@
 .ib-list .k-row { position: relative; z-index: 1; background: var(--card); touch-action: pan-y; }
 .ib-list .k-row:hover { background: var(--hover); }
 .ib-list .k-row.is-sel { background: var(--accent-bg); }
+/* The swipe handler disables this while dragging. Only the return to rest is eased. */
+@media (prefers-reduced-motion: no-preference) and (pointer: coarse) {
+	.ib-list .k-row { transition: translate .16s var(--ease-out); }
+}
 /* The meta line may take two lines here: what it recommends and when it goes ahead both matter. */
 .ib-list .k-meta { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .ib-grp { font-size: var(--fs-11); font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); padding: var(--sp-4) var(--sp-4) 6px; }
@@ -87,7 +91,7 @@
 .ib-fh b, .ib-fh-n, .ib-fh button { white-space: nowrap; }
 .ib-fh-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ib-bar { height: 3px; background: var(--line); }
-.ib-bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.ib-bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 
 /* "Accept N recommendations": the list it asks about. */
 dialog.k-confirm.ib-confirm { width: min(560px, calc(100vw - 16px)); }

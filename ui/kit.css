@@ -53,6 +53,11 @@ dialog.k-confirm.k-anchored::backdrop { background: transparent; }
 .ref { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); background: var(--hover); border: 0; border-radius: 5px; padding: 1px 5px; cursor: copy; }
 .ref:hover { color: var(--accent); }
 .ref.copied { color: var(--check); }
+/* A small confirmation for a successful action. */
+@keyframes confirm-in { from { transform: scale(.8); } 60% { transform: scale(1.06); } }
+@media (prefers-reduced-motion: no-preference) {
+	.ref.copied, .ib-calm .gl, .ck-end .big:not(.fail) svg { animation: confirm-in .24s ease-out; }
+}
 .empty { color: var(--muted); font-size: 13px; padding: 18px 2px; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 0 6px; margin-left: 4px; white-space: nowrap; font-size: 12px; font-weight: 500; }
 /* In a row's meta line: stalled, or waiting a week (stale.ts). */

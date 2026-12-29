@@ -147,7 +147,8 @@ function pjCounts() {
 }
 function pjTabs() {
 	const n = pjCounts();
-	return PJ_TABS.map(([k, label]) => `<button type="button" role="tab" id="pj-tab-${k}" data-tab="${k}" aria-selected="${pv.tab === k}" aria-controls="pj-pane-${k}" tabindex="${pv.tab === k ? 0 : -1}">${label}${n[k] ? ` <span class="pj-n">${n[k]}</span>` : ""}</button>`).join("");
+	return PJ_TABS.map(([k, label]) => `<button type="button" role="tab" id="pj-tab-${k}" data-tab="${k}" aria-selected="${pv.tab === k}" aria-controls="pj-pane-${k}" tabindex="${pv.tab === k ? 0 : -1}">
+		${label}${n[k] ? ` <span class="pj-n">${n[k]}</span>` : ""}${pv.tab === k ? '<span class="pj-underline"></span>' : ""}</button>`).join("");
 }
 
 /* ---------- Work ---------- */
@@ -388,9 +389,13 @@ function projectDraw() {
 
 function pjSetTab(tab) {
 	if (pv.tab === tab) return;
+	const index = (name) => PJ_TABS.findIndex(([key]) => key === name);
+	const transformOrigin = index(tab) > index(pv.tab) ? "left" : "right";
 	pv.tab = tab;
 	localSet("project.tab", tab);
 	projectDraw();
+	// Only a tab switch draws in the underline. Counts can change on any refresh.
+	playMotion($(".pj-underline"), [{ transformOrigin, transform: "scaleX(0)" }, { transformOrigin, transform: "none" }], 180);
 	if (tab === "done") loadProjectDone();
 	if (tab === "rulings") loadRulings();
 }
