@@ -10,7 +10,7 @@
 import { constants } from "node:os";
 import { shellWord, type Db } from "./db";
 import { jobRunArgs } from "./cliargs";
-import { cleanNote, endJob, parseEta, progressFrom, startJob, thisComputer, updateJob, type JobStart } from "./jobs";
+import { checkJobPurpose, cleanNote, endJob, parseEta, progressFrom, startJob, thisComputer, updateJob, type JobStart } from "./jobs";
 import { cloudFetch, type SyncConfig } from "./sync";
 
 /** How often a running command says it's alive: well inside the board's LOST_MINUTES. */
@@ -74,6 +74,7 @@ export async function runJob(
 	};
 	const start = { title: j.title, project: j.project, item: j.item, eta_minutes: j.eta_minutes, command: j.command.map(shellWord).join(" "), by: j.by, cwd: j.folder ?? j.cwd };
 
+	checkJobPurpose(j.title, j.command.join(" "));
 	let child: ReturnType<typeof Bun.spawn<"inherit", "pipe", "pipe">>;
 	try {
 		child = Bun.spawn(j.command, { cwd: j.cwd, stdin: "inherit", stdout: "pipe", stderr: "pipe" });

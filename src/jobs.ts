@@ -181,8 +181,23 @@ export type JobStart = {
 	cwd?: string;
 };
 
+// Catch common standalone services without rejecting builds or tests that exercise a server.
+export function checkJobPurpose(title: string, command = "") {
+	const cmd = command.trim()
+		.replace(/^(?:ba|z)?sh\s+-l?c\s+['"]?/, "")
+		.replace(/^timeout\s+\d+[smhd]?\s+/, "")
+		.replace(/^(?:[\w-]+=\S+\s+|exec\s+|npx\s+|bunx\s+)*/, "").replace(/^\S*\//, "");
+	const service = /^(?:python[\d.]*\s+-m\s+http\.server|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|serve|preview|start)|(?:next|astro|nuxt)\s+(?:dev|start|preview)|vite(?!\s+(?:build|optimize)\b)|http-server|serve|wb\s+serve)(?=\s|$)/i;
+	const serverTitle = /^(?:(?:start|run|launch|set up|keep)\s+)?(?:a\s+|the\s+)?(?:live |local |dev |development |preview |web |http |vite )+server\b/i;
+	if (service.test(cmd) || /(?:^|\s)--watch(?:\s|$)/.test(cmd) ||
+		serverTitle.test(title.trim()) || /\bpreview\b.*https?:\/\/(?:localhost|127\.0\.0\.1)\b/i.test(title)) {
+		throw new Error("Jobs are for long, finite work. Run live servers, previews and watchers directly outside wb job.");
+	}
+}
+
 export function startJob(db: Db, s: JobStart, now = Date.now()): Job {
 	const title = cleanTitle(s.title);
+	checkJobPurpose(title, s.command);
 	const device = cleanNote(s.device).slice(0, 80) || thisComputer();
 	let itemId: number | null = null;
 	if (s.item !== undefined && s.item !== null && String(s.item).trim()) {
@@ -331,7 +346,8 @@ export function jobsView(db: Db, o: { since?: string | null; recent?: number; no
 	// cut can't be counted.
 	const only = o.projects ? "AND project IN (SELECT value FROM json_each($projects))" : "";
 	const scope: Record<string, string> = o.projects ? { projects: JSON.stringify([...o.projects]) } : {};
-	const running = db.query(`SELECT * FROM jobs WHERE status = 'running' ${only} ORDER BY started_at DESC, id DESC`).all(scope) as Row[];
+	// Silence hides a report without closing it. A late heartbeat or final result is still valid.
+	const running = db.query(`SELECT * FROM jobs WHERE status = 'running' AND alive_at > $cutoff ${only} ORDER BY started_at DESC, id DESC`).all({ ...scope, cutoff: dbTime(now - 24 * 3600_000) }) as Row[];
 	const recent = db
 		.query(
 			`SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ended_at DESC, id DESC) AS k FROM jobs WHERE status != 'running' AND ended_at >= $since ${only}) WHERE k <= $limit ORDER BY ended_at DESC, id DESC`,

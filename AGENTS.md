@@ -3,7 +3,7 @@
 One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos (Inbox, Agents, Projects).
 A Bun server with SQLite and no runtime dependencies; the desktop app (Tauri) is optional. See README.md and docs/.
 
-<!-- workbench rules v7: kept by `wb integrate`; run it again to update. Project notes go outside these markers. -->
+<!-- workbench rules v8: kept by `wb integrate`; run it again to update. Project notes go outside these markers. -->
 ## Open work lives on the workbench
 
 Konstantinos tracks open work across projects on one board. This project is `workbench` there. Use `wb open` for the board, the `wb` command or the Workbench MCP tools for agent work. Keep tasks, bugs, ideas and requests on the board. Never keep a second list in Markdown.
@@ -15,7 +15,7 @@ Konstantinos tracks open work across projects on one board. This project is `wor
 - **Decide what you can.** First read `wb rulings` (list_rulings) and follow them. Ask about money, accounts, stores, irreversible actions or what the product should be. Record a decision only when Konstantinos has given an answer. Turn a draft of a human ruling into one clear line with `wb rule <id> "…"` (update_ruling).
 - **Ask clearly.** Read `wb guide` before your first request. Give your recommendation and why. Use one decision for related questions (`--pick many`). Consequential or uncertain decisions need explicit answers. Only low-risk reversible choices may use `--approval routine` for timed defaults. Use a check for numbered steps with expected results, setup for exact clicks and what to copy back, and a notice for what changed. Reviews and notices close after the usual wait. Write for a phone, in plain words with all needed information in the body. Use `--goal` for the goal it serves.
 - **Attach evidence.** Anything on screen gets a screenshot on its item with `wb image add <ref> shot.png "what to look at"` (attach_image). Keep the file out of the repo.
-- **Long local work** runs under `wb job run "what it is" -- <command>` (job) so the board shows where it runs and when it ends.
+- **Jobs only for long local commands with a clear finish** (builds, test suites, training). Run servers, previews, watchers and quick checks directly. Close manual reports on every exit. Use `wb job run "what it is" -- <command>` (job) so the board shows where it runs and when it ends.
 - **Item refs** go in brackets at the end of commit titles and PR titles. Keep refs out of code and committed docs. A pull request number is never an item ref.
 - **No wb and no MCP server?** End your report with a "For the workbench" list of what to add, start, finish or ask, and Konstantinos files it.
 <!-- /workbench rules -->

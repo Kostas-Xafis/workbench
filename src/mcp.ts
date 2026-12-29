@@ -140,7 +140,7 @@ const INSTRUCTIONS = `{{name}}'s local board of open work across projects. Open 
 - Blocked on {{name}}? add_item with blocks: <your item> files the ask and waits in one call (or wait_item on). Your item returns to todo when it's answered: don't poll. The board may run you unwatched: put questions on the board, not in the chat. Agents never start agents.
 - {{name}} reads on a phone: an item stands alone, in plain words, with a screenshot (attach_image) for anything on screen.
 - Rulings are {{name}}'s standing answers (project_overview, list_rulings): read before you ask, and follow them. Picking up an answered decision: rewrite its drafted ruling as one clear line (update_ruling). add_ruling only for a rule {{name}} states.
-- Goals: give the items you file the goal they serve (add_item goal); don't create goals unless asked. Trackers (quotas): list before using one up, refresh after. Reports need their own colour icon. Long local work (a build, a training run): \`wb job run "what it is" -- <command>\` (or job), so the board shows it.
+- Goals: give the items you file the goal they serve (add_item goal); don't create goals unless asked. Trackers (quotas): list before using one up, refresh after. Reports need their own colour icon. Jobs only for long local work with a clear finish (builds, test suites, training). Never track servers, previews, watchers or quick checks. Use \`wb job run "what it is" -- <command>\` (or job), so the board shows it.
 - Secrets: never ask {{name}} to paste one. vault_get opens a password window on their computer and hands you a private .env file; vault_list shows names. If they say no, don't ask again.
 - Tools default to this folder's project; project (a slug, "*" for all where a tool lists) works elsewhere.`;
 
@@ -1525,7 +1525,7 @@ const TOOLS: Tool[] = [
 	},
 	{
 		name: "job",
-		description: "Track long jobs by computer. Prefer `wb job run \"title\" -- <command>`. Otherwise start, update and finish using the returned id.",
+		description: "Track long, finite local work only. Exclude live servers, previews and watchers. Prefer `wb job run \"title\" -- <command>`. Otherwise start, update and finish using the returned id.",
 		input: obj(
 			{
 				action: action(["start", "update", "finish"]),

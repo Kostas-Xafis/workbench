@@ -322,6 +322,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 		}
 		// ---- end of the computer helper ----
 		case "job": {
+			if (args[1] === "start") (await import("./jobs")).checkJobPurpose(args[2] ?? "", o.command);
 			if (args[1] !== "run") return runOnCloud(cfg, args, o);
 			// The command runs here; only its reports go to the cloud board, with this computer's token (jobrun.ts).
 			const { httpReporter, jobRunCommand } = await import("./jobrun");
@@ -354,7 +355,7 @@ export async function cloudCommand(cmd: string, args: string[], o: Options): Pro
 			out("wb land <ref>                          start an agent that merges a done item's branch by the project's rules");
 			out('wb continue <n> "message"             send a run\'s agent a message: it carries on in the same session');
 			out("wb helper [allow]                     which computers are online; allow the new commands that wait here");
-			out('wb job run "what it is" -- <command>  run a long command here, reported to the cloud board as a job');
+			out('wb job run "what it is" -- <command>  track long, finite work only. Exclude servers and watchers.');
 			out(`While this computer syncs, wb ${Object.keys(COMPUTER_ONLY_SAYS).join(", ")} need this computer: they say so and what to use instead (wb sync off brings the board back).`);
 			return code;
 		}

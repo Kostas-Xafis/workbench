@@ -247,7 +247,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    board's tools; --resume <id> "message" continues a session in this folder, -w a
                                    git worktree of its own. What a DSH run from the board does
   wb job run "what it is" [--project P] [--item wb-xxxx] [--eta 40m] -- <command…>
-                                   run a long command here (a build, a training run) as a job the board shows per
+                                   track long, finite work only (builds, training). Exclude servers and watchers. Per
                                    computer: its output as usual, a heartbeat with its last line (and progress, 37%
                                    or 12/40) every 30 s, its end; wb exits with the command's code. --eta: 40m, 2h, 1h30m
   wb job start "what it is" [--project P] [--item wb-xxxx] [--eta 40m] [--pid N]   report one you run yourself;

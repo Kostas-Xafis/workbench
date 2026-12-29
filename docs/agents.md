@@ -77,6 +77,8 @@ An external agent can report progress through the command line or MCP. **Recent 
 
 **More → Jobs** groups builds, tests and other long commands by computer. It shows elapsed time, progress, the latest report, an estimated finish and recent results. The count on More stays visible while jobs run. Use `--item <ref>` to link a command to its task. The task's properties then link to its running and recent jobs, including failed checks. **All jobs** removes that filter.
 
+Only track long local commands with a clear finish. Run live servers, previews, watchers and quick checks directly. Close manual reports even on failure or cancellation.
+
 Three ways to report one:
 
 - **`wb job run "what it is" -- <command>`**, the usual one. It runs the command here as it would run anyway (its output on the terminal, its exit code `wb`'s), and reports its start, a heartbeat every 30 seconds with the last line it printed (and the progress in that line: `37%`, or `12/40`), and its end: done with exit code 0, failed otherwise, stopped on Ctrl-C or a SIGTERM (passed on to the command). `--project`, `--item wb-xxxx` (the item it serves) and `--eta 40m` (`2h`, `90s`, `1h30m`) are optional; without `--project` it's the project of the folder it runs in. If the board can't be reached the command runs all the same, and `wb` says so once.
@@ -87,7 +89,7 @@ Three ways to report one:
 
 - **Which computer:** the one it runs on, by its name. On the cloud board it's the name of the device whose token reported it (`wb`, `wb mcp`'s relay and the app all use this computer's).
 - **When it should end:** what the reporter said (`--eta`); else from its progress (the time so far divided by how far it is, once it's past 2%); else from the last three times the same job (title, computer and project) finished done, the middle one of their times; else the board doesn't say.
-- **No word for 10 minutes:** a job says it's alive with every report. One that's still running with nothing from it for 10 minutes shows "no word for 12 min". The board never marks it failed: only the reporter knows how it ended.
+- **No word for 10 minutes:** a job says it's alive with every report. One that's still running with nothing from it for 10 minutes shows "no word for 12 min". After 24 hours of silence it leaves the running list. A new report brings it back. Only the reporter knows how it ended.
 - **Kept:** finished jobs go after 14 days, with the board's daily tidy. They travel with the board: to the cloud board and back, and in an export.
 
 ### GitHub runs

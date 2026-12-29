@@ -358,3 +358,23 @@ describe("wb job run and the routes", () => {
 		expect((await wb("job", "start", "x", "--eta", "soon")).err).toContain("--eta takes");
 	});
 });
+
+test("standalone services stay out of Jobs while finite builds and tests qualify", () => {
+	const d = freshDb();
+	for (const command of ["bash -lc 'timeout 1d python3 -m http.server 8080'", "python3 -m http.server 8000", "npm run dev", "npx vite preview", "bun test --watch", "/usr/bin/vite --host"]) {
+		expect(() => startJob(d, { device: "local", title: "Editor", command })).toThrow("finite work");
+	}
+	expect(() => startJob(d, { device: "local", title: "Set up a live local server" })).toThrow("finite work");
+	for (const command of ["vite build", "bun test server", "npm run build"]) startJob(d, { device: "local", title: "Verify server", command });
+	expect(jobsView(d).counts.running).toBe(3);
+});
+
+test("a day without reports hides a job until it reports again, regardless of runtime", () => {
+	const d = freshDb();
+	const j = startJob(d, { device: "local", title: "Training" }, T0);
+	const now = T0 + 1440 * min;
+	expect(jobsView(d, { now: now - min }).counts.running).toBe(1);
+	expect(jobsView(d, { now }).devices).toEqual([]);
+	updateJob(d, j.id, {}, now);
+	expect(jobsView(d, { now }).counts.running).toBe(1);
+});
