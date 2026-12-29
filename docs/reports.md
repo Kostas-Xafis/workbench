@@ -45,7 +45,7 @@ To match the board's look, use `var(--wb-bg)`, `--wb-card`, `--wb-ink`, `--wb-mu
 
 - First it checks that `cloudflared` is installed and runs. If not, it shows how to install it on this system, and that no `~/.cloudflared/config.yml` is in the way.
 - The link reaches a separate read-only server for that one report, pinned to the version you're viewing. Its `wb` calls get this project's items, notes, git state and its own trackers' readings only. `wb.state.set` changes nothing, `wb.open` refuses, and `wb.fetch` answers `{ ok: false, error }`. The board, its API and the vault are never on the link.
-- A share runs for 1 to 24 hours, as Settings → Data allows (picked before it starts). "Extend by 1 hour" pushes the end back, up to the longest a link may run (8 hours unless changed). It also stops from "Stop sharing", and at no other time.
+- A share runs for 1 to 24 hours, as Settings → Privacy and access → Report sharing allows (picked before it starts). "Extend by 1 hour" pushes the end back, up to the longest a link may run (8 hours unless changed). It also stops from "Stop sharing", and at no other time.
 - cloudflared runs outside the board, so a board restart keeps the same link (Cloudflare's error page shows until the board is back). Expiry goes by the clock, so a link that ran out while the computer slept closes when it wakes. A reboot ends every share. Only offered on localhost.
 
 ## Data sources

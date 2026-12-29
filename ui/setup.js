@@ -134,7 +134,7 @@ const WL_BODY = {
 		const value = setup.nameDraft ?? (d?.name.set ? d.name.value : "");
 		return `<p class="wl-lede">What should agents call you? They’ll use this name when they ask you a question or send you an update.</p>
 			<div class="wl-body"><label class="wl-field"><span class="hint">Your name</span><input id="wl-name" value="${esc(value)}" placeholder="${esc(d?.name.value ?? "Your name")}" maxlength="40" autocomplete="given-name" spellcheck="false"></label>
-			<p class="hint">You can change your name later in Settings → About.</p></div>`;
+			<p class="hint">You can change your name later in Settings → Workspace → Profile and workday.</p></div>`;
 	},
 	projects() {
 		const rows = state.projects.map((p) => wlRow(logo(p), esc(p.name), `<span title="${esc(p.path)}">${esc(p.path || "No folder")}</span>`));
@@ -371,7 +371,7 @@ document.addEventListener("click", (e) => {
 // Settings → About → Setup guide: every step with what its check found, and the way back into the guide.
 function setStartRender() {
 	const saved = setupSaved();
-	if (!setup.data) return `<details class="so-fold fold" data-key="set-about-setup"${isOpen("set-about-setup")}><summary><span>Setup guide</span></summary><div class="set-empty">${esc(setup.err || "Checking…")}</div></details>`;
+	if (!setup.data) return `<div class="set-empty">${esc(setup.err || "Checking…")}</div>`;
 	const rows = WL_STEPS.map((s) => {
 		const c = wlCheck(s.key), st = wlStatus(s.key);
 		return optRow({
@@ -388,7 +388,7 @@ function setStartRender() {
 	});
 	const n = WL_STEPS.filter((s) => wlStatus(s.key) === "done").length;
 	const open = `<div class="set-fold-bar"><button type="button" class="primary sm" data-act="welcome">${saved.seen ? "Open the setup guide" : "Start the setup guide"}</button></div>`;
-	return `<details class="so-fold fold" data-key="set-about-setup"${isOpen("set-about-setup")}><summary><span>Setup guide</span><small>${n} of ${WL_STEPS.length} done</small></summary>${open}<div class="so-list">${rows.join("")}${card}</div></details>`;
+	return open + optionList([...rows, card], { meta: `${n} of ${WL_STEPS.length} done` });
 }
 $("#settings-view").addEventListener("change", (e) => {
 	const t = e.target.closest("[data-setup-card]");

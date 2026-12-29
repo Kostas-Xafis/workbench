@@ -4,13 +4,13 @@
 // ciphertext and a hash of an auth token derived next to the key, never the password. Unlocking shows the
 // names; every value asks for the password again. Leaving the vault, or a few idle minutes, locks it.
 const ITERATIONS = 600_000;
-// Settings → Data → Vault; read each time a timer starts, so an open vault picks a change up on its next one.
+// Settings → Privacy and access → Vault; read each time a timer starts, so an open vault picks a change up on its next one.
 const lockMinutes = () => setting("vault.lock-minutes") ?? 5;
 const showSeconds = () => setting("vault.show-seconds") ?? 20;
 const te = new TextEncoder(), td = new TextDecoder();
 const b64 = (bytes) => btoa(Array.from(new Uint8Array(bytes), (b) => String.fromCharCode(b)).join(""));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-// `then` is what to do right after unlocking ("rekey" when Settings → Data → Vault sent you here).
+// `then` is what to do right after unlocking ("rekey" when Settings → Privacy and access → Vault sent you here).
 const vault = { info: undefined, error: "", key: null, auth: null, secrets: [], access: [], shown: new Map(), idle: 0, then: null };
 // WebCrypto exists only in a secure context: localhost, not the LAN address of `wb serve --lan`.
 const canVault = () => window.isSecureContext && !!crypto.subtle;
@@ -160,7 +160,7 @@ function vaultAccessBlock() {
 	const lead = on
 		? "When an agent requests a secret, a window on this computer shows what it needs and why. Enter your vault password there to approve the request."
 		: "Agents can’t request secrets while this is off.";
-	return `<div class="v-group">Agent requests</div><p class="hint v-agents">${esc(lead)} <a href="#settings/privacy">${on ? "Turn off" : "Turn on"}</a></p>
+	return `<div class="v-group">Agent requests</div><p class="hint v-agents">${esc(lead)} <a href="#settings/agents/requests">${on ? "Turn off" : "Turn on"}</a></p>
 		${list.map(accessRow).join("")}`;
 }
 

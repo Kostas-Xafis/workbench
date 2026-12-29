@@ -66,7 +66,8 @@ document.addEventListener("keydown", (e) => {
 	const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.querySelector("dialog[open]");
 	if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
 		e.preventDefault();
-		search.focus();
-		search.select();
+		const field = e.key === "/" && inSettings() ? $("#set-search") : search;
+		field.focus();
+		field.select();
 	}
 });

@@ -316,7 +316,7 @@ export function exitWhenBoardMoves(started = readSync(), every = 2000) {
 }
 
 /**
- * Settings → Data → Join a shared board, on a board that's on this computer: what `wb sync on <pairing link>` does,
+ * Settings → Privacy and access → Join a shared board, on a board that's on this computer: what `wb sync on <pairing link>` does,
  * from the page. GET says whether this computer has joined one since this server started (it exits a moment later,
  * to be started again for the cloud board: exitWhenBoardMoves); POST { link, name } joins. From this computer's own page only.
  */
@@ -328,7 +328,7 @@ function joinRoute(localRead: (req: Request, srv: Server<unknown>) => boolean, b
 			if (!boardOnly(req, srv)) return no();
 			try {
 				const { link, name } = (await req.json()) as { link?: unknown; name?: unknown };
-				if (typeof link !== "string" || !link.trim()) throw new Error("paste the pairing link from a device that's on the board (Settings → Data → Add a device)");
+				if (typeof link !== "string" || !link.trim()) throw new Error("paste the pairing link from a device that's on the board (Settings → Workspace → People → Add a device)");
 				if (!linkCode(link)) throw new Error("That address has no pairing code in it. Copy the whole link from Add a device: it ends in /pair?code=…");
 				const lines: string[] = [];
 				const { cfg, uploaded } = await syncOn(link.trim(), { name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : undefined, log: (l) => lines.push(l) });

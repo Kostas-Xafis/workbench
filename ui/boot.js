@@ -41,7 +41,7 @@ setInterval(() => {
 	pollAt = Date.now();
 	if (typeof live === "object") live.lastFull = Date.now();
 	loadSettings();
-	if (!$("#settings-view").hidden && !(currentTab().local && !OWNER) && !(currentTab().computer && CLOUD)) currentTab().poll?.();
+	if (!$("#settings-view").hidden) currentTab()?.poll?.();
 	loadProjects();
 	loadItems();
 	loadLinks();

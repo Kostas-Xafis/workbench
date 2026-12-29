@@ -213,7 +213,7 @@ function continueWhy(item) {
 	if (!info.on) return "To start an agent, turn on “Let the board start agents” in Settings → Agents.";
 	if (!info.allowed) return info.why || "Start the agent on the computer running Workbench.";
 	if (!info.folders.includes(item.project)) return "No online computer has this project folder.";
-	if (info.continueCommand === "" && (!r.provider || info.kind === r.provider)) return "Set a continue command in Settings → Agents.";
+	if (info.continueCommand === "" && (!r.provider || info.kind === r.provider)) return "Set a continue command in Settings → Agents → Launch command.";
 	if (info.limited) return info.why;
 	return "";
 }
@@ -643,13 +643,11 @@ hooks.readerClosed.push(() => { clearTimeout(runs.timer); runs.panel = null; });
 
 TAB_IC.agents = '<rect x="2.25" y="3" width="11.5" height="9.5" rx="1.75"/><path d="m5 6.25 2 1.75-2 1.75M8.5 9.75h2.5"/>';
 
-/** Settings → Agents → Agents start with: the board's model, effort and mode. '' (the setting's default) is "as the
- * command says": its option is named after what the command says, so an untouched board shows what it runs with. */
-function startsWithGroup(off) {
-	if (runs.info?.kind === "dsh")
-		return optGroup("Agents start with", [
-			`<div class="so-wide set-empty">DeepSeek Harness runs with the model and effort from its own settings, and the permissions in its command. The board doesn't set them for DSH runs.</div>`,
-		]);
+function agentDefaults(off, approval) {
+	if (runs.info?.kind === "dsh") return {
+		model: optionList(['<div class="so-wide">Choose the model and effort level in DeepSeek Harness.</div>']),
+		permissions: optionList([approval], { note: 'DeepSeek Harness uses the permissions in its <a href="#settings/agents/command">launch command</a>.' }),
+	};
 	const cmd = runs.info?.starts?.command ?? {};
 	const opts = (k, none) => {
 		const said = cmd[k];
@@ -659,21 +657,25 @@ function startsWithGroup(off) {
 	};
 	const splits = runs.info?.starts?.splits !== false;
 	const cant = splits ? "" : " <b>Your launch command runs multiple commands. Set these options directly in the launch command.</b>";
-	return optGroup("Agents start with", [
+	const model = optionList([
 		optRow({ label: "Model", hint: "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: "agents.model" }, control: ctlSelect({ setting: "agents.model" }, opts("model", "Claude Code's default"), { label: "Model agents start with" }), off }),
 		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: "agents.effort" }, control: ctlSelect({ setting: "agents.effort" }, opts("effort", "Claude Code's default"), { label: "Effort agents start with" }), off }),
+	]);
+	const permissions = optionList([
+		approval,
 		optRow({
-			label: "Mode",
+			label: "Permission mode",
 			hint: `<b>Auto</b> lets Claude Code check actions for risk. <b>Accept edits</b> allows file edits and preapproved commands. <b>Plan only</b> allows reading and planning. <b>Don't ask</b> permits only preapproved actions. <b>Bypass permissions</b> disables permission checks.${CLOUD ? " The computer running the agent asks you before enabling bypass." : ""}${cant}`,
 			bind: { setting: "agents.mode" },
 			control: ctlSelect({ setting: "agents.mode" }, opts("mode", "As the command says"), { label: "Mode agents start in" }),
 			off,
 		}),
-	], "These defaults apply unless you choose different settings for an item. Sessions moved to Claude Desktop use its default permission mode.");
+	], { note: "You can override this mode for an item. Sessions moved to Claude Desktop use the default set there." });
+	return { model, permissions };
 }
 function runsSettings() {
 	const info = runs.info;
-	if (!info || !Object.keys(state.settingDefs).length) return `<div class="set-empty">Loading…</div>`;
+	if (!info || !Object.keys(state.settingDefs).length) return {};
 	const t = runs.test;
 	const testOut = runs.testing ? `<small>Checking…</small>`
 		: t ? `<small class="${t.ok ? "run-ok" : "run-bad"}">${t.ok ? `Found ${esc(t.path)}: ${esc(t.version)}. All options are supported.` : esc(t.problem)}${!t.ok && t.version ? ` (${esc(t.version)})` : ""}</small>` : "";
@@ -698,29 +700,26 @@ function runsSettings() {
 			Add <code>--max-budget-usd 5</code> to cap each run at $5.`;
 	const cmdNote = "Use <b>Test the command</b> to check the program version and supported options without starting an agent.";
 	const cmdTextarea = `<textarea data-setting="${cmdKey}" data-type="string" rows="3" spellcheck="false" aria-label="The command that starts an agent">${esc(cmdValue)}</textarea>`;
-	return `<div class="agents-tab">
-		${optGroup("Starting agents", [
-			optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
-			optRow({ label: "Let the board start agents", hint: "Enables Run, Answer &amp; send and automatic starts.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
-			optRow({ label: "Control agents from paired phones", hint: "Allow paired phones to start, stop and message agents. You can always answer from a phone.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
-			optRow({ label: "Ask for permission on the board", hint: `Starting with the next run, review blocked actions in the Inbox or agent panel. Allow once, allow for the run or deny. After ${PERM_MIN} minutes without a reply, the board denies this and all later requests for that run.${dsh ? " This option only applies to Claude Code." : ""}`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask for permission on the board" }), off }),
-			optRow({ label: "When an agent can resume", hint: "Get a notification and start the agent yourself, or let the board start it within the limits below.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Notify me"], ["send", "Resume automatically"]], { label: "When an agent can resume" }), off }),
-		])}
-		${startsWithGroup(off)}
-		${optGroup("Limits", [
-			optRow({ label: "Maximum simultaneous runs", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),
-			optRow({ label: "Daily run limit", hint: `${info.today} started today. A day starts at ${String(setting("day.start")).padStart(2, "0")}:00 (Settings → About → You).`, bind: { setting: "agents.per-day" }, control: ctlNumber({ setting: "agents.per-day" }, { min: 1, max: 200, unit: "agents", label: "Agents started per day, at most" }), off }),
-			optRow({ label: "Daily usage limit", hint: `Pause new runs when today’s <a href="/usage">usage</a> reaches this amount. Active runs can finish. On a subscription, API prices estimate usage without adding a charge. Use 0 for no limit.${dsh ? " DeepSeek Harness runs do not count toward this limit." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
-			...(typeof autopilotRows === "function" ? autopilotRows(off) : []),
-		])}
-		${optFold("Launch command", [`<div class="so-wide run-cmd">
+	const approval = optRow({ label: "Ask for permission on the board", hint: `Starting with the next run, review blocked actions in the Inbox or agent panel. Allow once, allow for the run or deny. After ${PERM_MIN} minutes without a reply, the board denies this and all later requests for that run.${dsh ? " This option only applies to Claude Code." : ""}`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask for permission on the board" }), off });
+	const start = optionList([
+		optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
+		optRow({ label: "Let the board start agents", hint: "Enables Run, Answer &amp; send and automatic starts.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
+		optRow({ label: "Control agents from paired phones", hint: "Allow paired phones to start, stop and message agents. You can always answer from a phone.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
+		optRow({ label: "When an agent can resume", hint: "Get a notification and start the agent yourself, or let the board start it within the run limits you set.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Notify me"], ["send", "Resume automatically"]], { label: "When an agent can resume" }), off }),
+	]);
+	const limits = optionList([
+		optRow({ label: "Maximum simultaneous runs", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),
+		optRow({ label: "Daily run limit", hint: `${info.today} started today. The limit resets at <a href="#settings/you">${String(setting("day.start")).padStart(2, "0")}:00</a>.`, bind: { setting: "agents.per-day" }, control: ctlNumber({ setting: "agents.per-day" }, { min: 1, max: 200, unit: "agents", label: "Agents started per day, at most" }), off }),
+		optRow({ label: "Daily usage limit", hint: `Pause new runs when today’s <a href="/usage">usage</a> reaches this amount. Active runs can finish. On a subscription, API prices estimate usage without adding a charge. Use 0 for no limit.${dsh ? " DeepSeek Harness runs do not count toward this limit." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
+	]);
+	const autopilot = optionList(autopilotRows(off));
+	const command = optionList([`<div class="agents-tab"><div class="so-wide run-cmd">
 			${cmdTextarea}
 			<div class="row"><button type="button" class="ghost sm" data-run-test${runs.testing ? " disabled" : ""}>Test the command</button>${cmdChanged ? `<button type="button" class="ghost sm" data-reset="setting:${cmdKey}">Back to the default</button>` : ""}${testOut}</div>
 			<p class="hint">${cmdHint}</p>
 			<p class="hint">${cmdUnattended}</p>
-			<details class="fold run-prompt" data-key="run-prompt"${isOpen("run-prompt")}><summary>Agent instructions</summary><pre>${esc(info.prompt)}</pre></details></div>`],
-			{ key: "set-agents-command", note: cmdNote })}
-	</div>`;
+			<details class="fold run-prompt" data-key="run-prompt"${isOpen("run-prompt")}><summary>Agent instructions</summary><pre>${esc(info.prompt)}</pre></details></div></div>`], { note: cmdNote });
+	return { start, ...agentDefaults(off, approval), limits, autopilot, command };
 }
 $("#settings-view").addEventListener("click", async (e) => {
 	const test = e.target.closest("[data-run-test]");

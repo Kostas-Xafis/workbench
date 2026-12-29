@@ -124,8 +124,7 @@ async function orgCall(path, method, body, ok) {
 	} catch (e) {
 		toast(e.message);
 		// A select that was changed shows what's saved again.
-		const shell = $("#settings-view .set-body");
-		if (shell) shell._html = null;
+		setRedraw();
 		renderSettings();
 		return false;
 	}

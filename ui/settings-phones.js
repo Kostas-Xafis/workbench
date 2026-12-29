@@ -53,7 +53,7 @@ function pvJoin() {
 			hint: `On a device connected to the shared board, copy the link from Settings → People → <b>Add a device</b>. Paste it here to switch this computer, its agents and <code>wb</code> to that board. Your local board stays on this computer.${join.error ? `<br><span class="error">${esc(join.error)}</span>` : ""}`,
 			control: `<span class="row"><input type="text" class="join-link" placeholder="https://…/pair?code=XXXX-XXXX" aria-label="The pairing link" autocomplete="off" spellcheck="false"${join.busy ? " disabled" : ""}><button type="button" class="primary sm" data-phones="join"${join.busy ? " disabled" : ""}>${join.busy ? "Joining…" : "Join"}</button></span>`,
 		}));
-	return optFold("Shared board", rows, { key: "set-data-join", open: !!join.joined || !!join.error, meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
+	return optionList(rows, { meta: join.joined ? "Joined: restart to open it" : "This board is on this computer" });
 }
 
 // Whose a new device is: the people on the board (someone new comes in with Invite someone). Only the owner picks,
@@ -173,7 +173,7 @@ function askLimits(anchor, p) {
 	dlg.className = "k-confirm k-anchored";
 	dlg.innerHTML = `<form method="dialog"><p>${esc(p.name)}'s agents run on their own computers, counted apart from yours.</p>
 		<div class="ph-limits">${field("atOnce", "At once", 1)}${field("perDay", "Per day", 1)}${field("cap", "A day's cost, $", 0.5)}</div>
-		<small class="muted">Leave a field blank to use the limit in Settings → Agents. Individual limits can only be lower.</small>
+		<small class="muted">Leave a field blank to use the limit in Settings → Agents → Run limits. Individual limits can only be lower.</small>
 		<div class="k-confirm-row"><button type="button" class="ghost" value="no">Cancel</button><button type="submit" class="primary" value="yes">Save</button></div></form>`;
 	document.body.append(dlg);
 	return new Promise((resolve) => {
@@ -241,7 +241,7 @@ function pvPhones() {
 			<div class="ph-pair-main">
 				<b>${CLOUD ? "One link adds any device" : "Scan this with the phone's camera"}${p.for ? ` <span class="ph-for-who">for ${esc(p.for)}</span>` : ""}</b>
 				${p.owner ? "" : `<small>${p.orgs?.length ? `It sees ${esc(p.orgs.join(", "))}, and nothing else.` : "It sees nothing until they're given an organization."}</small>`}
-				${CLOUD ? `<small><b>A phone:</b> scan the code with its camera. <b>A browser on any computer:</b> open the link. <b>Another computer with Workbench:</b> there, Settings → Data → <b>Join a shared board</b>, and paste the link (in a terminal: <code>wb sync on "the link"</code>).</small>
+				${CLOUD ? `<small><b>A phone:</b> scan the code with its camera. <b>A browser on any computer:</b> open the link. <b>Another computer with Workbench:</b> there, Settings → Privacy and access → <b>Join a shared board</b>, and paste the link (in a terminal: <code>wb sync on "the link"</code>).</small>
 				<div class="row"><button type="button" class="primary sm" data-phones="copy" data-link="${esc(p.urls[0] ?? "")}">Copy the link</button></div>` : ""}
 				<small>Or open <code>${esc((p.urls[0] ?? "").replace(/\/pair\?.*$/, ""))}</code> on the ${CLOUD ? "device" : "phone"} and type the code:</small>
 				<div class="ph-code" aria-label="Pairing code">${esc(p.code)}</div>

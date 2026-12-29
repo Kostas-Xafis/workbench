@@ -2,7 +2,7 @@
 
 **Vault**, at the foot of the nav, opens the secrets of the project you're on, plus those shared with every project. The first time, it asks for a vault password.
 
-- **Two gates:** the password unlocks the vault and shows the names only. Showing, copying or editing a value asks for the password again. A shown value hides after 20 seconds and the vault locks after 5 idle minutes (both set in Settings → Data), and it always locks when you leave it.
+- **Two gates:** the password unlocks the vault and shows the names only. Showing, copying or editing a value asks for the password again. A shown value hides after 20 seconds and the vault locks after 5 idle minutes (both set in Settings → Privacy and access → Vault), and it always locks when you leave it.
 - **Encrypted in the browser:** the page derives a key from the password (PBKDF2-SHA256, 600,000 rounds) and encrypts each name, note and value with AES-GCM. The server and the database hold only ciphertext, plus a hash of an auth token derived next to the key. The password is never stored or sent.
 - **This computer only:** the vault answers only requests from localhost. Under `wb serve --lan` a phone sees the board but not the vault, because over plain HTTP the token would cross the network in the clear.
 - **Export as .env:** pick secrets, enter the password once, and the `.env` block is copied (or downloaded). Names that aren't valid variable names become `UPPER_SNAKE`; notes become comments.

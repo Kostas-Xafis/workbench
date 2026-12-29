@@ -1,4 +1,4 @@
-/* ---------- Settings → Data → Vault, Sharing, Board access, Data sources ---------- */
+/* ---------- Settings → Privacy and access → Vault, Sharing, Board access, Data sources ---------- */
 // What's exposed and how secrets behave: the vault's timers and password, share links (their lengths and every live
 // one), who can reach the board, and every project's data sources. /api/settings/privacy never carries a secret.
 const privacy = {
@@ -11,7 +11,7 @@ const privacy = {
 	fetchShares: () => (CAN_SHARE ? api("/api/shares") : Promise.resolve([])),
 };
 async function setPrivacyLoad() {
-	const [info, shares] = await Promise.allSettled([api("/api/settings/privacy"), privacy.fetchShares(), phonesLoad()]);
+	const [info, shares] = await Promise.allSettled([api("/api/settings/privacy"), privacy.fetchShares()]);
 	if (info.status === "fulfilled") privacy.info = info.value;
 	if (shares.status === "fulfilled") privacy.shares = shares.value;
 	const failed = [info, shares].find((r) => r.status === "rejected");
@@ -64,7 +64,7 @@ function pvVault(info) {
 		rows.push(`<div class="so-wide pv-reset"><div class="so-label">Forgot the password?</div>
 			<p class="caution">If you lose your password, you cannot recover your secrets. This command permanently deletes <b>the vault and every secret in it</b> so you can start over.</p>
 			${cmdRow("wb vault reset --yes")}</div>`);
-	return optFold("Vault", rows, { key: "set-data-vault", meta: v ? `${v.secrets} secret${v.secrets === 1 ? "" : "s"}` : info ? "Not set up" : "", note: "Your browser encrypts secrets with your password before saving them to the board." });
+	return optionList(rows, { note: "Your browser encrypts secrets with your password before saving them to the board." });
 }
 
 function pvShareRow(s) {
@@ -116,24 +116,24 @@ function pvSharing() {
 				? live.map(pvShareRow)
 				: [`<div class="so-wide set-empty">Nothing is shared right now.</div>`]),
 	];
-	return optFold("Sharing", rows, { key: "set-data-sharing", meta: running ? `${running} live` : "", note: `Anyone with the link can read the shared report for up to ${hoursText(max)}.` });
+	return optionList(rows, { meta: running ? `${running} live` : "", note: `Anyone with the link can read the shared report for up to ${hoursText(max)}.` });
 }
 
 function pvReach(info) {
 	if (CLOUD) {
 		const rows = [
-			pvFact("ok", "Paired devices", "Shared board", "Manage people, devices and invitations in Settings → People."),
+			pvFact("ok", "Paired devices", "Shared board", "Manage people, devices and invitations in <a href='#settings/people'>People</a>."),
 			pvFact("ok", "Members and guests", "Projects", "Each person sees only the organizations you give them. Guests can read items and add notes."),
 			pvFact("ok", "Owner only", "Board settings", "Only the owner can manage projects, the vault and data sources."),
 		];
-		return optFold("Board access", [`<div class="so-wide pv-facts">${rows.join("")}</div>`], { key: "set-data-reach", meta: "Cloud board" });
+		return optionList([`<div class="so-wide pv-facts">${rows.join("")}</div>`], { meta: "Cloud board" });
 	}
 	const live = (privacy.shares ?? []).filter((s) => s.status !== "failed").length;
 	const facts = [
 		!info
 			? pvFact("off", "", "The board", "Loading…")
 			: info.lan
-				? pvFact("warn", "Paired phones", "The board: items, reports, links, trackers", `Phones paired in Settings → People can view and edit this board. Other devices see the pairing page. Use this only on a trusted network because HTTP traffic is unencrypted.`)
+				? pvFact("warn", "Paired phones", "The board: items, reports, links, trackers", `Phones paired in <a href="#settings/people">People</a> can view and edit this board. Other devices see the pairing page. Use this only on a trusted network because HTTP traffic is unencrypted.`)
 				: pvFact("ok", "This computer", "The board: items, reports, links, trackers", `Listens on this computer only (localhost:${esc(info.port)}). <code>wb serve --lan</code> would open it to phones you pair.`),
 		pvFact("ok", "This computer", "Vault", "You need your password to unlock secrets on this computer."),
 		pvFact("ok", "This computer", "Data sources", "Only the board on this computer can use these connections."),
@@ -141,14 +141,14 @@ function pvReach(info) {
 		pvFact("ok", "Sandboxed", "Reports", "Each runs in a sandbox: it reads the board only through <code>wb</code>, can't reach the vault, and changes nothing on the board but its own saved state."),
 		pvFact("ok", "Blocked", "Other websites", "The board rejects changes from other websites."),
 		live
-			? pvFact("warn", `${live} public link${live === 1 ? "" : "s"}`, "Share links", "Each shows one report, read-only, to anyone with the link, until it ends. See Sharing above.")
+			? pvFact("warn", `${live} public link${live === 1 ? "" : "s"}`, "Share links", `Anyone with the link can read the report until the link expires. <a href="#settings/privacy/sharing">Manage live links</a>.`)
 			: pvFact("off", "None", "Share links", "Nothing is shared. A link shows one report, read-only, to anyone who has it, and nothing else."),
 	];
-	return optFold("Board access", [`<div class="so-wide pv-facts">${facts.join("")}</div>`], { key: "set-data-reach", meta: info?.lan ? "On your network" : "This computer only" });
+	return optionList([`<div class="so-wide pv-facts">${facts.join("")}</div>`], { meta: info?.lan ? "On your network" : "This computer only" });
 }
 
 function pvSources(info) {
-	if (!info) return optFold("Data sources", [`<div class="so-wide set-empty">Loading…</div>`], { key: "set-data-sources" });
+	if (!info) return optionList([`<div class="so-wide set-empty">Loading…</div>`]);
 	const list = info.sources, key = info.sourcesKey;
 	const keyRow = key.cloud ? optRow({
 		label: `<span class="sdot ok" aria-hidden="true"></span>Key`,
@@ -175,18 +175,17 @@ function pvSources(info) {
 			? list.map(row)
 			: [`<div class="so-wide set-empty">No data sources yet. Run <code>wb source add</code> to connect an API.</div>`]),
 	];
-	return optFold("Data sources", rows, { key: "set-data-sources", meta: list.length ? String(list.length) : "", note: "Workbench adds credentials when a report requests data from an API. The report never sees those credentials." });
+	return optionList(rows, { note: "Workbench adds credentials when a report requests data from an API. The report never sees those credentials." });
 }
 
 function setPrivacyRender() {
 	const info = privacy.info;
-	return `${privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : ""}${pvVault(info)}${pvSharing()}${pvJoin()}${pvReach(info)}${pvSources(info)}`;
+	const error = privacy.error ? `<p class="error">${esc(privacy.error)}</p>` : "";
+	return {
+		vault: error + pvVault(info), sharing: error + pvSharing(), join: pvJoin(),
+		access: error + pvReach(info), sources: error + pvSources(info),
+	};
 }
-
-// The Data tab: the database and its copies (settings-data.js), then what's kept private and who can reach the board.
-const setDataTabRender = () => setDataRender() + setPrivacyRender();
-const setDataTabLoad = () => Promise.allSettled([setDataLoad(), setPrivacyLoad()]);
-const setDataTabPoll = () => Promise.allSettled([setDataPoll(), setPrivacyLoad()]);
 
 onSettingsChange(async (key) => {
 	// The vault's hint shows the current times.
@@ -200,7 +199,7 @@ onSettingsChange(async (key) => {
 		renderSettings();
 	}
 	// A refused value (out of range) puts the field back: the page is otherwise unchanged, so it wouldn't repaint.
-	const el = key && settings.tab === "data" && $(`#settings-view input[data-setting="${CSS.escape(key)}"]`);
+	const el = key && settings.tab === "privacy" && $(`#settings-view input[data-setting="${CSS.escape(key)}"]`);
 	if (el && String(el.value) !== String(setting(key))) setRedraw();
 });
 

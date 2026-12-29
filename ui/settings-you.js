@@ -1,4 +1,4 @@
-/* ---------- Settings → About (name, day start) and Agents (asks, who gets new items) ---------- */
+/* ---------- Settings → Workspace (name, day start) and Agents (asks, who gets new items) ---------- */
 // Board settings: `name` (what people and agents read for the owner "kostas", which stays as it is in the data),
 // `day.start` (the hour a work day turns over, for daily agent limits) and `owner.<kind>` (who gets a new item of that kind).
 const YOU_KIND_HINT = {
@@ -23,12 +23,12 @@ function youToday(hour) {
 	return `Today runs from ${at(from)} to ${at(to)}`;
 }
 const youReady = () => Object.keys(state.settingDefs).length > 0;
-// About: your name, and when your day starts.
+// Workspace: your name, and when your day starts.
 function setYouRender() {
 	if (!youReady()) return youError ? `<p class="error">${esc(youError)}</p>` : `<div class="set-empty">Loading…</div>`;
 	const hour = Number(setting("day.start"));
 	const hours = Array.from({ length: 24 }, (_, h) => [h, youTime(new Date(2000, 0, 1, h))]);
-	return optGroup("You", [
+	return optionList([
 		optRow({
 			label: "Your name",
 			hint: "The name agents and the <code>wb</code> command use for you.",
@@ -53,7 +53,7 @@ function setAsksRender() {
 		bind: { setting: `owner.${kind}` },
 		control: `<span class="you-owner">${ctlRadios({ setting: `owner.${kind}` }, [["kostas", name], ["agent", "An agent"]], { label: `Who gets a new ${kind}` })}</span>`,
 	}));
-	return `<div class="you-tab">${optGroup("Requests from agents", [
+	const requests = optionList([
 		optRow({
 			label: "Open requests per project",
 			hint: "Limit how many decisions, reviews, checks and setup requests agents can leave open. Your own items and urgent (P1) requests are exempt. Use 0 for no limit.",
@@ -72,12 +72,13 @@ function setAsksRender() {
 			bind: { setting: "vault.agents" },
 			control: ctlToggle({ setting: "vault.agents" }, { label: "Agents may ask for secrets" }),
 		}),
-	])}
-	${optFold("Who gets new items", owners, { key: "set-agents-owners", note: "These defaults apply to new items without an assigned owner." })}</div>`;
+	]);
+	return { requests, owners: `<div class="you-tab">${optionList(owners, { note: "Choose who gets each type of item when no one is assigned." })}</div>` };
 }
-// The Agents tab: those, then the board starting agents (dispatch.js).
 function setAgentsRender() {
-	return setAsksRender() + (typeof runsSettings === "function" ? runsSettings() : "");
+	const requests = setAsksRender();
+	if (typeof requests === "string") return requests;
+	return { ...requests, ...runsSettings() };
 }
 async function setAgentsLoad() { await Promise.allSettled([setYouLoad(), typeof runsLoad === "function" ? runsLoad() : null]); }
 async function setAgentsPoll() { await Promise.allSettled([typeof runsLoad === "function" ? runsLoad() : null, setYouPoll()]); }
@@ -103,4 +104,4 @@ onSettingsChange((key) => {
 	const input = $('#settings-view input[data-setting="name"]');
 	if (key === "name" && input) input.value = youName();
 });
-/* ---------- end: Settings → About → You, and Agents ---------- */
+/* ---------- end: Settings → Workspace → You, and Agents ---------- */

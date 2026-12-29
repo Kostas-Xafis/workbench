@@ -18,7 +18,7 @@
 
 	/* Touch targets, 40 px at least. Controls in a row of their own grow to it; small marks in a line of text keep
 	   their look and get a taller hit area instead (an empty ::after, centred, 40 px high and at least 40 wide). */
-	#search, header.top .primary, button.primary:not(.sm), .ghost:not(.sm), .ib-tab, .pj-tabs [role="tab"], .set-tabs a,
+	#search, header.top .primary, button.primary:not(.sm), .ghost:not(.sm), .ib-tab, .pj-tabs [role="tab"],
 	select, input[type="text"], input[type="number"], input[type="time"], input[type="date"], input[type="password"], input[type="search"],
 	summary, .ritem, .radios label, .radios button, .pj-meter, .pj-goal-main { min-height: 40px; }
 	/* A switch keeps its shape; its (invisible) checkbox reaches past it to 40 px high. */
@@ -26,8 +26,8 @@
 	.pj-tabs [role="tab"] { min-width: 40px; }
 	/* A project's Next up: the drag handle is a thumb wide. */
 	#project-view .pj-item { grid-template-columns: 40px minmax(0, 1fr); }
-	.ghost:not(.sm), button.primary:not(.sm), .set-tabs a, .ritem, .radios label { display: inline-flex; align-items: center; }
-	.set-tabs a, .ritem { display: flex; }
+	.ghost:not(.sm), button.primary:not(.sm), .ritem, .radios label { display: inline-flex; align-items: center; }
+	.ritem { display: flex; }
 	.icon-btn { min-width: 40px; min-height: 40px; }
 	.nav-sheet .nav-warn { min-height: 40px; }
 	.sm, .ib-chip, .ib-since a, .pj-head a:not(.ghost), .ruling-ref, .reset-btn, .ib-accept, .ag-more, .rd-link { position: relative; }

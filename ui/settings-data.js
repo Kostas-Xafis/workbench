@@ -65,14 +65,17 @@ function dtRestorePanel(b) {
 
 function setDataRender() {
 	const d = dataTab.info;
-	const intro = "";
-	if (!d) return intro + (dataTab.error ? `<p class="error">${esc(dataTab.error)} <button type="button" class="ghost sm" data-data="reload">Try again</button></p>` : `<div class="set-empty">Loading…</div>`);
+	if (!d) return (dataTab.error ? `<p class="error">${esc(dataTab.error)} <button type="button" class="ghost sm" data-data="reload">Try again</button></p>` : `<div class="set-empty">Loading…</div>`);
 	const err = dataTab.error ? `<p class="error" role="alert">${esc(dataTab.error)}</p>` : "";
 	const busy = (what) => dataTab.busy === what;
 	const list = d.backups.list;
 	const total = list.reduce((n, b) => n + b.bytes, 0);
 	const shown = dataTab.allBackups ? list : list.slice(0, 5);
-	const backups = optGroup("Backups", [
+	const backups = CLOUD ? optionList([optRow({
+		label: "Cloud backups",
+		hint: "Cloudflare keeps 30 days of changes. You can also download a copy of the board.",
+		control: '<a href="#settings/data/export">Export the board</a>',
+	})]) : optionList([
 		optRow({
 			label: "Backups kept",
 			hint: `The board backs up nightly and removes older copies beyond this limit. ${dtWould("backups.keep")}`,
@@ -88,7 +91,7 @@ function setDataRender() {
 		list.length > 5 ? `<button type="button" class="dt-more" data-data="more" aria-expanded="${dataTab.allBackups}">${dataTab.allBackups ? "Show the newest 5" : `Show all ${list.length}`}</button>` : "",
 	]);
 
-	const exp = optGroup("Export", [
+	const exp = optionList([
 		optRow({
 			label: "Export everything",
 			hint: "Download the whole board as a JSON Lines file, including history, attachments and the encrypted vault. Restore it to an empty board with <code>wb import</code>.",
@@ -99,21 +102,21 @@ function setDataRender() {
 	const s = d.db;
 	const stat = (label, c, bytes = true) => `<div><dt>${label}</dt><dd>${Number(c.n).toLocaleString()}${bytes && c.bytes ? `<small>${fmtBytes(c.bytes)}</small>` : ""}</dd></div>`;
 	const compacted = dataTab.compacted ? ` Last compacted: ${fmtBytes(dataTab.compacted.before)} → ${fmtBytes(dataTab.compacted.after)}.` : "";
-	const database = optGroup("Database", [
+	const database = optionList([
 		optRow({
 			label: `${fmtBytes(s.bytes + s.wal)} on disk`,
 			hint: `<span class="dt-path">${esc(s.path)}</span>${s.wal ? ` · ${fmtBytes(s.wal)} in the write-ahead log` : ""}`,
 			control: "",
 		}),
 		`<div class="so-wide"><dl class="dt-stats">${stat("Items", s.items)}${stat("Notes", s.notes)}${stat("Report versions", s.reportVersions)}${stat("Tracker readings", s.trackerReadings)}${stat("Images", s.images)}${stat("Link icons", s.linkIcons)}</dl></div>`,
-		optRow({
+		CLOUD ? "" : optRow({
 			label: "Compact",
 			hint: `Reclaim disk space left behind by deleted items.${compacted}`,
 			control: `<button type="button" class="ghost sm" data-data="compact"${busy("compact") || !canChangeBoard() ? " disabled" : ""}>${busy("compact") ? "Compacting…" : "Compact"}</button>`,
 		}),
-	], "Republishing a report with changes adds a version.");
+	], { note: CLOUD ? "The cloud database frees up unused space automatically." : "" });
 
-	const tidy = optGroup("Retention", [
+	const tidy = optionList([
 		optRow({
 			label: "Report versions",
 			hint: `Keep the most recent versions of each report. Use 0 to keep all versions. ${dtWould("keep.report-versions")}`,
@@ -132,9 +135,9 @@ function setDataRender() {
 			bind: { setting: "keep.closed-items-days" },
 			control: dtKeepInput("keep.closed-items-days", { unit: "days", label: "Days to keep done and dropped items, 0 for forever" }),
 		}),
-	], "These limits apply after each nightly backup. If a change would delete anything now, Workbench asks you first.");
+	], { note: "Workbench applies these limits every day. If a change would delete anything now, Workbench asks you first." });
 
-	return intro + err + backups + exp + database + tidy;
+	return { backups: err + backups, export: err + exp, database: err + database, retention: err + tidy };
 }
 
 async function setDataLoad() {
@@ -186,7 +189,7 @@ async function dtChangeKeep(key, value, anchor) {
 	catch (e) { back(); return toast(e.message); }
 	const what = dtRemoves(key, counts);
 	if (what) {
-		const backupFirst = key !== "backups.keep";
+		const backupFirst = !CLOUD && key !== "backups.keep";
 		const which = key === "keep.closed-items-days" ? ` (done or dropped more than ${v} days ago)` : "";
 		if (!(await confirmIn(anchor, { text: `This removes ${what}${which} right away${backupFirst ? ", after making a backup that still has them" : ""}. Go ahead?`, yes: "Remove them", danger: true }))) return back();
 	}

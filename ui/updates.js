@@ -285,10 +285,14 @@ function setUpdRender() {
 		].filter(Boolean);
 		const server = s ? [optRow({ label: `Board server ${esc(s.version)}`, hint: esc(updServerText()) + (m ? ` <b>${m.older ? "It's older than the app." : "It's newer than the app."}</b>` : ""),
 			control: m ? `<button type="button" class="ghost sm" data-upd="open" data-view="server">${m.older ? "How to update it" : "What this means"}</button>` : "" })] : [];
-		return `<p class="set-intro">The Workbench app checks for new releases on GitHub and installs one only when you say so.</p>
-			${optGroup("This app", rows)}${server.length ? optGroup("Board server", server) : ""}`;
+		return `${optGroup("This app", rows)}${server.length ? optGroup("Board server", server) : ""}`;
 	}
 	if (!s) return `<div class="set-empty">Loading…</div>`;
+	if (CLOUD) return optionList([optRow({
+		label: `Workbench ${esc(s.version)}`,
+		hint: "Everyone on this board gets the new version when the server is updated.",
+		control: "",
+	})]);
 	const rows = [
 		optRow({ label: `Workbench ${esc(s.version)}`, hint: esc(updServerText()), control: checkBtn() }),
 		status,
@@ -297,8 +301,7 @@ function setUpdRender() {
 		s.skipped ? optRow({ label: "Skipped release", hint: `${esc(s.skipped)} isn't offered in the board bar. A newer one will be.`, bind: { setting: "updates.skip" },
 			control: `<button type="button" class="ghost sm" data-upd="unskip">Stop skipping</button>` }) : "",
 	].filter(Boolean);
-	return `<p class="set-intro">Check for new versions of Workbench and see how to install them. ${app ? "" : "In the desktop app, the app checks and updates itself."}</p>
-		${optGroup("This board", rows)}${optGroup("How to update", [`<div class="so-wide upd-how">${updHowServer()}</div>`])}`;
+	return `${optGroup("This board", rows)}${optGroup("How to update", [`<div class="so-wide upd-how">${updHowServer()}</div>`])}`;
 }
 async function setUpdLoad() { await updLoad(); }
 async function setUpdPoll() { await updLoad(); }

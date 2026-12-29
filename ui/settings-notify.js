@@ -71,9 +71,11 @@ function setNotifyRender() {
 		hint: "On your home screen and in your apps, in its own window.",
 		control: `<button type="button" class="ghost sm" data-notify="install">Install</button>`,
 	}) : "";
-	return `${optGroup("Delivery", [master, test, install].filter(Boolean))}
-		${optGroup("Activity", [presets, ...kinds], on ? "" : "Your choices apply when you turn notifications on.")}
-		${optGroup("Quiet hours", quietRows, "After quiet hours, you’ll get one summary of what you missed.")}`;
+	return {
+		delivery: optionList([master, test, install].filter(Boolean)),
+		activity: optionList([presets, ...kinds], { note: on ? "" : "Your choices apply when you turn notifications on." }),
+		quiet: optionList(quietRows, { note: "After quiet hours, you’ll get one summary of what you missed." }),
+	};
 }
 let notifyPermWatch = false;
 async function setNotifyLoad() {

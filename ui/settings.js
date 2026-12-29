@@ -1,12 +1,12 @@
 /* ---------- Settings ---------- */
 
-// The whole workbench's settings (#settings/<tab>). Navigation groups settings by where they are saved.
+// The whole workbench's settings (#settings/<category>/<page>). Each page has a stable address.
 // - board: kept in the workbench's database (settings.ts), the same in every browser and for the CLI and agents.
 //   Read with setting(key), changed with saveSetting(key, value); only the board owner can change them.
 // - browser: kept in this browser (localStorage), so a phone and a laptop can differ. pref(key, default), setPref.
 // Tabs marked `local` require owner access on localhost or a paired cloud device.
 // q: the current settings search; while it has words, the page shows every tab's matching rows instead of one tab.
-const settings = { tab: "projects", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false, agentsBusy: new Set() };
+const settings = { tab: "", page: "", projects: null, folders: [], health: null, checking: false, checkedAt: 0, error: "", q: "", loadedAll: false, agentsBusy: new Set() };
 state.settings = {};
 state.settingDefs = {};
 const inSettings = () => location.hash === "#settings" || location.hash.startsWith("#settings/");
@@ -70,6 +70,9 @@ function optRow({ label, hint = "", bind, control, off = false, id = "" }) {
 	return `<div class="so${off ? " off" : ""}"${id ? ` id="${esc(id)}"` : ""}><div class="so-main"><div class="so-label">${label}${bind ? `<span class="scope ${scope}" title="${SCOPE[scope][1]}">${SCOPE[scope][0]}</span>` : ""}${reset}</div>${hint ? `<small>${hint}</small>` : ""}</div><div class="so-ctl">${control}</div></div>`;
 }
 const optGroup = (title, rows, note = "") => `<section class="so-group"><h3>${title}</h3>${note ? `<p class="hint">${note}</p>` : ""}<div class="so-list">${rows.join("")}</div></section>`;
+// A standalone page gets its heading from the directory. Search uses the same content.
+const optionList = (rows, { note = "", meta = "" } = {}) =>
+	`${note || meta ? `<div class="set-note">${note ? `<p>${note}</p>` : ""}${meta ? `<small>${meta}</small>` : ""}</div>` : ""}<div class="so-list">${rows.join("")}</div>`;
 // The same, folded away until opened: for sections that are rarely needed. `meta` is a short status beside the title.
 const optFold = (title, rows, { note = "", key, meta = "", open = false } = {}) =>
 	`<details class="so-fold fold" data-key="${esc(key)}"${open ? " open" : isOpen(key)}><summary><span>${title}</span>${meta ? `<small>${meta}</small>` : ""}</summary>${note ? `<p class="hint">${note}</p>` : ""}<div class="so-list">${rows.join("")}</div></details>`;
@@ -116,24 +119,45 @@ const TAB_IC = {
 	data: '<ellipse cx="8" cy="3.75" rx="5.25" ry="2"/><path d="M2.75 3.75v8.5c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2v-8.5M2.75 8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2"/>',
 	about: '<circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v4M8 4.9v.05"/>',
 };
-// In order. render() returns the tab's HTML; load() runs when the tab opens; poll() runs every 10 s while it's open.
+// A tab renders one HTML string or a map of separate pages. The directory, sidebar,
+// search results and routes all use the same page IDs and access rules.
 // local: only for the owner (this computer, or the cloud board). A tab whose code is in a later file (settings-*.js,
 // setup.js, updates.js, dispatch.js) is called through an arrow: that file hasn't run yet when this list is made.
 const SET_TABS = [
 	{ key: "projects", label: "Projects", local: true, scope: "board", says: () => CLOUD ? "Set the sidebar order and choose a folder on each computer." : "Change project folders, update agent rules or reorder the sidebar.", action: () => `<button type="button" class="primary" data-act="add">+ Add project</button>`, render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
-	{ key: "agents", label: "Agents", local: true, scope: "board", says: "Set permissions and daily limits for agents on this board.", render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
-	{ key: "data", label: "Data", local: true, scope: "board", says: "Manage backups, storage, sharing and vault access.", render: () => setDataTabRender(), load: () => setDataTabLoad(), poll: () => setDataTabPoll() },
-	{ key: "look", label: "Appearance", scope: "device", says: () => app ? "Choose a theme and adjust how this app opens." : "Customize Workbench in this browser.", render: () => setLookRender(), load: () => setLookLoad() },
-	{ key: "notify", label: "Notifications", scope: "device", says: "Choose which alerts you receive on this device and when.", render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
-	{ key: "about", label: "About", local: true, scope: "mixed", says: () => CLOUD ? "Manage your profile, workday and updates." : "Manage your profile and updates, or check how the board is running.", render: aboutRender, load: aboutLoad, poll: aboutPoll },
+	{ key: "you", label: "Profile and workday", local: true, scope: "board", render: () => setYouRender(), load: () => setYouLoad(), poll: () => setYouPoll() },
+	{ key: "agents", label: "Agents", local: true, scope: "board",
+		pages: [["start", "Starting agents"], ["model", "Model and effort"], ["permissions", "Permissions"], ["limits", "Run limits"], ["autopilot", "Autopilot"], ["requests", "Requests and deadlines"], ["owners", "Default assignments"], ["command", "Launch command"]],
+		render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
+	{ key: "data", label: "Data", local: true, scope: "board",
+		pages: [["backups", "Backups"], ["export", "Export"], ["database", "Database"], ["retention", "Retention"]],
+		render: () => setDataRender(), load: () => setDataLoad(), poll: () => setDataPoll() },
+	{ key: "privacy", label: "Privacy and access", local: true, scope: "board",
+		pages: [["vault", "Vault"], ["sharing", "Report sharing", () => !CLOUD], ["sources", "Data sources"], ["access", "Board access"], ["join", "Join a shared board", () => !CLOUD]],
+		render: () => setPrivacyRender(), load: () => setPrivacyLoad(), poll: () => setPrivacyPoll() },
+	{ key: "look", label: "Appearance", scope: "device",
+		pages: [["display", "Theme and display"], ["startup", "Startup"], ["keys", "Keyboard shortcuts", () => !narrow()]],
+		render: () => setLookRender(), load: () => setLookLoad() },
+	{ key: "notify", label: "Notifications", scope: "device",
+		pages: [["delivery", "Delivery"], ["activity", "Activity alerts"], ["quiet", "Quiet hours"]],
+		render: () => setNotifyRender(), load: () => setNotifyLoad(), poll: () => setNotifyPoll() },
+	{ key: "about", label: "About", local: true, scope: "mixed",
+		pages: [["updates", "Updates"], ["setup", "Setup guide", () => !CLOUD], ["health", "Health", () => !CLOUD]],
+		render: aboutRender, load: aboutLoad, poll: aboutPoll },
 ];
 // A member's device has no tab it can't use: no wall saying so either.
-const setTabs = () => SET_TABS.filter((t, i) => SET_TABS.findIndex((x) => x.key === t.key) === i && !(MEMBER && t.local));
-// Tabs that were folded into others: an old address (#settings/health) opens the tab that holds it now.
-const TAB_ALIAS = { start: "about", health: "about", you: "about", appearance: "look", updates: "about", privacy: "data" };
-const currentTab = () => setTabs().find((t) => t.key === settings.tab) ?? setTabs()[0];
-const localOnlyCard = (what) => `<div class="vault-card" style="margin-top:0"><div class="vault-ic">${svg16(SLIDERS)}</div><h2>${esc(what)} opens on this computer</h2>
-	<p>It changes the board for every device, so it opens only where the board runs, at <a href="http://localhost:${esc(location.port)}/#settings/${esc(settings.tab)}">localhost</a>. Appearance and Notifications work here.</p></div>`;
+const setTabsHere = () => SET_TABS.filter((t) => !t.local || (OWNER && !MEMBER));
+// Keep existing bookmarks, including the former top-level About pages.
+const TAB_ALIAS = { start: "about/setup", health: "about/health", "about/you": "you", appearance: "look", updates: "about/updates" };
+const currentTab = () => setTabsHere().find((t) => t.key === settings.tab);
+const tabPages = (t) => (t.pages ?? [["", t.label]]).filter(([, , available]) => !available || available());
+function settingsTarget(path = "") {
+	const [key, page] = (Object.hasOwn(TAB_ALIAS, path) ? TAB_ALIAS[path] : path).split("/");
+	const t = setTabsHere().find((entry) => entry.key === key);
+	if (!t) return { tab: "", page: "" };
+	const pages = tabPages(t);
+	return { tab: key, page: (pages.find(([id]) => id === page) || pages[0])[0] };
+}
 const projDlg = $("#proj-dlg");
 const projForm = $("#proj-form");
 let currentProj = null;
@@ -150,23 +174,15 @@ function runningFor(ms) {
 }
 
 async function openSettings(tab, { from, fromHash }) {
-	if (from !== "settings") settings.back = fromHash;
-	const target = TAB_ALIAS[tab] ?? tab;
-	settings.q = "";
-	const box = $("#settings-view .set-find input");
-	if (box) {
-		box.value = "";
-		$("#settings-view .set-search-toggle").setAttribute("aria-expanded", "false");
-	}
-	const known = setTabs().find((t) => t.key === (!OWNER && target === "about" ? "look" : target));
-	// On the phone, start on a tab that works there.
-	settings.tab = known ? known.key : OWNER ? "projects" : "notify";
-	if (tab !== undefined && tab !== settings.tab) history.replaceState(null, "", `#settings/${settings.tab}`);
-	settings.error = "";
+	if (from !== "settings") { settings.back = fromHash; settings.expanded = ""; }
+	const el = $("#settings-view");
+	if (setTyping(el)) document.activeElement.blur();
+	Object.assign(settings, settingsTarget(tab), { q: "", error: "" });
+	const box = el.querySelector(".set-find input");
+	if (box) box.value = "";
 	renderSettings();
 	const t = currentTab();
-	if (t.local && !OWNER) return;
-	await Promise.all([loadSettings(), t.load?.()]);
+	await Promise.all([loadSettings(), t?.load?.()]);
 	renderSettings();
 }
 async function loadSettingsProjects() {
@@ -308,35 +324,22 @@ function projectsTab() {
 }
 
 const healthProblems = () => (settings.health ? settings.health.checks.filter((c) => c.status === "warn" || c.status === "bad").length : 0);
-function healthFold() {
+function healthPage() {
 	const h = settings.health, problems = healthProblems();
 	const status = settings.checking ? "Checking…" : h ? (problems ? `${problems} need${problems === 1 ? "s" : ""} a look` : "All good") : "";
 	const body = h ? h.checks.map(checkRow).join("") + healthCards(h) : `<div class="set-empty">${settings.checking ? "Checking the tools the board uses…" : ""}</div>`;
-	return `<details class="so-fold fold" data-key="set-about-health"${isOpen("set-about-health")}><summary><span>Health</span><small${problems ? ' class="warn-text"' : ""}>${esc(status)}</small></summary>
-		<div class="set-fold-bar"><button type="button" class="ghost sm" data-act="check"${settings.checking ? " disabled" : ""}>Check again</button>${settings.checkedAt ? `<small>checked at ${clockOf(settings.checkedAt)}</small>` : ""}</div>${body}</details>`;
+	return `<div class="set-fold-bar"><b>${esc(status)}</b><button type="button" class="ghost sm" data-act="check"${settings.checking ? " disabled" : ""}>Check again</button>${settings.checkedAt ? `<small>Checked at ${clockOf(settings.checkedAt)}</small>` : ""}</div>${body}`;
 }
-
-// Updates (updates.js draws its own groups and an intro that only restates the title: left out here).
-function setUpdFold() {
-	const o = typeof updOffer === "function" ? updOffer() : null;
-	const body = setUpdRender().replace(/<p class="set-intro">[\s\S]*?<\/p>/, "");
-	return `<details class="so-fold fold" data-key="set-about-updates"${isOpen("set-about-updates")}><summary><span>Updates</span>${o ? `<small>${esc(o.version)} is available</small>` : ""}</summary>${body}</details>`;
-}
-
-// About is for the board owner. Device preferences live in Appearance.
 function aboutRender() {
-	const computer = OWNER && !CLOUD;
-	return [
-		setYouRender(),
-		computer ? setStartRender() : "",
-		setUpdFold(),
-		computer ? healthFold() : "",
-	].join("");
+	return {
+		updates: setUpdRender(),
+		setup: CLOUD ? "" : setStartRender(),
+		health: CLOUD ? "" : healthPage(),
+	};
 }
 async function aboutLoad() {
 	const computer = OWNER && !CLOUD;
 	await Promise.allSettled([
-		OWNER ? setYouLoad() : null,
 		computer ? setupLoad() : null,
 		computer ? loadSettingsProjects() : null, // Health can link directly to the project editor.
 		OWNER ? setUpdLoad() : null,
@@ -346,22 +349,14 @@ async function aboutLoad() {
 }
 async function aboutPoll() {
 	const computer = OWNER && !CLOUD;
-	await Promise.allSettled([OWNER ? setYouPoll() : null, computer ? setupLoad() : null, OWNER ? setUpdPoll() : null]);
+	await Promise.allSettled([computer ? setupLoad() : null, OWNER ? setUpdPoll() : null]);
 }
 
-/* ---------- Searching the settings ---------- */
-// The box sits in the navigation, outside what each redraw paints, so typing keeps its focus. While it has words,
-// the panel holds every tab this device can open, each under its name, and setSift() hides what doesn't match.
-const setTabsHere = () => setTabs().filter((t) => !(t.local && !OWNER));
 const setQ = () => settings.q.trim().toLowerCase();
-const SCOPE_WORD = { board: "Board", device: "This device", mixed: "Workbench" };
+// A shared loading or error message can stand in for any page until its data arrives.
 function tabBody(t) {
-	try { return t.local && !OWNER ? localOnlyCard(t.label) : t.render(); }
-	catch (e) { console.error(e); return `<p class="error">This section couldn't be drawn. ${esc(e.message)}</p>`; }
-}
-function sectionHead(t) {
-	const says = typeof t.says === "function" ? t.says() : t.says;
-	return `<div class="set-head"><div><h2>${esc(t.label)}</h2>${says ? `<p>${esc(says)}</p>` : ""}</div>${t.local && !OWNER ? "" : t.action?.() ?? ""}</div>`;
+	try { return t.render(); }
+	catch (e) { console.error(e); return `<p class="error">Couldn’t load ${esc(t.label)}. ${esc(e.message)}</p>`; }
 }
 // What counts as one setting: hidden or shown whole. Everything else is a container, shown when something in it matches.
 const SET_UNIT = ".so, .so-wide, .set-row, .set-card, .set-empty, .set-qr";
@@ -388,7 +383,7 @@ function setSift() {
 	let n = 0;
 	for (const sec of panel.querySelectorAll(".set-hit")) {
 		const body = sec.querySelector(".set-hit-body");
-		// The tab's own name matches: all of it.
+		// A matching page title keeps all the controls on that page.
 		const keep = hasQ(sec.querySelector(".set-hit-h"), q) || setSieve(body, q);
 		sec.hidden = !keep;
 		if (keep) n++;
@@ -409,105 +404,174 @@ function setFind(q) {
 	renderSettings();
 }
 
-// The search field and the scrolling panel stay mounted through edits and background refreshes.
+/* The directory and the sidebar share a list of destinations. The
+ * single-page workspace tools keep their original URLs and loading hooks. */
+TAB_IC.workspace = '<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M2 6h12M6 6v8"/>';
+TAB_IC.privacy = '<path d="m8 1.5 5.5 2v4c0 3-2.5 5.5-5.5 7-3-1.5-5.5-4-5.5-7v-4z"/><path d="m5.5 7.5 1.8 1.8 3.2-3.2"/>';
+const SET_ARROW = svg16('<path d="m6 3.5 4.5 4.5L6 12.5"/>');
+const SET_GRID = svg16('<rect x="2" y="2" width="4.5" height="4.5" rx=".8"/><rect x="9.5" y="2" width="4.5" height="4.5" rx=".8"/><rect x="2" y="9.5" width="4.5" height="4.5" rx=".8"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx=".8"/>');
+const SET_COLUMNS = [["workspace", "look", "notify"], ["agents", "about"], ["data", "privacy"]];
+function settingsGroups() {
+	const groups = new Map();
+	for (const tab of setTabsHere()) {
+		const key = tab.pages ? tab.key : "workspace";
+		if (!groups.has(key)) groups.set(key, { key, label: key === "workspace" ? "Workspace" : tab.label, links: [] });
+		for (const [page, label] of tabPages(tab)) {
+			const href = `#settings/${tab.key}${page ? "/" + page : ""}`;
+			groups.get(key).links.push({ tab, page, label, href });
+		}
+	}
+	return groups;
+}
+const settingsIcon = (group) => `<span class="set-emblem" data-icon="${group.key}">${svg16(TAB_IC[group.key] || SLIDERS)}</span>`;
+function settingsLinks(group, active) {
+	return group.links.map((item) => {
+		const warn = item.page === "health" && healthProblems();
+		return `<a href="${item.href}"${item === active ? ' aria-current="page"' : ""}>${esc(item.label)}${warn ? `<span class="tab-n" title="Checks that need attention">${warn}</span>` : ""}${SET_ARROW}</a>`;
+	}).join("");
+}
+function settingsDirectory(groups) {
+	// On narrow screens the headings expand in place. A paired phone with only
+	// device settings has enough room to show its entire directory immediately.
+	const compact = narrow() && groups.size > 3;
+	const cards = (keys) => keys.map(k => groups.get(k)).filter(Boolean).map(group => {
+		const title = settingsIcon(group) + esc(group.label);
+		const open = settings.expanded === group.key;
+		return `<section class="set-category">
+			<h2>${compact ? `<button type="button" aria-expanded="${open}" aria-controls="set-list-${group.key}" data-category="${group.key}">${title}${SET_ARROW}</button>` : title}</h2>
+			<div class="set-links" id="set-list-${group.key}"${compact && !open ? " hidden" : ""}>${settingsLinks(group)}</div>
+		</section>`;
+	}).join("");
+	const columns = groups.size <= 3 ? [...groups.keys()].map(k => [k]) : SET_COLUMNS;
+	return `<nav class="set-directory" aria-label="All settings">${columns.map(keys => `<div class="set-stack">${cards(keys)}</div>`).join("")}</nav>`;
+}
+function settingsSidebar(groups, group, item) {
+	const rest = [...groups.values()].filter(g => g !== group);
+	return `<h2>${settingsIcon(group)}${esc(group.label)}</h2>
+		<div class="set-links">${settingsLinks(group, item)}</div>
+		<h3>Other settings</h3>
+		${rest.map(g => `<a href="${g.links[0].href}">${svg16(TAB_IC[g.key] || SLIDERS)}${esc(g.label)}${SET_ARROW}</a>`).join("")}`;
+}
+function settingsResults(groups) {
+	const parts = [];
+	for (const group of groups.values()) {
+		const rendered = new Map();
+		for (const item of group.links) {
+			const { tab, page, label, href } = item;
+			if (!rendered.has(tab)) rendered.set(tab, tabBody(tab));
+			const html = rendered.get(tab);
+			const body = typeof html === "string" ? (page ? "" : html) : html[page] ?? "";
+			parts.push(`<section class="set-hit" data-scope="${tab.scope}">
+				<h3 class="set-hit-h"><a href="${href}">${settingsIcon(group)}${esc(group.label)}${SET_ARROW}${esc(label)}</a>${tab.action?.() ?? ""}</h3>
+				<div class="set-hit-body">${body}</div></section>`);
+		}
+	}
+	return `<div class="set-head"><h2>Search results</h2></div>${parts.join("")}<p class="set-hit-none" role="status" hidden>No settings match “${esc(settings.q.trim())}”.</p>`;
+}
+function settingsPage(item) {
+	const { tab, page, label } = item;
+	const html = tabBody(tab);
+	const body = typeof html === "string" ? html : html[page] ?? '<div class="set-empty">Loading…</div>';
+	const says = typeof tab.says === "function" ? tab.says() : tab.says;
+	const scope = tab.scope === "device" ? "browser" : tab.scope;
+	const context = SCOPE[scope] && !says && page !== "keys" ? `<small title="${SCOPE[scope][1]}">${SCOPE[scope][0]}</small>` : "";
+	return `<div class="set-head"><div><h2 tabindex="-1">${esc(label)}</h2>${says ? `<p>${esc(says)}</p>` : ""}</div>${tab.action?.() ?? context}</div>${body}`;
+}
+
+// Search and navigation stay mounted through edits and background refreshes.
 function settingsShell(el) {
 	const magnifier = svg16('<circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3 3"/>');
-	el.innerHTML = `<div class="set-side">
-		<button class="set-back" type="button" data-act="board" aria-label="Back to board" title="Back to board">${svg16('<path d="M13.5 8h-11m5-5-5 5 5 5"/>')}<span>Back to board</span></button>
-		<h1>Settings</h1>
-		<select class="set-picker" aria-label="Settings section"></select>
-		<button class="icon-btn set-search-toggle" type="button" aria-expanded="false" aria-label="Search settings" aria-controls="set-search">${magnifier}</button>
-		<label class="set-find">${magnifier}<input id="set-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label>
-		<nav class="set-tabs" aria-label="Settings sections"></nav>
-	</div>
-	<div class="set-body"><div class="set-panel"></div></div>`;
-	const box = el.querySelector(".set-find input"), toggle = el.querySelector(".set-search-toggle");
-	function expandSearch(open) {
-		toggle.setAttribute("aria-expanded", String(open));
-		if (open) box.focus();
-		else { box.value = ""; setFind(""); toggle.focus(); }
-	}
-	toggle.onclick = () => expandSearch(toggle.getAttribute("aria-expanded") !== "true");
+	el.innerHTML = `<div class="set-bar"><div class="set-bar-inner">
+		<button class="set-back" type="button" data-act="board" aria-label="Back to board" title="Back to board">${svg16('<path d="M13.5 8h-11m5-5-5 5 5 5"/>')}<span>Board</span></button>
+		<h1></h1>
+		<label class="set-find">${magnifier}<input id="set-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"><kbd>/</kbd></label>
+	</div></div>
+	<div class="set-layout">
+		<nav class="set-side" aria-label="Settings sections"></nav>
+		<div class="set-body"><div class="set-panel"></div></div>
+	</div>`;
+	const box = el.querySelector(".set-find input");
 	box.oninput = () => setFind(box.value);
 	box.onkeydown = (e) => {
-		if (e.key !== "Escape") return;
-		e.stopPropagation();
-		if (box.value) { box.value = ""; setFind(""); }
-		else if (narrow()) expandSearch(false);
+		if (e.key === "Escape") {
+			e.preventDefault();
+			e.stopPropagation();
+			if (box.value) { box.value = ""; setFind(""); }
+			else box.blur();
+		}
+		if (e.key === "Enter" && setQ()) {
+			e.preventDefault();
+			el.querySelector(".set-hit:not([hidden]) a")?.click();
+		}
 	};
-	el.querySelector(".set-picker").onchange = (e) => go(`#settings/${e.target.value}`);
-}
-function settingsNav(el, current) {
-	const groups = Object.entries(SCOPE_WORD).map(([scope, title]) => ({
-		title, tabs: setTabsHere().filter((t) => (t.scope || "mixed") === scope),
-	})).filter((g) => g.tabs.length);
-	const nav = el.querySelector(".set-tabs");
-	const focused = nav.contains(document.activeElement) && document.activeElement.hash;
-	paint(nav, groups.map(({ title, tabs }) => `<h2>${title}</h2>` + tabs.map((t) => {
-		const n = t.key === "about" ? healthProblems() : 0;
-		return `<a href="#settings/${t.key}"${current === t.key ? ' aria-current="page"' : ""}>${svg16(TAB_IC[t.key] ?? "")}${esc(t.label)}${n ? `<span class="tab-n" title="${n} need a look">${n}</span>` : ""}</a>`;
-	}).join("")).join(""));
-	if (focused && !nav.contains(document.activeElement)) nav.querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-	const picker = el.querySelector(".set-picker");
-	paint(picker, (current ? "" : '<option value="" disabled>Search results</option>') + groups.map(({ title, tabs }) =>
-		`<optgroup label="${title}">${tabs.map((t) => `<option value="${t.key}">${esc(t.label)}</option>`).join("")}</optgroup>`).join(""));
-	picker.value = current;
-}
-// Jump directly to a group on long pages. Use the actual headings so unavailable groups stay out of the menu.
-function settingsJump(panel) {
-	const sections = [...panel.querySelectorAll(".so-group > h3, .so-fold > summary")];
-	if (sections.length < 5) return;
-	const jump = document.createElement("select");
-	jump.setAttribute("aria-label", "Jump to a group");
-	jump.add(new Option("Jump to…", ""));
-	sections.forEach((head, i) => jump.add(new Option(head.firstChild.textContent.trim(), String(i))));
-	jump.onchange = () => {
-		if (!jump.value) return;
-		const head = sections[Number(jump.value)];
-		if (head.parentElement.tagName === "DETAILS") head.parentElement.open = true;
-		if (head.tagName !== "SUMMARY") head.tabIndex = -1;
-		head.focus({ preventScroll: true });
-		head.scrollIntoView({ block: "start" });
-		jump.value = "";
-	};
-	panel.querySelector(".set-head").append(jump);
 }
 function renderSettings() {
 	const el = $("#settings-view");
 	if (el.hidden) return;
 	if (!el.querySelector(".set-side")) settingsShell(el);
 	const shell = el.querySelector(".set-body"), panel = shell.querySelector(".set-panel");
-	// Wait for blur so a poll can't discard a draft.
 	if (setTyping(shell)) { settings.held = true; return; }
 	settings.held = false;
-	const t = currentTab(), q = setQ();
-	settingsNav(el, q ? "" : t.key);
-	const body = q
-		? `<div class="set-head"><h2>Search results</h2></div>` + setTabsHere().map((x) =>
-			`<section class="set-hit" data-tab="${x.key}" data-scope="${x.scope}"><h3 class="set-hit-h"><a href="#settings/${x.key}">${svg16(TAB_IC[x.key] ?? "")}${esc(x.label)}</a><small>${SCOPE_WORD[x.scope]}</small>${x.action?.() ?? ""}</h3><div class="set-hit-body">${tabBody(x)}</div></section>`).join("")
-			+ `<p class="set-hit-none" role="status" hidden>No settings match “${esc(settings.q.trim())}”.</p>`
-		: sectionHead(t) + tabBody(t);
-	const content = `${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}`;
-	const changedPage = settings.shownTab !== (q ? "search" : t.key);
-	if (changedPage) {
-		settings.shownTab = q ? "search" : t.key;
-		shell.scrollTop = 0;
+	const groups = settingsGroups(), q = setQ();
+	const t = currentTab();
+	const group = t && groups.get(t.pages ? t.key : "workspace");
+	const item = group?.links.find(link => link.tab === t && link.page === settings.page);
+	const view = q ? "search" : item ? "detail" : "index";
+	const key = view === "detail" ? item.href : view;
+	const changedPage = settings.shownTab !== key;
+	settings.shownTab = key;
+	el.dataset.view = view;
+	paint(el.querySelector(".set-bar h1"), view === "index" ? "Settings" :
+		`<a href="#settings">${SET_GRID}All settings</a>${SET_ARROW}<span>${q ? "Search" : esc(group.label)}</span>`);
+	const side = el.querySelector(".set-side");
+	if (view === "detail") {
+		settings.expanded = group.key;
+		const focused = side.contains(document.activeElement) && document.activeElement.hash;
+		paint(side, settingsSidebar(groups, group, item));
+		if (focused && !side.contains(document.activeElement)) side.querySelector('[aria-current]')?.focus({ preventScroll: true });
+		if (changedPage) side.scrollTop = 0;
+		panel.dataset.scope = t.scope;
+	} else {
+		paint(side, "");
+		delete panel.dataset.scope;
 	}
+	const body = q ? settingsResults(groups) : item ? settingsPage(item) : settingsDirectory(groups);
+	const content = `${settings.error ? `<p class="error">${esc(settings.error)}</p>` : ""}${body}`;
+	if (changedPage) shell.scrollTop = 0;
 	if (panel._html === content) return;
-	// Native radio groups need focus on the new selection for the next arrow key.
 	const a = document.activeElement;
 	const binding = !changedPage && panel.contains(a) && a.matches("[data-setting], [data-pref]") &&
 		(a.dataset.setting ? `[data-setting="${CSS.escape(a.dataset.setting)}"]` : `[data-pref="${CSS.escape(a.dataset.pref)}"]`);
-	panel.dataset.scope = q ? "" : t.scope;
 	paint(panel, content);
 	if (q) setSift();
-	else if (t.key === "agents" || t.key === "data") settingsJump(panel);
+	if (changedPage && view === "detail" && !side.contains(document.activeElement)) {
+		panel.querySelector(".set-head h2")?.focus({ preventScroll: true });
+	}
+	if (changedPage && view === "index") {
+		const previous = panel.querySelector('[aria-expanded="true"]');
+		previous?.focus({ preventScroll: true });
+		previous?.closest(".set-category").scrollIntoView({ block: "nearest" });
+	}
 	if (binding) panel.querySelector(binding + (a.type === "radio" ? ":checked" : ""))?.focus({ preventScroll: true });
 }
 function setTyping(shell) { const a = document.activeElement; return !!a && shell.contains(a) && rdTyping(a) && !a.matches("select"); }
 $("#settings-view").addEventListener("focusout", () => setTimeout(() => { if (settings.held) renderSettings(); }));
-// A result may point to the section that's already in the address, in which case hashchange won't run.
 $("#settings-view").addEventListener("click", (e) => {
-	const link = e.target.closest(".set-tabs a, .set-hit-h a");
+	const btn = e.target.closest("[data-category]");
+	if (btn) {
+		const key = btn.dataset.category;
+		settings.expanded = settings.expanded === key ? "" : key;
+		renderSettings();
+		const current = $("#settings-view").querySelector(`[data-category="${key}"]`);
+		current?.focus({ preventScroll: true });
+		current?.closest(".set-category").scrollIntoView({ block: "nearest" });
+	}
+	// A search result can point to the section already in the address.
+	const link = e.target.closest('a[href^="#settings"]');
 	if (settings.q && link?.hash === location.hash && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); go(link.hash); }
+});
+matchMedia("(max-width: 760px)").addEventListener("change", () => {
+	if (!inSettings()) return;
+	Object.assign(settings, settingsTarget(location.hash.slice("#settings/".length)));
+	renderSettings();
 });

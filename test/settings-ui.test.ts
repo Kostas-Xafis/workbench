@@ -5,30 +5,62 @@ import { readFileSync } from "node:fs";
 const scripts = ["hooks", "settings", "settings-orgs", "settings-privacy"]
 	.map((name) => readFileSync(new URL(`../ui/${name}.js`, import.meta.url), "utf8"))
 	.join("\n");
-const page = new Function("OWNER", "MEMBER", "CLOUD", `
+const page = new Function("OWNER", "MEMBER", "CLOUD", "phone", `
 	const state = {}, app = null, isOpen = () => "", esc = String;
-	const $ = () => ({ addEventListener() {} });
+	const $ = () => ({ addEventListener() {} }), matchMedia = $, narrow = () => phone;
 	${scripts}
-	const nav = {}, picker = {}, document = { activeElement: null };
-	nav.contains = () => false;
-	const paint = (node, html) => { node.html = html; };
-	settingsNav({ querySelector: s => s === ".set-tabs" ? nav : picker }, "look");
-	return { nav: nav.html, picker: picker.html, selected: picker.value, pvReach, TAB_ALIAS };
+	const groups = settingsGroups();
+	return { directory: settingsDirectory(groups), groups, settingsSidebar, settingsTarget, pvReach };
 `);
 
-test("desktop and phone offer the same Settings sections for each role", () => {
-	for (const [owner, member, cloud, expected] of [
-		[true, false, false, ["projects", "orgs", "people", "agents", "data", "look", "notify", "about"]],
-		[false, false, false, ["look", "notify"]],
-		[false, true, true, ["people", "look", "notify"]],
-	] as const) {
-		const { nav, picker, selected, TAB_ALIAS } = page(owner, member, cloud);
-		expect(Array.from(String(nav).matchAll(/href="#settings\/(\w+)"/g), m => m[1])).toEqual([...expected]);
-		expect(Array.from(String(picker).matchAll(/option value="(\w+)"/g), m => m[1])).toEqual([...expected]);
-		expect(nav).toContain('href="#settings/look" aria-current="page"');
-		expect(selected).toBe("look");
-		expect(TAB_ALIAS.appearance).toBe("look");
+const links = (html: string) => Array.from(html.matchAll(/href="#settings\/([^"]+)"/g), m => m[1]);
+
+test("Settings gives each page a direct link and highlights it in the sidebar", () => {
+	const { directory, groups, settingsSidebar, settingsTarget } = page(true, false, false);
+	const paths = links(directory);
+	expect(new Set(paths).size).toBe(30);
+	expect(paths).toContain("agents/limits");
+	expect(paths).toContain("privacy/vault");
+	expect(directory).not.toContain("<select");
+	for (const group of groups.values()) {
+		for (const item of group.links) {
+			const path = item.href.slice("#settings/".length);
+			expect(paths).toContain(path);
+			expect(settingsTarget(path)).toEqual({ tab: item.tab.key, page: item.page });
+			const sidebar = settingsSidebar(groups, group, item);
+			expect(sidebar).toContain(`href="${item.href}" aria-current="page"`);
+			expect(sidebar.match(/aria-current/g)).toHaveLength(1);
+		}
 	}
+});
+
+test("phone categories expose the same destinations except keyboard shortcuts", () => {
+	const { directory } = page(true, false, false, true);
+	expect(links(directory)).toEqual(links(page(true, false, false).directory).filter(path => path !== "look/keys"));
+	expect(directory).toContain('aria-controls="set-list-agents"');
+	expect(directory).toContain('id="set-list-agents" hidden');
+});
+
+test("the directory and direct links respect board and device access", () => {
+	for (const cloud of [true, false]) {
+		const { directory, settingsTarget } = page(false, cloud, cloud, true);
+		expect(links(directory)).toEqual([...(cloud ? ["people"] : []), "look/display", "look/startup", "notify/delivery", "notify/activity", "notify/quiet"]);
+		expect(directory).not.toContain("aria-expanded");
+		expect(settingsTarget("agents/limits")).toEqual({ tab: "", page: "" });
+	}
+	const owner = page(true, false, true);
+	for (const path of ["about/health", "about/setup", "privacy/join", "privacy/sharing"]) expect(links(owner.directory)).not.toContain(path);
+	expect(owner.settingsTarget("about/health")).toEqual({ tab: "about", page: "updates" });
+});
+
+test("older Settings bookmarks still reach their destinations", () => {
+	const { settingsTarget } = page(true, false, false);
+	for (const [path, tab, id] of [
+		["start", "about", "setup"], ["health", "about", "health"], ["updates", "about", "updates"],
+		["you", "you", ""], ["appearance", "look", "display"], ["devices", "people", ""],
+		["organizations", "orgs", ""], ["privacy", "privacy", "vault"], ["agents", "agents", "start"],
+		["data/missing", "data", "backups"], ["missing", "", ""], ["", "", ""],
+	]) expect(settingsTarget(path)).toEqual({ tab, page: id });
 });
 
 test("a cloud board describes member access even when the server reports LAN support", () => {
