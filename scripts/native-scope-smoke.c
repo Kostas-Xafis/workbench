@@ -39,18 +39,20 @@ int main(int argc, char **argv) {
                     "{'slug':'closed','name':'Closed','org':'design','archived_at':'yesterday'}],"
         "'items':[{'id':1,'project':'one','kind':'decision','mine':true},"
                  "{'id':2,'project':'two','kind':'check','mine':true},"
-                 "{'id':3,'project':'one','kind':'review','mine':true}]}");
+                 "{'id':3,'project':'one','kind':'review','mine':true},"
+                 "{'id':4,'project':'two','kind':'notice','mine':true}]}");
     nav_mount(&nav.inbox,"inbox",inbox_view_new);
     gtk_stack_set_visible_child_name(GTK_STACK(pages),"inbox");
     inbox_view_reply("inbox:queue:0",TRUE,board_data,"");
     g_assert_true(gtk_widget_get_visible(scope.picker));
-    check_count(nav.badge,"2");
+    // Reviews count toward the Inbox badge. Notices do not.
+    check_count(nav.badge,"3");
     g_autoptr(GList) list = gtk_container_get_children(GTK_CONTAINER(nav.projects));
     g_assert_cmpint(g_list_length(list),==,4);
     gtk_button_clicked(GTK_BUTTON(list->data));
     g_autoptr(GList) folded = gtk_container_get_children(GTK_CONTAINER(nav.projects));
     g_assert_cmpint(g_list_length(folded),==,3);
-    check_count(g_object_get_data(G_OBJECT(folded->data),"count"),"1");
+    check_count(g_object_get_data(G_OBJECT(folded->data),"count"),"2");
 
     pick(1);
     g_assert_cmpstr(nav_group_id(),==,"org:design");
@@ -58,7 +60,7 @@ int main(int argc, char **argv) {
     g_assert_false(nav_in_group("two"));
     g_assert_false(nav_in_group(""));
     g_assert_cmpint(ib.selected,==,1);
-    check_count(nav.badge,"1");
+    check_count(nav.badge,"2");
     g_autoptr(GKeyFile) saved = g_key_file_new();
     g_assert_true(g_key_file_load_from_file(saved,shell.file,G_KEY_FILE_NONE,NULL));
     g_autofree char *selected = g_key_file_get_string(saved,scope.prefs,"selected",NULL);
