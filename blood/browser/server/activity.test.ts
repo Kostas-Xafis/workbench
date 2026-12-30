@@ -214,6 +214,10 @@ native("safe choices, atomic handoffs, spending caps, live and queued chat, and 
             expect((await api(path1)).queued).toBe("");
             expect((await api("runs/"+resumed.id+"/events")).events[0].text).toBe("one\n\ntwo");
             await until(async()=> !!(await api("runs/"+resumed.id)).ended_at);
+            expect((await api("runs/"+resumed.id)).incomplete).toBe(0);
+            const replied=await api("items/"+choice);
+            expect(replied.status).toBe("todo");
+            expect(replied.notes.at(-1)).toMatchObject({author:"agent",text:"Synthetic explanation"});
             const explanation=await api("runs",201,{item:idea,explain:true});
             expect(explanation.run.kind).toBe("explain");
             expect(explanation.run.command).not.toContain("-w ");
@@ -389,11 +393,13 @@ echo '{"type":"result","subtype":"success","result":"Finished"}'
             expect(first.session).toBe(session);
             expect(first.desktop).toBe("");
             await api("runs/"+run.id+"/desktop",400,{});
+            await api("runs",403,{item,choices:{mode:"danger-full-access"}});
+            await api("items/"+item+"/agent",200,{mode:"read-only",effort:"ultra"},"PUT");
             updateSettings(db,{"agents.kind":"claude"});
             await api("runs/"+run.id+"/continue",201,{message:"More"});
             const next=(await api("runs?item="+item))[0];
             expect(next.provider).toBe("codex");
-            expect(next.command).toContain('codex --model gpt-6.3-astra --resume "$WB_RESUME"');
+            expect(next.command).toContain('codex --model gpt-6.3-astra --effort ultra --permission-mode read-only --resume "$WB_RESUME"');
             await until(async()=>!!(await api("runs/"+next.id)).ended_at);
         });
     } finally { db.close(); rmSync(home,{recursive:true,force:true}); }

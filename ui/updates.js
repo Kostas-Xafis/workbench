@@ -135,6 +135,19 @@ function updHow(o) {
 	if (app) return `<p>Download the new app from the release page${o.page ? "" : " on GitHub"}, and open it in place of this one.</p>`;
 	return updHowServer();
 }
+// A progress event can arrive several times a second. Leave the notes
+// mounted while reading and reset their scroll only for a new release.
+function paintReleaseNotes(el, version, text, fallback) {
+	const same = el._release === version;
+	const notes = text?.trim() || "";
+	if (same && el._notes === notes && (notes || el._fallback === fallback)) return;
+	const top = same && $(".upd-notes", el)?.scrollTop;
+	el._release = version;
+	el._notes = notes;
+	el._fallback = fallback;
+	paint(el, notes ? `<div class="body-view upd-notes">${md(notes)}</div>` : fallback);
+	if (notes) $(".upd-notes", el).scrollTop = top || 0;
+}
 function renderUpdDlg() {
 	const body = $("#upd-body"), actions = $("#upd-actions");
 	const o = updOffer(), m = updMismatch(), busy = upd.app?.busy;
@@ -153,12 +166,15 @@ function renderUpdDlg() {
 		act = `<span class="spacer"></span><button type="button" class="primary" data-upd="close">Close</button>`;
 	} else {
 		const date = o?.date ? new Date(o.date).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "";
-		const notes = o?.notes?.trim() ? `<div class="body-view upd-notes">${md(o.notes)}</div>`
-			: `<p class="upd-sub">This release has no notes.${o?.page ? ` <a href="${esc(o.page)}" target="_blank" rel="noreferrer">Its page</a> may say more.` : ""}</p>`;
 		const err = upd.err || (o?.from === "app" && !busy ? upd.app.error : "");
-		b = `<div class="upd-head"><b id="upd-title">Workbench ${esc(o?.version ?? "")}</b>
-			<small>You have ${esc(o?.current ?? upd.app?.version ?? "")}${date ? ` · released ${esc(date)}` : ""}${o?.skipped ? " · you skipped it" : ""}</small></div>
-			${notes}${busy ? updProgress() : `<div class="upd-how">${o ? updHow(o) : ""}</div>`}${err ? `<p class="error">${esc(err)}</p>` : ""}`;
+		paint(body, '<div class="upd-head"></div><div class="upd-release"></div><div class="upd-status"></div>');
+		paint($(".upd-head", body), `<b id="upd-title">Workbench ${esc(o?.version ?? "")}</b>
+			<small>You have ${esc(o?.current ?? upd.app?.version ?? "")}${date ? ` · released ${esc(date)}` : ""}${o?.skipped ? " · you skipped it" : ""}</small>`);
+		paintReleaseNotes($(".upd-release", body), o?.version, o?.notes,
+			`<p class="upd-sub">This release has no notes.${o?.page ? ` <a href="${esc(o.page)}" target="_blank" rel="noreferrer">Its page</a> may say more.` : ""}</p>`);
+		const status = $(".upd-status", body), before = $(".upd-bar i", status);
+		paint(status, `${busy ? updProgress() : `<div class="upd-how">${o ? updHow(o) : ""}</div>`}${err ? `<p class="error">${esc(err)}</p>` : ""}`);
+		if (busy) advanceBar(before, $(".upd-bar i", status));
 		const page = o?.page ? `<a class="ghost" href="${esc(o.page)}" target="_blank" rel="noreferrer">Release page ↗</a>` : "";
 		if (busy) act = `<span class="spacer"></span><button type="button" class="ghost" data-upd="close">Hide</button>`;
 		else {
@@ -169,19 +185,19 @@ function renderUpdDlg() {
 			act = `${skip}<span class="spacer"></span><button type="button" class="ghost" data-upd="later" title="Hide it from the board bar for a day">Later</button>${main}`;
 		}
 	}
-	const before = $(".upd-bar i", body);
-	paint(body, b);
-	if (busy) advanceBar(before, $(".upd-bar i", body));
+	if (b) paint(body, b);
 	paint(actions, act);
 }
 function renderUpdNote() {
 	const el = $("#upd-note");
 	const j = upd.app?.justUpdated ?? upd.srvJust;
 	if (!j || upd.noteClosed) { el.hidden = true; return; }
-	paint(el, `<div class="row"><b>Updated to ${esc(j.to)}</b><small class="upd-sub">from ${esc(j.from)}</small><span class="spacer"></span>
-		<button type="button" class="icon-btn" data-upd="note-close" aria-label="Close">${svg16('<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>')}</button></div>
-		${j.notes?.trim() ? `<div class="body-view upd-notes">${md(j.notes)}</div>` : `<p class="upd-sub" style="margin:0">${j.page ? "See the release page for details." : "No release notes available."}</p>`}
-		<div class="row"><span class="spacer"></span>${j.page ? `<a class="ghost sm" href="${esc(j.page)}" target="_blank" rel="noreferrer">Release page ↗</a>` : ""}<button type="button" class="primary" data-upd="note-close">OK</button></div>`);
+	paint(el, '<div class="row"></div><div class="upd-release"></div><div class="row"></div>');
+	paint(el.firstElementChild, `<b>Updated to ${esc(j.to)}</b><small class="upd-sub">from ${esc(j.from)}</small><span class="spacer"></span>
+		<button type="button" class="icon-btn" data-upd="note-close" aria-label="Close">${svg16('<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>')}</button>`);
+	paintReleaseNotes($(".upd-release", el), j.to, j.notes,
+		`<p class="upd-sub" style="margin:0">${j.page ? "See the release page for details." : "No release notes available."}</p>`);
+	paint(el.lastElementChild, `<span class="spacer"></span>${j.page ? `<a class="ghost sm" href="${esc(j.page)}" target="_blank" rel="noreferrer">Release page ↗</a>` : ""}<button type="button" class="primary" data-upd="note-close">OK</button>`);
 	el.hidden = false;
 }
 async function updAct(what, btn) {

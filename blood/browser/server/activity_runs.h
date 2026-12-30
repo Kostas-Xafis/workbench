@@ -84,6 +84,7 @@ void activity_permissions(int action) {
 
 static const char *choice_name(const char *v) {
     static const char *labels[][2]={{"fable","Fable"},{"opus","Opus"},{"sonnet","Sonnet"},{"haiku","Haiku"},
+        {"read-only","Read only"},{"workspace-write","Workspace"},{"danger-full-access","Full access"},
         {"xhigh","extra high"},{"auto","Auto"},{"acceptEdits","Accept edits"},{"plan","Plan only"},
         {"dontAsk","Don't ask"},{"bypassPermissions","Bypass permissions"},{"default","Manual"},{"manual","Manual"}};
     for (size_t j=0;j<G_N_ELEMENTS(labels);j++) if (EQ(v,labels[j][0])) return labels[j][1];
@@ -188,7 +189,7 @@ static void runs_view(void) {
     gboolean codex=EQ(field(prefs,"agents.kind"),"codex");
     SET(defaults,"model",REF(GET(prefs,codex?"agents.codex-model":"agents.model")));
     SET(defaults,"effort",REF(GET(prefs,codex?"agents.codex-effort":"agents.effort")));
-    SET(defaults,"mode",codex?STR(""):REF(GET(prefs,"agents.mode")));
+    SET(defaults,"mode",REF(GET(prefs,codex?"agents.codex-mode":"agents.mode")));
     SET(starts,"board",defaults); g_autofree char *derived=activity_resume(configured(prefs,0),starts);
     SET(result,"continueCommand",STR(*configured(prefs,1)?configured(prefs,1):derived));
     SET(result,"starts",starts);

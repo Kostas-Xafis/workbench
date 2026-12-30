@@ -403,7 +403,7 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 		// A run moved to Claude Desktop goes on there: not stuck.
 		if (last?.ended_at && !last.moved && (last.incomplete || last.status === "failed" || last.status === "stopped")) {
 			const what = last.kind === "land" ? "its merge run" : "its run";
-			if (last.incomplete) add("Run ended without a result", "incomplete", last.ended_at);
+			if (last.incomplete) add("Task still open after the run", "incomplete", last.ended_at);
 			else if (last.status === "failed") add(`${what} failed${last.error ? `: ${last.error}` : ""}`, "failed", last.ended_at);
 			else add(`${what} was stopped`, "stopped", last.ended_at);
 			continue;

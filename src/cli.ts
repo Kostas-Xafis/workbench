@@ -219,8 +219,8 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    agent's to-do, in its project's folder, as Run does (off until turned on there,
                                    with its limits)
     --model fable|opus|sonnet|haiku|gpt-6.2-sol|gpt-6.3-astra|gpt-6-luna|default   for this run only (the item's choice and Settings' are the others)
-    --effort low|medium|high|xhigh|max|default
-    --mode auto|acceptEdits|plan|dontAsk|bypassPermissions
+    --effort low|medium|high|xhigh|max|ultra|persistent|default
+    --mode read-only|workspace-write|danger-full-access (Codex) or auto|acceptEdits|plan|dontAsk|bypassPermissions (Claude Code)
     --take                         one of your own tasks, bugs or ideas: hand it to the agent first (an idea becomes
                                    a task)
     --explain                      any open item: the agent changes nothing and writes what it is, where it stands

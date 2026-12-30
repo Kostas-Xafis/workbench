@@ -7,12 +7,11 @@
 // The calls below don't touch the page, so any view can use them: canSend(item),
 // sendWhy(item), sendItem(id), stopAgent(runId).
 // What the reader (ui/reader.js) asks of this file, its whole contract:
-//   runPanel(item) → HTML: the run box for the item ("" for none): its runs, what the agent did, the controls.
-//   wireRunPanel(el, item): `el` holds runPanel's HTML; its clicks and, while a run is live, what it does every 2 s,
-//     drawn into `el` (with el._html kept in step) until `el` leaves the page or is wired again.
+//   runPanel(item) → a stable mount for this item, or "" for none.
+//   wireRunPanel(el, item) updates its data, binding handlers once and polling live runs every 2 s.
 //   runLive(item) → boolean: a run is going, so the reader puts the box near the top.
 //   canResume(item) → boolean: the "resume the agent" tick shows next to Answer and Object (a fresh agent).
-//   canContinue(item) → boolean, continueAgent(item, text) → item: the reply box's "send to the agent" tick, and
+//   canContinue(item) → boolean, continueAgent(item, text, target) → item: the reply box's "send to the agent" tick, and
 //     sending a note that way (the agent carries on in its session). The conversation is that one box.
 // It calls readerRefresh(itemId) when a run starts, ends or is stopped, and readerTellAgent(itemId) for the panel's
 // "Tell the agent…" (the reader turns the tick on and puts you in its reply box).
@@ -131,18 +130,33 @@ const isCodex = () => runs.info?.kind === "codex";
 const CH_EFFORT = [["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "extra high"], ["max", "max"]];
 const CH_MODE = [["auto", "Auto"], ["acceptEdits", "Accept edits"], ["plan", "Plan only"], ["dontAsk", "Don't ask"], ["bypassPermissions", "Bypass permissions"]];
 const CH_LISTS = { model: CH_MODEL, effort: CH_EFFORT, mode: CH_MODE };
-const choicesFor = (k) => isCodex() && k === "model" ? CODEX_MODELS : CH_LISTS[k];
-const chWord = (k, v) => (v ? choicesFor(k).find(([x]) => x === v)?.[1] ?? v : "");
+const CODEX_ACCESS = [["read-only", "Read only"], ["workspace-write", "Workspace"], ["danger-full-access", "Full access"]];
+function choicesFor(k, model) {
+	if (!isCodex()) return CH_LISTS[k];
+	if (k === "model") return CODEX_MODELS;
+	if (k === "mode") return CODEX_ACCESS;
+	const levels = CH_EFFORT.map(([v, label]) => [v, label[0].toUpperCase() + label.slice(1)]);
+	if (model === "gpt-6.3-astra" || model === "gpt-6.2-sol") levels.push(["ultra", "Ultra"]);
+	if (model === "gpt-6.3-astra") levels.push(["persistent", "Persistent"]);
+	return levels;
+}
+const confirmFullAccess = (scope) => confirmIn(`Allow full access for ${scope}? Codex can run commands and change files anywhere your account can, without asking during the run.${CLOUD ? " A new command also needs approval on the computer that runs it." : ""}`, { yes: "Use full access", danger: true });
+const chWord = (k, v) => (v ? choicesFor(k, "gpt-6.3-astra").find(([x]) => x === v)?.[1] ?? v : "");
 /** What a run starts with when the item says nothing: Settings' choice, else what the command says ('' for neither). */
 const boardChoice = (k) => { const s = runs.info?.starts; return s ? s.board[k] || s.command[k] || "" : ""; };
 /** The item's own choice for `k` (a value, '' for Claude Code's default), or null: the board's. */
 const ownChoice = (i, k) => {
 	const value = i?.[`agent_${k}`] ?? null;
-	if (isCodex() && k === "mode") return null;
-	if (k === "model" && value && !choicesFor(k).some(([x]) => x === value)) return null;
+	if (value && !choicesFor(k, k === "effort" ? itemChoice(i, "model") : "").some(([x]) => x === value)) return null;
 	return value;
 };
-const itemChoice = (i, k) => ownChoice(i, k) ?? boardChoice(k);
+function inheritedChoice(i, k) {
+	const value = boardChoice(k);
+	if (isCodex() && k === "mode" && !value) return "workspace-write";
+	if (k === "effort" && !choicesFor(k, itemChoice(i, "model")).some(([v]) => v === value)) return "";
+	return value;
+}
+const itemChoice = (i, k) => ownChoice(i, k) ?? inheritedChoice(i, k);
 const hasOwnChoice = (i) => ["model", "effort", "mode"].some((k) => ownChoice(i, k) !== null);
 /** "Opus · high · Auto". */
 const choiceText = (get) => ["model", "effort", "mode"].map((k) => chWord(k, get(k))).filter(Boolean).join(" · ");
@@ -172,9 +186,9 @@ const RUN_DSH = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 /** A session the board can carry on: Claude Code's, or DeepSeek Harness's. */
 const RUN_SESSION = { test: (s) => RUN_UUID.test(s || "") || RUN_DSH.test(s || "") };
 // What the panel knows about the item it shows: its runs (newest first), the one picked, each one's events.
-const runView = { item: 0, list: null, sel: 0, ev: new Map(), all: new Set(), busy: false, choice: false };
+const runView = { item: 0, list: null, sel: 0, ev: new Map(), all: new Set(), busy: false };
 function rvFor(id) {
-	if (runView.item !== id) Object.assign(runView, { item: id, list: null, sel: 0, ev: new Map(), all: new Set(), choice: false });
+	if (runView.item !== id) Object.assign(runView, { item: id, list: null, sel: 0, ev: new Map(), all: new Set() });
 	return runView;
 }
 /** Run history, newest first: what the panel loaded, else the newest the board knows of. */
@@ -206,17 +220,17 @@ function rvTake(r) {
 const runLive = (item) => !!(item?.id && (runActive(item.id) || runsOf(item).some((r) => !r.ended_at)));
 /** The "resume the agent" tick shows: an ask of yours that the board can start an agent on now. */
 const canResume = (item) => !!item?.id && sendKind(item) === "answer" && canSend(item);
-/** Why the item's agent can't be sent a message now ('' when it can): it continues the newest run's session. */
+/** A reply always targets the run selected in the reader. */
 function continueWhy(item) {
 	const info = runs.info;
 	if (!item?.id || !info) return "Loading…";
-	const r = runsOf(item)[0];
+	const r = runOf(item);
 	// While it runs, it gets it at once, or when it ends if it can't take it now (live.ts tellRun).
 	if (item.assigned) return "Arrange a handoff with the current agent first.";
 	if (runsOf(item).some(stoppingRun)) return "Wait for the computer to confirm the stop.";
-	if (runsOf(item).some((x) => !x.ended_at)) return "";
+	if (r && !r.ended_at) return "";
+	if (runLive(item)) return "Select the running agent to send it a message.";
 	if (!r || !RUN_SESSION.test(r.session || "")) return "There’s no previous session to resume.";
-	if (runLive(item)) return "Wait for the agent to finish or stop the run first.";
 	if (!info.on) return "To start an agent, turn on “Let the board start agents” in Settings → Agents.";
 	if (!info.allowed) return info.why || "Start the agent on the computer running Workbench.";
 	if (!info.folders.includes(item.project)) return "No online computer has this project folder.";
@@ -227,10 +241,12 @@ function continueWhy(item) {
 /** The reader's reply box may send to the agent: its last run ended with a session it can carry on. */
 const canContinue = (item) => !continueWhy(item);
 /** Sends the agent `text`: a new run carries on in its session (POST /api/runs/:id/continue). Returns the item. */
-async function continueAgent(item, text) {
-	const going = runsOf(item).find((x) => !x.ended_at);
-	const r = going ?? runsOf(item)[0];
-	if (!r) throw new Error("There’s no previous session to resume.");
+async function continueAgent(item, text, target) {
+	const r = runOf(item);
+	if (!r || r.id !== target) throw new Error("The selected run changed. Select the recipient again to send this draft.");
+	const why = continueWhy(item);
+	if (why) throw new Error(why);
+	const going = !r.ended_at;
 	touched(item.id);
 	// A run that's going gets it on its stdin (and if it has just ended, the board continues it instead).
 	const res = await api(`/api/runs/${r.id}/${going ? "tell" : "continue"}`, { method: "POST", body: JSON.stringify({ message: text }) });
@@ -239,7 +255,7 @@ async function continueAgent(item, text) {
 	runView.sel = res.run.id;
 	await Promise.all([loadItems(), runsLoad()]);
 	if (runs.panel?.item.id === item.id) runPanelPoll(runs.panel);
-	toast(res.queued ? "Your message will be sent when this run ends" : going && !res.continued ? "Message sent to the running agent" : "Message sent. The agent has resumed work.");
+	toast(res.queued ? "Your message will be sent when this run ends" : going && !res.continued ? "Message sent to the running agent" : "Message sent to the selected session.");
 	return res.item;
 }
 /** A run that's going takes messages on its stdin (its command reads them: dispatch.ts, `tell`). */
@@ -295,53 +311,82 @@ function evHtml(e) {
 		default: return `<div class="ev ev-out">${esc(e.text)}</div>`;
 	}
 }
-function feedHtml(r) {
-	const got = runView.ev.get(r.id);
-	if (!got) return `<div class="run-feed"><p class="run-muted">Loading agent output…</p></div>`;
-	// Older runs (and an old helper's) have no events: their last lines of output.
-	if (!got.events.length) return r.tail ? `<pre class="run-tail">${esc(r.tail)}</pre>` : `<div class="run-feed"><p class="run-muted">${r.ended_at ? "The agent didn’t produce any output." : "Nothing yet."}</p></div>`;
-	const all = runView.all.has(r.id), n = got.events.length;
-	const shown = all ? got.events : got.events.slice(-RUN_SHOWN);
-	const more = n > shown.length ? `<button type="button" class="rd-link run-all" data-run-all>Show all ${n}</button>` : "";
-	// An explanation that finished is a note on the item (dispatch.ts endRun): said once, there.
-	const said = (e) => (e.kind === "result" && r.kind === "explain" && r.status === "done" && !e.is_error ? { ...e, text: "", noted: true } : e);
-	return `<div class="run-feed${r.ended_at ? "" : " live"}" aria-live="polite">${more}${shown.map((e) => evHtml(said(e))).join("")}</div>`;
+// keyedList keeps the outer template in _html. Cache changing contents separately.
+function runContent(el, html) {
+	if (el._content === html) return;
+	el._content = html;
+	el.innerHTML = html;
 }
-function headHtml(item, r, list) {
+// Keep rows the reader scrolled back to, even as the last twelve events change.
+function drawRunFeed(feed, r) {
+	const got = runView.ev.get(r.id);
+	const follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 1;
+	if (!got?.events.length) {
+		const text = !got ? "Loading agent output…" : r.ended_at ? "The agent didn’t produce any output." : "Nothing yet.";
+		runContent(feed, r.tail && got ? esc(r.tail) : `<p class="run-muted">${text}</p>`);
+	} else {
+		feed.classList.toggle("live", !r.ended_at);
+		const n = got.events.length;
+		const first = runView.all.has(r.id) ? 0 : Math.max(0, n - RUN_SHOWN);
+		feed._first = follow ? first : Math.min(feed._first ?? first, first);
+		const shown = got.events.slice(feed._first);
+		if (feed._first) shown.unshift(null);
+		// A provider may stream the same final answer twice, as text and as a result.
+		keyedList(feed, shown, (e) => e ? e.n : "more", (e) => {
+			if (!e) return `<button type="button" class="rd-link run-all" data-run-all>Show all ${n}</button>`;
+			if (e.kind !== "result" || e.is_error) return evHtml(e);
+			const noted = r.kind === "explain" && r.status === "done";
+			const duplicate = e === shown.at(-1) && shown.at(-2)?.kind === "text" && shown.at(-2).text === e.text;
+			return evHtml(noted || duplicate ? { ...e, text: "", noted } : e);
+		});
+	}
+	if (follow) feed.scrollTop = feed.scrollHeight;
+}
+function drawRunHead(top, r, list) {
 	const live = !r.ended_at;
 	const state = live ? `<span class="run-chip running">${stoppingRun(r) ? "stop requested" : r.kind === "explain" ? "explaining" : "running"} · ${esc(took(r.started_at))}</span>`
 		: `<span class="run-chip ${r.moved ? "moved" : r.incomplete ? "stopped" : r.status}">${r.status === "done" && !r.incomplete ? "finished" : runWord(r)}</span>`;
 	const facts = [!live && took(r.started_at, r.ended_at), runCost(r)].filter(Boolean).join(" · ");
 	const where = runWhere(r);
-	const pick = list.length > 1 ? `<select class="run-pick" data-run-pick aria-label="Run history">${list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join("")}</select>` : "";
-	return `<div class="run-top"><h3>Agent</h3>${state}${facts ? `<span class="run-muted">${esc(facts)}</span>` : ""}${where ? `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>` : ""}<span class="spacer"></span>${pick}</div>
-		<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "codex" ? "Codex" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
+	drawRunParts(top, {
+		title: "<h3>Agent</h3>", state,
+		facts: facts && `<span class="run-muted">${esc(facts)}</span>`,
+		where: where && `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>`,
+		spacer: '<span class="spacer"></span>',
+		history: list.length > 1 && '<select class="run-pick" data-run-pick aria-label="Run history"></select>',
+	});
+	const pick = top.querySelector("[data-run-pick]");
+	if (pick && pick !== document.activeElement) {
+		runContent(pick, list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join(""));
+	}
 }
-/* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
-   saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
+function runSubtitle(r) {
+	return `<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "codex" ? "Codex" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
+}
+// Keep the next run's controls visible, separate from the previous run's facts.
 function choiceHtml(item) {
-	// A member's device: agents are the owner's to start and steer (access.ts), so no picker, no buttons.
 	if (MEMBER || !runs.info?.starts || !item?.id) return "";
-	// DeepSeek Harness runs with its own model and effort (DSH's settings) and the permission flags in its command.
-	if (runs.info.kind === "dsh") return `<div class="run-choice"><span class="run-muted">Agent: DeepSeek Harness · its own model, effort and permissions</span></div>`;
-	const own = hasOwnChoice(item);
-	const now = choiceText((k) => itemChoice(item, k));
-	// Named for what it answers: which agent works this item.
-	const fallback = isCodex() ? "Codex default" : "Claude Code's default";
-	const text = `${isCodex() ? "Codex" : "Which agent"}: ${own ? now || fallback : `board defaults${now ? ` (${now})` : ""}`}`;
-	const open = runView.item === item.id && runView.choice;
-	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="Choose settings for this item">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
-	if (!open) return `<div class="run-choice">${line}</div>`;
-	const sel = (k, label, extra) => {
-		const v = ownChoice(item, k);
-		// "" in the select: the board's default (null); "-": Claude Code's own (no flag).
-		const cur = v === null ? "" : v === "" ? "-" : v;
-		const board = chWord(k, boardChoice(k));
-		const opts = [["", `${label} · board default${board ? ` (${board})` : ""}`], ...extra, ...choicesFor(k).filter(([x]) => x !== "bypassPermissions" || OWNER || cur === x)];
-		return `<select data-run-ch="${k}" aria-label="${label}">${opts.map(([x, t]) => `<option value="${esc(x)}"${x === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+	if (runs.info.kind === "dsh") return '<div class="run-choice run-muted">DeepSeek Harness uses its own settings.</div>';
+	const model = itemChoice(item, "model");
+	const provider = isCodex() ? "Codex" : "Claude Code";
+	const sel = (k, label) => {
+		const own = ownChoice(item, k);
+		const value = own === null ? "" : own === "" ? "-" : own;
+		const inherited = chWord(k, inheritedChoice(item, k)) || "Default";
+		const levels = choicesFor(k, model).filter(([x]) => OWNER || x === value || !["bypassPermissions", "danger-full-access"].includes(x));
+		const opts = [["", inherited + " (board)"]];
+		if ((k !== "mode" && inherited !== "Default") || value === "-") opts.push(["-", provider + " default"]);
+		opts.push(...levels);
+		return `<label>${label}<select data-run-ch="${k}" aria-label="${label}">${opts.map(([x, t]) => `<option value="${esc(x)}"${x === value ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
 	};
-	const hint = (itemChoice(item, "mode") === "bypassPermissions" ? "The agent can take any action without permission checks. " : "") + "Applies to future runs on this item.";
-	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", fallback]])}${sel("effort", "Effort", [["-", fallback]])}${isCodex() ? "" : sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
+	const mode = itemChoice(item, "mode");
+	const warning = mode === "danger-full-access" || mode === "bypassPermissions"
+		? '<small class="run-err">Can change files outside the project without asking.</small>' : "";
+	const reset = hasOwnChoice(item) ? '<button type="button" class="rd-link" data-run-reset>Use board defaults</button>' : "";
+	return `<div class="run-choice">
+		<div class="run-next"><strong>Next ${provider} run</strong>${reset}</div>
+		<div class="run-choice-sels">${sel("model", "Model")}${sel("effort", "Effort")}${sel("mode", "Access")}</div>${warning}
+	</div>`;
 }
 function actsHtml(item, r) {
 	if (stoppingRun(r)) return '<div class="run-acts" role="status">Waiting for the computer to confirm the stop. Reconnect it to finish.</div>';
@@ -357,22 +402,22 @@ function actsHtml(item, r) {
 	// Moved to Claude Desktop: it goes on there, so opening it there comes first.
 	const desk = r?.desktop ? `<a class="${r.moved && newest ? "primary" : "ghost"} sm btn" href="${esc(r.desktop)}" title="Open this session in Claude Desktop and add it to the sidebar">Open in Claude Desktop</a>` : "";
 	if (desk && r.moved) b.push(desk);
-	if (r && newest && !live && RUN_SESSION.test(r.session || "")) {
+	if (r && !live && RUN_SESSION.test(r.session || "")) {
 		const why = continueWhy(item);
-		b.push(`<button type="button" class="${why || r.moved ? "ghost" : "primary"} sm" data-run-tell${why ? ` disabled title="${esc(why)}"` : ' title="Send a message to resume this session"'}>Tell the agent…</button>`);
+		b.push(`<button type="button" class="${why || r.moved ? "ghost" : "primary"} sm" data-run-tell${why ? ` disabled title="${esc(why)}"` : ' title="Send a message to resume this session"'}>${r.provider === "codex" ? "Message Codex" : "Message agent"}</button>`);
 	} else if (r && live)
-		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Send a message now. If the agent is busy, it will get your message when this run ends." : "Send a message when this run ends"}">Tell the agent…</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Send a message now. If the agent is busy, it will get your message when this run ends." : "Send a message when this run ends"}">${r.provider === "codex" ? "Message Codex" : "Message agent"}</button>`);
 	if (desk && !r.moved) b.push(desk);
-	if (r?.session && RUN_UUID.test(r.session))
-		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}${r.provider === "codex" ? "codex resume" : "claude --resume"} ${r.session}`)}" title="Resume in a terminal">Copy resume command</button>`);
-	else if (r?.session && RUN_DSH.test(r.session))
-		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`wb continue ${r.id} "…"`)}" title="Resume in a terminal on this computer">Copy continue command</button>`);
 	const run = runBtn(item, r);
 	if (run) b.push(run);
+	if (r?.session && RUN_UUID.test(r.session))
+		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}${r.provider === "codex" ? "codex resume" : "claude --resume"} ${r.session}`)}" title="Resume in a terminal">Copy command</button>`);
+	else if (r?.session && RUN_DSH.test(r.session))
+		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`wb continue ${r.id} "…"`)}" title="Resume in a terminal on this computer">Copy continue command</button>`);
 	// Any open item, whoever has it, while no agent runs on it (that one can be told instead).
 	if (canExplain(item)) {
 		const why = restartWhy(item);
-		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="Ask an agent to summarize this item, its progress and what you need to do. It won’t change the project."'}>Explain this</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-explain${why ? ` disabled title="${esc(why)}"` : ' title="Ask an agent to summarize this item, its progress and what you need to do. It won’t change the project."'}>Explain</button>`);
 	}
 	return b.length ? `<div class="run-acts">${b.join("")}</div>` : "";
 }
@@ -383,7 +428,7 @@ function runBtn(item, r) {
 	const why = restartWhy(item);
 	const take = again === "take";
 	const what = take ? `Assign this item to a new agent and start it in ${runFolder(item)}` : `Start a new agent in ${runFolder(item)}`;
-	return `<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Run again" : "Run"}</button>`;
+	return `<button type="button" class="${r ? "ghost" : "primary"} sm" data-run-start${take ? ' data-run-take' : ""}${why ? ` disabled title="${esc(why)}"` : ` title="${esc(what)}"`}>${glyph("play")}${take ? "Run with an agent" : workRuns(item).length ? "Start new session" : "Run"}</button>`;
 }
 /** A member's buttons: Stop on a run of their own, and Run where the board lets them start agents (the cloud board). */
 function memberActsHtml(item, r) {
@@ -403,27 +448,39 @@ const memberWho = (item) => item?.member_wrote ?? item?.member_touched ?? "";
 function memberLine(item) {
 	const who = memberWho(item);
 	if (!who || !OWNER) return "";
-	return `<div class="run-member"><span>${esc(who)} edited this item. Only you can start an agent on it.</span><button type="button" class="ghost sm" data-agents-ok title="Allow agents to read ${esc(who)}’s changes and start automatically through Autopilot or when a blocker clears.">Allow automatic runs</button></div>`;
+	return `<div class="run-member"><span>${esc(who)} edited this item. Only you can start an agent on it.</span><button type="button" class="ghost sm" data-agents-ok title="Allow agents to read ${esc(who)}’s changes and start automatically through Autopilot.">Allow automatic runs</button></div>`;
 }
-/** The run box for an item, as HTML ("" when there's no run and nothing to start). */
+/** The reader can redraw without unmounting a live run or its controls. */
 function runPanel(item) {
-	if (!item?.id) return "";
-	const r = runOf(item);
+	if (!item?.id || (!runOf(item) && (!runs.info?.on || !canExplain(item)) && !memberLine(item))) return "";
+	return `<div class="run-box" data-run-item="${esc(item.id)}"></div>`;
+}
+function drawRunParts(el, parts) {
+	// Remove obsolete sections first so keyedList never has to move a focused control past one.
+	for (const child of [...el.children]) if (!parts[child.dataset.key]) child.remove();
+	keyedList(el, Object.keys(parts).filter((key) => parts[key]), (key) => key, (key) => parts[key]);
+}
+function runParts(item, r) {
+	const member = memberLine(item);
 	if (!r) {
-		if (!runs.info?.on || !canExplain(item)) return memberLine(item) ? `<div class="run-box">${memberLine(item)}</div>` : "";
+		if (!runs.info?.on || !canExplain(item)) return { member };
 		const why = restartWhy(item), kind = restartKind(item);
-		const explains = "Choose “Explain this” for a summary of the item and what you need to do. The agent won’t change the project.";
+		const explains = "Choose “Explain” for a summary of the item and what you need to do. The agent won’t change the project.";
 		const agent = isCodex() ? "Codex" : runs.info?.kind === "dsh" ? "DeepSeek Harness" : "Claude Code";
 		const hint = kind === "take" ? `“Run with an agent” assigns this item to ${agent} and starts a session in ${runFolder(item)}. ${explains}`
-			: kind ? `Run starts ${agent} in ${runFolder(item)}. If the agent needs your input, it will pause and add a request to your Inbox. ${explains}`
+			: kind ? `Run starts ${agent} in ${runFolder(item)}. You can follow the session here. ${explains}`
 			: explains;
-		return `<div class="run-box"><div class="run-top"><h3>Agent</h3></div>${memberLine(item)}${choiceHtml(item)}${actsHtml(item, null)}<p class="run-muted run-hint">${esc(why || hint)}</p></div>`;
+		return { top: '<div class="run-top"><h3>Agent</h3></div>', member, choice: choiceHtml(item), actions: actsHtml(item, null),
+			hint: `<p class="run-muted run-hint">${esc(why || hint)}</p>` };
 	}
-	const list = runsOf(item);
-	return `<div class="run-box">${memberLine(item)}${headHtml(item, r, list)}
-		${r.error ? `<p class="run-err">${esc(r.error)}</p>` : ""}
-		${r.refused ? `<p class="run-err">Permissions blocked ${esc(r.refused)}. Check Settings → Agents → Launch command.</p>` : ""}
-		${feedHtml(r)}${runQueuedHtml(r)}${runPermsHtml(r)}${choiceHtml(item)}${actsHtml(item, r)}</div>`;
+	const tail = runView.ev.get(r.id)?.events.length === 0 && r.tail;
+	return {
+		member, top: '<div class="run-top"></div>', sub: runSubtitle(r),
+		error: r.error && `<p class="run-err">${esc(r.error)}</p>`,
+		refused: r.refused && `<p class="run-err">Permissions blocked ${esc(r.refused)}. Check Settings → Agents → Launch command.</p>`,
+		feed: tail ? `<pre class="run-tail" data-run="${r.id}"></pre>` : `<div class="run-feed" aria-live="polite" data-run="${r.id}"></div>`,
+		queued: runQueuedHtml(r), permissions: runPermsHtml(r), choice: choiceHtml(item), actions: actsHtml(item, r),
+	};
 }
 
 /* ---------- Permissions it asks you for while it runs (live.ts) ---------- */
@@ -502,16 +559,13 @@ document.addEventListener("click", async (e) => {
 function runPanelDraw() {
 	const p = runs.panel;
 	if (!p || !p.el.isConnected) return;
-	const old = p.el.querySelector(".run-feed, .run-tail");
-	const atEnd = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 30;
-	const top = old?.scrollTop ?? 0;
-	const html = runPanel(p.item);
-	// Not while one of the choice line's selects is in use: it would close under the pointer. The next look draws it.
-	if (p.el.contains(document.activeElement) && document.activeElement.matches("select")) return;
-	if (p.el._html !== html) { p.el.innerHTML = html; p.el._html = html; }
-	const feed = p.el.querySelector(".run-feed, .run-tail");
-	// It follows the bottom, unless you scrolled up in it.
-	if (feed) feed.scrollTop = atEnd ? feed.scrollHeight : top;
+	const box = p.el.querySelector(".run-box");
+	const r = runOf(p.item);
+	p.live = runLive(p.item);
+	drawRunParts(box, runParts(p.item, r));
+	if (!r) return;
+	drawRunHead(box.querySelector(".run-top"), r, runsOf(p.item));
+	drawRunFeed(box.querySelector(".run-feed, .run-tail"), r);
 }
 async function runEventsLoad(id) {
 	const got = runView.ev.get(id) ?? { events: [], next: -1 };
@@ -522,8 +576,8 @@ async function runEventsLoad(id) {
 }
 /** Looks again: the picked run's events (and the newest's while it runs), every 2 s while one runs. */
 async function runPanelPoll(p) {
-	clearTimeout(runs.timer);
 	if (runs.panel !== p || !p.el.isConnected) return;
+	clearTimeout(runs.timer);
 	const wasLive = runLive(p.item);
 	try {
 		const r = runOf(p.item);
@@ -542,7 +596,7 @@ async function runPanelPoll(p) {
 		if (wasLive && !runLive(p.item)) {
 			await runsLoad();
 			runPanelDraw();
-			// The box moves below the brief now, and the reply box may send to the agent.
+			// Refresh the reply controls and item history without moving the panel.
 			if (typeof readerRedraw === "function") readerRedraw(p.item.id);
 			if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 		}
@@ -551,12 +605,21 @@ async function runPanelPoll(p) {
 }
 /** Wires the panel in `el` (which holds runPanel(item)): its buttons, and its output while the run goes on. */
 function wireRunPanel(el, item) {
-	const p = { el, item };
+	// A background inbox refresh must not steal polling from the open sheet.
+	if (typeof readerOpen === "function" && readerOpen() && !el.closest("dialog")) return;
+	const p = el._panel ??= { el, item };
+	p.item = item;
+	if (runs.panel === p) {
+		const started = !p.live && runLive(item);
+		runPanelDraw();
+		if (started) runPanelPoll(p);
+		return;
+	}
 	runs.panel = p;
 	clearTimeout(runs.timer);
 	const v = rvFor(item.id);
-	el.addEventListener("click", (e) => runPanelClick(e, p));
-	el.addEventListener("change", (e) => runChoiceChange(e, p));
+	el.onclick = (e) => runPanelClick(e, p);
+	el.onchange = (e) => runChoiceChange(e, p);
 	runPanelDraw();
 	// Run history (with their output), once per item; then what they did.
 	// (A copy: api() hands back the very object it cached.)
@@ -586,7 +649,7 @@ async function runPanelClick(e, p) {
 		return;
 	}
 	if (q("[data-run-tell]")) { if (typeof readerTellAgent === "function") readerTellAgent(p.item.id); return; }
-	if (q("[data-run-choice]")) { rvFor(p.item.id).choice = !runView.choice; return runPanelDraw(); }
+	if (q("[data-run-reset]")) return saveRunChoices(p, { model: null, effort: null, mode: null });
 	const move = q("[data-run-move]");
 	if (move) {
 		move.disabled = true;
@@ -627,6 +690,7 @@ async function runChoiceChange(e, p) {
 	if (pick) {
 		runView.sel = Number(pick.value);
 		pick.blur();
+		if (typeof readerRedraw === "function") readerRedraw(p.item.id);
 		runPanelDraw();
 		return runPanelPoll(p);
 	}
@@ -635,14 +699,25 @@ async function runChoiceChange(e, p) {
 	const k = sel.dataset.runCh;
 	const value = sel.value === "" ? null : sel.value === "-" ? "" : sel.value;
 	sel.blur();
+	sel.value = sel.querySelector("option[selected]")?.value ?? "";
+	if (value === "danger-full-access" && !(await confirmFullAccess("this task"))) return;
+	return saveRunChoices(p, { [k]: value });
+}
+async function saveRunChoices(p, patch) {
+	const id = p.item.id;
+	const controls = p.el.querySelectorAll(".run-choice select, [data-run-reset], [data-run-start], [data-run-tell]");
+	const enabled = [...controls].filter(el => !el.disabled);
+	for (const el of enabled) el.disabled = true;
 	try {
-		const i = await api(`/api/items/${p.item.id}/agent`, { method: "PUT", body: JSON.stringify({ [k]: value }) });
+		const i = await api(`/api/items/${id}/agent`, { method: "PUT", body: JSON.stringify(patch) });
+		if (p.item.id !== id) return;
 		// A copy, as above; the reader asks for the item again.
 		p.item = { ...p.item, ...Object.fromEntries(["agent_model", "agent_effort", "agent_mode"].map((key) => [key, i[key] ?? null])) };
 		toast(`Future runs on this item will use ${choiceText((x) => itemChoice(i, x)) || "the agent's defaults"}`);
 		loadItems();
 		if (typeof readerRefresh === "function") readerRefresh(p.item.id);
 	} catch (err) { toast(err.message); }
+	finally { for (const el of enabled) el.disabled = false; }
 	runPanelDraw();
 }
 hooks.readerClosed.push(() => { clearTimeout(runs.timer); runs.panel = null; });
@@ -659,9 +734,9 @@ function agentDefaults(off, approval) {
 	const cmd = runs.info?.starts?.command ?? {};
 	const opts = (k, none) => {
 		const said = cmd[k];
-		const known = choicesFor(k).some(([x]) => x === said);
+		const known = choicesFor(k, setting("agents.codex-model")).some(([x]) => x === said);
 		// The command's own value stands for '' (as the command says), so it isn't offered twice.
-		return [[ "", said ? `${chWord(k, said)} (as the command says)` : none ], ...choicesFor(k).filter(([x]) => !(known && x === said))];
+		return [[ "", said ? `${chWord(k, said)} (as the command says)` : none ], ...choicesFor(k, setting("agents.codex-model")).filter(([x]) => !(known && x === said))];
 	};
 	const splits = runs.info?.starts?.splits !== false;
 	const cant = splits ? "" : " <b>Your launch command runs multiple commands. Set these options directly in the launch command.</b>";
@@ -669,10 +744,19 @@ function agentDefaults(off, approval) {
 	const effortKey = isCodex() ? "agents.codex-effort" : "agents.effort";
 	const fallback = isCodex() ? "Codex default" : "Claude Code's default";
 	const model = optionList([
-		optRow({ label: "Model", hint: isCodex() ? "Use Sol for everyday coding, Astra for complex work and Luna for simple tasks. You can override the model per item." : "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: modelKey }, control: ctlSelect({ setting: modelKey }, opts("model", fallback), { label: "Model agents start with" }), off }),
+		optRow({ label: "Model", hint: isCodex() ? "Default for new Codex runs. You can override it on each task." : "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: modelKey }, control: ctlSelect({ setting: modelKey }, opts("model", fallback), { label: "Model agents start with" }), off }),
 		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: effortKey }, control: ctlSelect({ setting: effortKey }, opts("effort", fallback), { label: "Effort agents start with" }), off }),
 	]);
-	if (isCodex()) return { model, permissions: optionList(['<div class="so-wide">Codex can write in its workspace. Explanations are read-only. Actions requiring approval are denied.</div>']) };
+	if (isCodex()) {
+		const bind = { setting: "agents.codex-mode" };
+		const modes = cmd.mode ? opts("mode", "Workspace") : CODEX_ACCESS.map(([v, t]) => [v === "workspace-write" && setting(bind.setting) !== v ? "" : v, t]);
+		const permissions = optionList([optRow({
+			label: "Access",
+			hint: "Read only allows inspection. Workspace allows edits in the project. Full access allows commands and changes outside the project without asking. Explanations always use read-only access.",
+			bind, control: ctlSelect(bind, modes, { label: "Codex access" }), off,
+		})]);
+		return { model, permissions };
+	}
 	const permissions = optionList([
 		approval,
 		optRow({

@@ -18,7 +18,10 @@ const links = (html: string) => Array.from(html.matchAll(/href="#settings\/([^"]
 test("Settings gives each page a direct link and highlights it in the sidebar", () => {
 	const { directory, groups, settingsSidebar, settingsTarget } = page(true, false, false);
 	const paths = links(directory);
-	expect(new Set(paths).size).toBe(30);
+	expect(new Set(paths).size).toBe(29);
+	expect(directory).toContain("Model, effort and access");
+	expect(paths).toContain("agents/model");
+	expect(paths).not.toContain("agents/permissions");
 	expect(paths).toContain("agents/limits");
 	expect(paths).toContain("privacy/vault");
 	expect(directory).not.toContain("<select");
@@ -59,7 +62,7 @@ test("older Settings bookmarks still reach their destinations", () => {
 		["start", "about", "setup"], ["health", "about", "health"], ["updates", "about", "updates"],
 		["you", "you", ""], ["appearance", "look", "display"], ["devices", "people", ""],
 		["organizations", "orgs", ""], ["privacy", "privacy", "vault"], ["agents", "agents", "start"],
-		["data/missing", "data", "backups"], ["missing", "", ""], ["", "", ""],
+		["agents/permissions", "agents", "model"], ["data/missing", "data", "backups"], ["missing", "", ""], ["", "", ""],
 	]) expect(settingsTarget(path)).toEqual({ tab, page: id });
 });
 

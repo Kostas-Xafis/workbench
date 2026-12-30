@@ -44,20 +44,37 @@ static Json *pick_choices(Json *i,Json *prefs,Json *once) {
     if (once && !json_object_is_type(once,json_type_object)) return NULL;
     g_autoptr(Json) choices=OBJ();
     const char *keys[]={"model","effort","mode"};
-    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
-        "^(auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
+    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max|ultra|persistent)\\z",
+        "^(read-only|workspace-write|danger-full-access|auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
     for (size_t j=0;j<G_N_ELEMENTS(keys);j++) {
         g_autofree char *column=g_strconcat("agent_",keys[j],NULL);
         gboolean codex=EQ(field(prefs,"agents.kind"),"codex");
-        if (codex && j==2) continue;
         g_autofree char *pref=g_strconcat(codex?"agents.codex-":"agents.",keys[j],NULL);
         Json *value=GET(once,keys[j]);
         if (!value) value=GET(i,column);
+        if (j==2 && value) {
+            gboolean access=EQ(text(value),"read-only") || EQ(text(value),"workspace-write") || EQ(text(value),"danger-full-access");
+            if (access!=codex) {
+                if (GET(once,keys[j])) return NULL;
+                value=NULL;
+            }
+        }
         if (j==0 && value && *text(value) && g_str_has_prefix(text(value),"gpt-")!=codex) {
             if (GET(once,keys[j])) return NULL;
             value=NULL;
         }
-        if (!value && *field(prefs,pref)) value=GET(prefs,pref);
+        if (j==1) {
+            const char *model=field(choices,"model");
+            gboolean persistent=codex && EQ(model,"gpt-6.3-astra");
+            gboolean ultra=persistent || (codex && EQ(model,"gpt-6.2-sol"));
+            for (int n=0;n<2;n++) {
+                if (n==1 && !value && *field(prefs,pref)) value=GET(prefs,pref);
+                if (value && ((!ultra && EQ(text(value),"ultra")) || (!persistent && EQ(text(value),"persistent")))) {
+                    if (GET(once,keys[j])) return NULL;
+                    value=NULL;
+                }
+            }
+        } else if (!value && *field(prefs,pref)) value=GET(prefs,pref);
         if (!value) continue;
         if (!json_object_is_type(value,json_type_string) ||
             strlen(text(value))!=(size_t)json_object_get_string_len(value) ||
@@ -71,7 +88,7 @@ static char *run_prompt(Json *i,const char *kind,const char *msg) {
     if (msg) return g_strdup_printf("%s\n\n(Sent from the Workbench board on wb-%s. %s)",msg,field(i,"ref"),
         EQ(kind,"explain")?"Reply in plain words and change nothing. The board saves your reply as a note.":
         EQ(kind,"land")?"Record the merge result or failure on the original item without a separate blocker. Leave its status as it is.":
-        "File questions on the board. Record run or permission failures on the original item without a separate blocker.");
+        "Address only the message above. For a question or a request for pictures, leave the task's status and project files alone. Attach requested pictures to this item with attach_image and verify they appear with get_item. If that fails, say so plainly instead of linking a local file. Workbench saves your final reply on this item. Only resume project work if the message asks for it. In that case, read the current item, call start_item for open work and finish only when the task is complete. Record run or permission failures on the original item without a separate blocker.");
     if (EQ(kind,"explain")) return g_strdup_printf("Explain wb-%s (%s). Read the item, its history and relevant code. "
         "Change nothing. Do not edit files, commit or update the item. Say what is needed and what you recommend "
         "in plain words in under 250 words. The board adds your reply as a note.",field(i,"ref"),field(i,"title"));
@@ -122,6 +139,8 @@ static const char *start_agent(Json *i,Launch l) {
     Json *choices=pick_choices(i,prefs,l.automatic || l.parent || l.land?NULL:GET(board.body,"choices"));
     if (!choices) return "Invalid model, effort or permission mode.";
     g_autoptr(Json) spec=OBJ();
+    if (EQ(kind,"explain") && EQ(field(prefs,"agents.kind"),"codex") && GET(choices,"mode"))
+        SET(choices,"mode",STR("read-only"));
     SET(spec,"choices",choices);
     gboolean explicit_resume=l.parent && *configured(prefs,1);
     SET(spec,"base",STR(configured(prefs,explicit_resume)));

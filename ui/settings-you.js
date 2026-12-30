@@ -78,7 +78,8 @@ function setAsksRender() {
 function setAgentsRender() {
 	const requests = setAsksRender();
 	if (typeof requests === "string") return requests;
-	return { ...requests, ...runsSettings() };
+	const runs = runsSettings();
+	return { ...requests, ...runs, model: (runs.model || "") + (runs.permissions || "") };
 }
 async function setAgentsLoad() { await Promise.allSettled([setYouLoad(), typeof runsLoad === "function" ? runsLoad() : null]); }
 async function setAgentsPoll() { await Promise.allSettled([typeof runsLoad === "function" ? runsLoad() : null, setYouPoll()]); }

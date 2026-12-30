@@ -19,7 +19,8 @@ static Json *next_for_agent(const char *project) {
         " max(i.updated_at,coalesce(i.taken_at,''),coalesce(i.alive_at,''))<=datetime('now','-3 days'))"
         " AND NOT EXISTS (SELECT 1 FROM runs WHERE item_id=i.id AND ended_at IS NULL)"
         " AND NOT EXISTS (SELECT 1 FROM work_attempts WHERE item_id=i.id AND ended_at IS NULL)"
-        " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run')"
+        " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run'"
+        " AND (continues IS NULL OR status!='done' OR incomplete<>0))"
         " AND (r.status IN ('failed','stopped') OR r.incomplete<>0))"
         " ORDER BY i.rank IS NULL,i.rank,i.priority,i.id LIMIT 1",project);
     if(!i) fail("No eligible task. Check held attempts.");

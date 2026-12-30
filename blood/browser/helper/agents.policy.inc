@@ -85,15 +85,16 @@ static char *derive_command(Json *spec, int variant, gboolean local) {
     if (choices && !json_object_is_type(choices,json_type_object)) return NULL;
     const char *keys[] = {"model","effort","mode"};
     const char *flags[] = {"--model","--effort","--permission-mode"};
-    const char *options[] = {"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
-                             "^(auto|acceptEdits|plan|dontAsk)\\z"};
+    const char *options[] = {"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max|ultra|persistent)\\z",
+                             "^(read-only|workspace-write|auto|acceptEdits|plan|dontAsk)\\z"};
     g_autoptr(GPtrArray) extra = g_ptr_array_new_with_free_func(g_free);
     for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
         Json *o = field(choices,keys[i]);
         if (!o) continue;
         const char *s = string(o), *key = flags[i];
         if (!s || (!g_regex_match_simple(options[i],s,0,0) &&
-            !(local && !strcmp(keys[i],"mode") && !strcmp(s,"bypassPermissions")))) return NULL;
+            !(local && !strcmp(keys[i],"mode") && (!strcmp(s,"bypassPermissions") || !strcmp(s,"danger-full-access"))))) return NULL;
+        if (!local && !strcmp(s,"workspace-write") && strstr(text(spec,"base"),"read-only")) return NULL;
         g_autofree char *prefix = g_strconcat(key,"=",NULL);
         gboolean found = FALSE;
         for (guint n = 0; n < words->len;) {

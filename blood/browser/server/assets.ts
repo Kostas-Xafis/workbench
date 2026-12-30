@@ -5,7 +5,7 @@ import { version } from "../../../package.json";
 import { UI } from "../../../src/ui";
 import { hashOf, versionedPage } from "../../../src/fresh";
 import { boardRoutes, type BoardHost } from "../../../src/routes";
-import { settingDefs, CODEX_MODELS, AGENT_MODELS, AGENT_EFFORTS, AGENT_MODES, AGENT_KINDS, SHARE_HOURS, SETUP_STEPS } from "../../../src/settings";
+import { settingDefs, CODEX_MODELS, CODEX_EFFORTS, CODEX_MODES, AGENT_MODELS, AGENT_EFFORTS, AGENT_MODES, AGENT_KINDS, SHARE_HOURS, SETUP_STEPS } from "../../../src/settings";
 import { installGuides } from "../../../src/share";
 import { PRESETS } from "../../../src/presets";
 import { integratePrompt, RULES_VERSION } from "../../../src/integrate";
@@ -40,7 +40,7 @@ const defs=settingDefs();
 defs.name.default="Konstantinos";
 const choices:Record<string,readonly unknown[]>={
     "agents.kind":AGENT_KINDS,"agents.autopilot-trackers":["bad","warn","off"],
-    "agents.codex-model":["",...CODEX_MODELS],"agents.codex-effort":["",...AGENT_EFFORTS],
+    "agents.codex-model":["",...CODEX_MODELS],"agents.codex-effort":["",...CODEX_EFFORTS],"agents.codex-mode":["",...CODEX_MODES],
     "agents.model":["",...AGENT_MODELS],"agents.effort":["",...AGENT_EFFORTS],"agents.mode":["",...AGENT_MODES],
     "share.default-hours":SHARE_HOURS,"share.max-hours":SHARE_HOURS,"setup.steps":SETUP_STEPS,
 };

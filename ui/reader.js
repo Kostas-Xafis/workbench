@@ -257,7 +257,7 @@ const RD_PROPS = [
 
 function createReader(host, opts = {}) {
 	const r = {
-		host, item: null, compose: false, draft: null, full: null, pending: [], drafts: new Map(), resume: new Set(), toAgent: new Set(),
+		host, item: null, compose: false, draft: null, full: null, pending: [], drafts: new Map(), resume: new Set(), toAgent: new Map(),
 		briefEdit: false, manage: false, picture: null, compare: false, later: false, mode: "", allNotes: false, ownerPicked: false, err: "", propsOpen: false, propsAll: false,
 	};
 	host.classList.add("rd");
@@ -293,17 +293,17 @@ function createReader(host, opts = {}) {
 
 	/* Drawing. Each part is redrawn only when its markup changed, and never while you type in it, so a refresh
 	   from the server doesn't take your cursor or your words. */
-	function part(name, html, wire) {
+	function part(name, html) {
 		const old = $(`[data-part="${name}"]`, host);
-		if (old._html === html) return;
-		if (rdTyping() && old.contains(document.activeElement)) return;
+		if (old._html === html) return old;
+		if (!["runtop", "runend"].includes(name) && rdTyping() && old.contains(document.activeElement)) return;
 		const el = old.cloneNode(false);
 		el.innerHTML = html;
 		el._html = html;
 		// What you'd typed in a box that's drawn again stays.
 		for (const t of old.querySelectorAll("textarea[data-keep]")) { const n = $(`textarea[data-keep="${t.dataset.keep}"]`, el); if (n && t.value) n.value = t.value; }
 		old.replaceWith(el);
-		if (wire && html) try { wire(el); } catch (e) { console.error(e); }
+		return el;
 	}
 	function slot(name, sections) {
 		const box = $(`[data-slot="${name}"]`, host);
@@ -333,10 +333,13 @@ function createReader(host, opts = {}) {
 		if (!item.images?.length) r.manage = false;
 		host.classList.toggle("rd-props-open", r.propsOpen);
 		const run = !r.compose && typeof runPanel === "function" ? runPanel(item) : "";
-		const live = !!run && typeof runLive === "function" && runLive(item);
-		const wireRun = (el) => { if (typeof wireRunPanel === "function") wireRunPanel(el, item); };
+		// Pick the location once per visit. Moving a run when it ends shifts the entire document.
+		if (r.runItem !== item.id || !run) {
+			r.runItem = run ? item.id : null;
+			r.runAtTop = !!run && typeof runLive === "function" && runLive(item);
+		}
 		part("ctx", ctxHtml(item));
-		part("runtop", live ? run : "", wireRun);
+		const top = part("runtop", r.runAtTop ? run : "");
 		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs to be done?" aria-label="Title">${esc(item.title)}</textarea>`);
 		slot("lead", r.compose ? [] : hooks.readerDoc.filter((s) => s.slot === "lead"));
 		const focus = !r.compose && !r.briefEdit && rdFocus(item);
@@ -346,7 +349,8 @@ function createReader(host, opts = {}) {
 		part("images", imagesHtml(item));
 		slot("action", r.compose ? [] : [RD_ACTION, ...hooks.readerDoc.filter((s) => s.slot === "action")]);
 		part("quiet", quietHtml(item));
-		part("runend", live ? "" : run, wireRun);
+		const end = part("runend", r.runAtTop ? "" : run);
+		if (run && typeof wireRunPanel === "function") wireRunPanel(r.runAtTop ? top : end, item);
 		part("thread", r.compose ? "" : threadHtml(item));
 		part("reply", r.compose ? "" : replyHtml(item));
 		if (!r.compose && item.id) part("replyfoot", replyFoot(item));
@@ -463,12 +467,18 @@ function createReader(host, opts = {}) {
 		return `<div class="rd-reply-foot"><span class="rd-muted rd-keyhint">${rdKey("Enter")} ${esc(m.send.toLowerCase())} · ${rdKey("Shift")} ${rdKey("Enter")} new line</span>${swap}
 			<span class="rd-reply-go">${mode === "answer" || mode === "object" ? resumeHtml(i) : mode === "note" ? agentTickHtml(i) : ""}<button type="button" class="${toAgent ? "primary" : "ghost"} sm" data-rd-reply-send>${esc(m.send)}</button></span></div>`;
 	}
-	// "Send to the agent": on an item whose agent's last run ended with a session it can carry on in, a note goes to
-	// that agent (a new run resumes the session with it) instead of only into the history.
+	// Pin the recipient when the user chooses it. A refresh must never redirect
+	// a draft to a different session or silently post it as a note.
 	const canContinueIt = (i) => typeof canContinue === "function" && !!i.id && canContinue(i);
-	const toAgentIt = (i) => r.toAgent.has(i.id) && canContinueIt(i);
-	const agentTickHtml = (i) => !canContinueIt(i) ? ""
-		: `<label class="rd-resume" title="Send your message to the same agent in its original folder"><input type="checkbox" data-rd-to-agent${r.toAgent.has(i.id) ? " checked" : ""}> send to the agent</label>`;
+	const toAgentIt = (i) => r.toAgent.has(i.id);
+	function agentTickHtml(i) {
+		const target = r.toAgent.get(i.id);
+		if (!target && !canContinueIt(i)) return "";
+		const run = runOf(i);
+		const label = target && target !== run?.id ? "Run #" + target + " · select again"
+			: (run.kind === "explain" ? "Explanation" : run.kind === "land" ? "Merge" : "Session") + " #" + run.id;
+		return `<label class="rd-resume" title="Send to the agent in this run’s session"><input type="checkbox" data-rd-to-agent${target ? " checked" : ""}> ${esc(label)}</label>`;
+	}
 	// "Resume the agent": the answer also starts an agent on the item (ui/dispatch.js decides when that can be).
 	const canResumeIt = (i) => typeof canResume === "function" && !!i.id && canResume(i);
 	function resumeHtml(i) {
@@ -563,6 +573,7 @@ function createReader(host, opts = {}) {
 	r.open = (id) => (opts.open ? opts.open(id) : openItemById(id)).catch((e) => toast(e.message));
 	// Leaving an item: what you'd typed in the reply box waits for you to come back to it.
 	function leaveItem() {
+		r.runItem = null;
 		const t = $("[data-rd-reply]", host);
 		if (r.item?.id && t) { if (t.value.trim()) r.drafts.set(r.item.id, t.value); else r.drafts.delete(r.item.id); }
 		r.pending.forEach((p) => URL.revokeObjectURL(p.url));
@@ -644,7 +655,11 @@ function createReader(host, opts = {}) {
 	r.giveBack = (text) => settle((id) => act.giveBack(id, text), "Given back to the agent");
 	r.note = (text) => settle((id) => act.note(id, text));
 	// continueAgent says how it went: sent while it runs, queued for when it ends, or carried on.
-	r.tellAgent = (text) => { const i = r.item; return settle(() => continueAgent(i, text)); };
+	r.tellAgent = (text) => { const i = r.item; const target = r.toAgent.get(i.id); return settle(async () => {
+		const item = await continueAgent(i, text, target);
+		r.toAgent.delete(i.id);
+		return item;
+	}); };
 
 	async function create() {
 		const d = r.draft;
@@ -825,7 +840,7 @@ function createReader(host, opts = {}) {
 		if (t.matches("[data-rd-tick]")) { askTick(r.item, t.value, t.checked); return r.render(); }
 		if (t.matches("[data-rd-to-agent]")) {
 			const id = r.item?.id;
-			if (t.checked) r.toAgent.add(id); else r.toAgent.delete(id);
+			if (t.checked && canContinueIt(r.item)) r.toAgent.set(id, runOf(r.item).id); else r.toAgent.delete(id);
 			return r.render();
 		}
 		if (t.matches("[data-rd-resume]")) {
@@ -928,7 +943,7 @@ function createReader(host, opts = {}) {
 	/** Puts the cursor in the reply box (from a key pressed in the list). */
 	r.focusReply = () => { const t = $("[data-rd-reply]", host); if (t) t.focus(); else scroller.focus({ preventScroll: true }); };
 	/** The run box's "Tell the agent…": the reply box, with "send to the agent" ticked. */
-	r.tellAgentBox = () => { const i = r.item; if (!i?.id || !canContinueIt(i)) return; r.toAgent.add(i.id); replyIn("note"); };
+	r.tellAgentBox = () => { const i = r.item; if (!i?.id || !canContinueIt(i)) return; r.toAgent.set(i.id, runOf(i).id); replyIn("note"); };
 	return r;
 }
 const rdLocalDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

@@ -120,7 +120,7 @@ import { endJob, getJob, jobsView, startJob, thisComputer, updateJob } from "./j
 import { githubRuns } from "./ghruns";
 
 /** Bypass permissions lets an agent do anything: chosen only where the board's own settings are changed. */
-const BYPASS_LOCAL = "Bypass permissions is chosen only on the board on this computer.";
+const BYPASS_LOCAL = "Choose Full access or Bypass permissions on the computer running the board.";
 import { analyticsData, connectTraffic, recordAnalytics, refreshAnalytics } from "./analytics";
 import { refreshUsage, usageData } from "./usage";
 import { agentFiles, agentTask, integratePrompt, integrateSummary } from "./integrate";
@@ -1636,7 +1636,7 @@ export function boardRoutes(h: BoardHost) {
 					const { item, answer, shortcut, object, choices, take, explain } = await req.json();
 					const how = answer !== undefined ? { answer, shortcut: shortcut === true } : object !== undefined ? { object: String(object) } : {};
 					const once = checkChoices(choices);
-					if (once.mode === "bypassPermissions" && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
+					if ((once.mode === "bypassPermissions" || once.mode === "danger-full-access") && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
 					const run = await startRun(db, itemId(String(item)), from, { ...how, choices: once, take: take === true, explain: explain === true });
 					return json({ run, item: getItem(db, answer !== undefined ? itemId(String(item)) : run.item_id) }, 201);
 				} catch (e) {
@@ -1857,7 +1857,7 @@ export function boardRoutes(h: BoardHost) {
 				if (!from) return json({ error: "an item's agent choice changes only from the board on this computer, or a phone paired with it" }, 403);
 				try {
 					const patch = await req.json();
-					if (patch?.mode === "bypassPermissions" && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
+					if ((patch?.mode === "bypassPermissions" || patch?.mode === "danger-full-access") && from.where !== "local") return json({ error: BYPASS_LOCAL }, 403);
 					return json(setItemChoice(db, itemId(req.params.id), patch));
 				} catch (e) {
 					return fail(e);

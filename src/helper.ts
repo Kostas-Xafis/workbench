@@ -286,7 +286,7 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		const what = l.resume ? "the command that continues agents (Settings → Agents)" : "the command that starts agents (Settings → Agents)";
 		// Only exact, safe derivations of the approved command can share its local approval.
 		if (l.base && madeFrom(l.base, l.command, l.choices, l.live)) await allowed(agentText(l.base), what, undefined, ASK_WAIT_MS);
-		else await allowed(agentText(l.command), l.choices?.mode === "bypassPermissions" ? `${what}, in Bypass permissions mode (chosen on the board)` : what, undefined, ASK_WAIT_MS);
+		else await allowed(agentText(l.command), l.choices?.mode === "danger-full-access" ? `${what} with full access to this computer` : l.choices?.mode === "bypassPermissions" ? `${what}, in Bypass permissions mode (chosen on the board)` : what, undefined, ASK_WAIT_MS);
 		if (!launchCwd(l)) throw new Error(`there's no folder ${l.cwd || l.folder} on ${name}`);
 		const out = await launchRun(l, (e) => log(`run #${l.id} couldn't start: ${e}`), () => stopped || cancelled.has(l.tag));
 		const r = { id: l.id, tag: l.tag, pid: out.pid, unit: out.unit, sent: -1 };

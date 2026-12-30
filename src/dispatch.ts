@@ -26,7 +26,7 @@ import { toBoard, toLocal } from "./folders";
 import { branchMates } from "./landing";
 import { resolveAsk } from "./asks";
 import { staleOf } from "./stale";
-import { AGENT_COMMAND, CODEX_MODELS, AGENT_EFFORTS, AGENT_MODELS, AGENT_MODES, dayStartHour, getSetting, yourName } from "./settings";
+import { AGENT_COMMAND, CODEX_MODELS, CODEX_MODES, CODEX_EFFORTS, AGENT_EFFORTS, AGENT_MODELS, AGENT_MODES, dayStartHour, getSetting, yourName } from "./settings";
 import { runShell, shellPath } from "./trackers";
 import { sessionsCost } from "./usage";
 import { deliverQueued, pendingPermissions } from "./live";
@@ -387,10 +387,10 @@ export type Choices = { model?: string; effort?: string; mode?: string };
 const CHOICE_FLAGS = { model: "--model", effort: "--effort", mode: "--permission-mode" } as const;
 type ChoiceKey = keyof typeof CHOICE_FLAGS;
 const CHOICE_KEYS = Object.keys(CHOICE_FLAGS) as ChoiceKey[];
-const CHOICE_VALUES: Record<ChoiceKey, readonly string[]> = { model: ["", ...AGENT_MODELS, ...CODEX_MODELS], effort: ["", ...AGENT_EFFORTS], mode: AGENT_MODES };
+const CHOICE_VALUES: Record<ChoiceKey, readonly string[]> = { model: ["", ...AGENT_MODELS, ...CODEX_MODELS], effort: ["", ...CODEX_EFFORTS], mode: [...AGENT_MODES, ...CODEX_MODES] };
 /** The modes the computer helper runs a command in without a new OK, when its command is otherwise one it allowed
  * (madeFrom). Bypass permissions lets the agent do anything at all: that command text needs its own yes there. */
-export const SAFE_MODES = ["auto", "acceptEdits", "plan", "dontAsk"];
+export const SAFE_MODES = ["auto", "acceptEdits", "plan", "dontAsk", "read-only", "workspace-write"];
 
 /** Choices as given (an API body, a helper's job, a column), checked: only the known keys and values. Throws. */
 export function checkChoices(c: unknown): Choices {
@@ -484,7 +484,7 @@ const parseChoices = (s: string): Choices => {
 
 const MODEL_WORD: Record<string, string> = { "gpt-6.3-astra": "GPT-6.3-Astra", "gpt-6.2-sol": "GPT-6.2-Sol", "gpt-6-luna": "GPT-6-Luna", fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const EFFORT_WORD: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
-export const MODE_WORD: Record<string, string> = { auto: "Auto", acceptEdits: "Accept edits", plan: "Plan only", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", default: "Manual", manual: "Manual" };
+export const MODE_WORD: Record<string, string> = { "read-only": "Read only", "workspace-write": "Workspace", "danger-full-access": "Full access", auto: "Auto", acceptEdits: "Accept edits", plan: "Plan only", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", default: "Manual", manual: "Manual" };
 /** "Opus · high · Auto": what's set of a run's choices, in words ('' when none is). */
 export const choiceLabel = (c: Choices) =>
 	[c.model && (MODEL_WORD[c.model] ?? c.model), c.effort && (EFFORT_WORD[c.effort] ?? c.effort), c.mode && (MODE_WORD[c.mode] ?? c.mode)].filter(Boolean).join(" · ");
@@ -495,18 +495,27 @@ export function runChoices(db: Db, i: Pick<Item, "agent_model" | "agent_effort" 
 	// DeepSeek Harness chooses its model and effort in its own settings, and its permissions from its own command:
 	// the board's model, effort and mode are Claude Code's flags, so they don't go into a DSH run.
 	if (kind === "dsh") return {};
-	const own = { model: i.agent_model, effort: i.agent_effort, mode: i.agent_mode };
+	const codex = kind === "codex";
 	const out: Choices = {};
-	for (const k of CHOICE_KEYS) {
-		if (kind === "codex" && k === "mode") continue;
-		const board = getSetting<string>(db, `agents.${kind === "codex" ? "codex-" : ""}${k}`);
-		if (k === "model") {
-			const models: readonly string[] = kind === "codex" ? CODEX_MODELS : AGENT_MODELS;
-			if (once.model && !models.includes(once.model)) throw new Error("Choose a model for " + kind);
-			if (own.model && !models.includes(own.model)) own.model = null;
-		}
-		const v = once[k] !== undefined ? once[k] : own[k] != null ? own[k]! : board || undefined;
-		if (v !== undefined && CHOICE_VALUES[k].includes(v)) out[k] = v;
+	const inherited = { model: i.agent_model, effort: i.agent_effort, mode: i.agent_mode };
+	const allowed = (key: ChoiceKey): readonly string[] => {
+		if (key === "model") return codex ? CODEX_MODELS : AGENT_MODELS;
+		if (key === "mode") return codex ? CODEX_MODES : AGENT_MODES;
+		if (!codex) return AGENT_EFFORTS;
+		const model = out.model ?? commandChoices(limits(db, kind).command).model;
+		if (model === "gpt-6.3-astra") return CODEX_EFFORTS;
+		if (model === "gpt-6.2-sol") return CODEX_EFFORTS.filter(x => x !== "persistent");
+		return AGENT_EFFORTS;
+	};
+	// Resolve model first. An override may change which effort levels apply.
+	for (const key of CHOICE_KEYS) {
+		const valid = allowed(key);
+		if (once[key] && !valid.includes(once[key]!))
+			throw new Error(key === "effort" ? "Choose a supported effort for this model." : `Choose a ${key} for ${kind}`);
+		const board = getSetting<string>(db, `agents.${codex ? "codex-" : ""}${key}`);
+		const value = [once[key], inherited[key], board || undefined]
+			.find(v => v != null && (v === "" ? key !== "mode" : valid.includes(v)));
+		if (value != null) out[key] = value;
 	}
 	return out;
 }
@@ -535,6 +544,7 @@ export function madeFrom(base: string, command: string, choices: unknown = {}, l
 		return false;
 	}
 	if (c.mode !== undefined && !SAFE_MODES.includes(c.mode)) return false;
+	if (c.mode === "workspace-write" && commandChoices(base).mode === "read-only") return false;
 	const l = checkLive(live);
 	return [base, resumeCommand(base), noWorktree(base)].some((b) => {
 		const made = b ? withChoices(b, c) : undefined;
@@ -990,6 +1000,7 @@ async function startExplain(db: Db, itemId: number, from: From, choices?: Choice
 	if (now) throw new Error(now);
 	const base = limits(db).command;
 	const picked = runChoices(db, i, once);
+	if (limits(db).kind === "codex" && (picked.mode || commandChoices(base).mode)) picked.mode = "read-only";
 	// In the project's folder itself: it only reads, so it gets no worktree (and leaves none behind).
 	const command = commandWith(noWorktree(base), picked);
 	const session = crypto.randomUUID();
@@ -1202,7 +1213,7 @@ export function continuePrompt(db: Db, i: Pick<Item, "ref">, message: string, ki
 (${name} sent this from the workbench board, on wb-${i.ref}, while you land its branch. Nobody watches this session: as before, add_note to wb-${i.ref} saying what landed where and leave its status as it is, or record the failure there without creating a blocker item.)`;
 	return `${message}
 
-(${name} sent this from the workbench board, on wb-${i.ref}. Nobody watches this session: put any question on the board, and record any remaining work on this item. ${runAccess})`;
+(${name} sent this from the workbench board, on wb-${i.ref}. Address only the message above. For a question or a request for pictures, leave the task's status and project files alone. Attach requested pictures to this item with attach_image and verify they appear with get_item. If that fails, say so plainly instead of linking a local file. Workbench saves your final reply on this item. Only resume project work if the message asks for it. In that case, read the current item, call start_item for open work and finish only when the task is complete. ${runAccess})`;
 }
 
 /**
@@ -1227,6 +1238,7 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 	const l = limits(db, providerOf(r));
 	if (!l.continueCommand) throw new Error("set the continue command in Settings → Agents");
 	const choices = runChoices(db, i, {}, l.kind);
+	if (r.kind === "explain" && l.kind === "codex" && (choices.mode || commandChoices(l.continueCommand).mode)) choices.mode = "read-only";
 	const command = commandWith(l.continueCommand, choices);
 	const derived = l.kind === "codex" || !getSetting<string>(db, l.kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command");
 	const id = await launchNew(db, i, from, {
@@ -1913,7 +1925,11 @@ function recordEnd(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, 
 	const moved = !!was?.moved;
 	const status: RunStatus = was?.status === "stopped" || r.status === "stopped" ? "stopped" : code === 0 && !l.isError ? "done" : "failed";
 	const item = status === "done" && was?.kind === "run" && !moved ? getItem(db, r.item_id) : undefined;
-	const incomplete = item && (item.status === "todo" || item.status === "doing" || item.status === "waiting") ? 1 : 0;
+	// Answering a follow-up need not advance the task. Starting work explicitly
+	// still leaves an unfinished run if the agent exits while doing it.
+	const followUp = was.kind === "run" && was.continues != null;
+	const reply = status === "done" && !moved && (followUp || was.kind === "explain") ? l.result.trim() : "";
+	const incomplete = item && (item.status === "doing" || (!reply && ["todo", "waiting"].includes(item.status))) ? 1 : 0;
 	// What the agent itself reported, when it ended with an error and said why ("Failed to authenticate: …"): that's
 	// what the card and the history show, not the output's last line, which only says that it ended with one.
 	const said = l.isError ? oneLine(l.result, 300) : "";
@@ -1940,18 +1956,18 @@ function recordEnd(db: Db, r: Pick<Run, "id" | "item_id" | "status" | "error">, 
 		}${moved && status === "stopped" ? ". Continue the session there." : ""}${incomplete ? ". The item is unfinished. Automatic retries are paused." : ""}`,
 		"workbench",
 	);
-	// An explanation: what it said is the item's from now on, where a phone shows it too. It worked on nothing, so the
-	// item stays where it is.
-	if (done.kind === "explain") {
-		if (status === "done" && l.result.trim()) addNote(db, r.item_id, l.result.trim().slice(0, EXPLAIN_MAX), "agent");
+	if (reply) {
+		const note = reply.slice(0, REPLY_MAX);
+		// An agent may already have posted its response while running.
+		const last = item?.notes.at(-1);
+		if (last?.author !== "agent" || last.text.trim() !== note) addNote(db, r.item_id, note, "agent");
 	}
-	// Moved: the work goes on in Claude Desktop, so the item stays as the agent left it.
-	else if (!moved) unpark(db, r.item_id, r.id);
+	if (!moved && was.kind === "run" && (!followUp || getItem(db, r.item_id)?.status === "doing"))
+		unpark(db, r.item_id, r.id);
 	return true;
 }
 
-/** The most of an explanation that goes on the item (it was asked for 250 words). */
-const EXPLAIN_MAX = 12000;
+const REPLY_MAX = 12000;
 /** After a run: an item it left doing, or waiting on nothing, would sit there with nobody to bring it back (nobody
  * watched the run). It goes back to to-do, where Run is, with why in its history. */
 function unpark(db: Db, itemId: number, runId: number) {
@@ -2118,7 +2134,7 @@ export async function runsInfo(db: Db, from: From | null, projects?: Set<string>
 		// What runs start with: Settings → Agents' own ('' = as the command says), what the command says, and whether
 		// the board can put a choice in it (the reader's choice line).
 		starts: {
-			board: Object.fromEntries(CHOICE_KEYS.map((k) => [k, l.kind === "codex" ? (k === "mode" ? "" : getSetting<string>(db, `agents.codex-${k}`)) : getSetting<string>(db, `agents.${k}`)])) as Record<ChoiceKey, string>,
+			board: Object.fromEntries(CHOICE_KEYS.map((k) => [k, l.kind === "codex" ? getSetting<string>(db, `agents.codex-${k}`) : getSetting<string>(db, `agents.${k}`)])) as Record<ChoiceKey, string>,
 			command: commandChoices(l.command),
 			splits: !!shellWords(l.command)?.length,
 		},

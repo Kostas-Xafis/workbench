@@ -50,18 +50,22 @@
 .run-tail { margin: var(--sp-3) 0 0; max-height: 320px; overflow: auto; overscroll-behavior: contain; padding: var(--sp-2) 10px; border-radius: var(--r-md); background: var(--sunk); border: 1px solid var(--line);
 	font: var(--fs-11)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 
-/* What its runs start with: one quiet line, which opens three small selects. */
-.run-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-12); }
-.run-choice-btn { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; font: inherit; color: var(--muted); padding: 2px 6px; margin-left: -6px; border-radius: var(--r-sm); cursor: pointer; }
-.run-choice-btn:hover { background: var(--hover); color: var(--ink); }
-.run-choice-btn svg { width: 12px; height: 12px; transition: transform .15s; }
-.run-choice-btn[aria-expanded="true"] { color: var(--ink); }
-.run-choice-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
-.run-choice-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.run-choice-sels { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.run-choice select { font: inherit; font-size: var(--fs-12); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px 6px; max-width: 100%; }
-.run-choice small { flex-basis: 100%; font-size: var(--fs-11); }
-.run-choice + .run-acts { margin-top: var(--sp-2); }
+/* Defaults for this task, kept separate from past output. */
+.run-choice { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-12); }
+.run-next { display: flex; align-items: center; justify-content: space-between; min-height: 21px; }
+.run-next strong { font-weight: 600; }
+.run-choice-sels { display: grid; grid-template-columns: 1.35fr 1fr 1.06fr; gap: 10px; margin-top: 6px; }
+.run-choice label { display: grid; min-width: 0; gap: 4px; color: var(--muted); }
+.run-choice select { width: 100%; min-width: 0; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px; height: 34px; }
+.run-choice select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.run-choice small { display: block; }
+.run-box { container-type: inline-size; }
+@container (max-width: 480px) {
+	.run-choice-sels { grid-template-columns: 1fr 1fr; }
+	.run-choice label:first-child { grid-column: 1 / -1; }
+	.run-choice select { height: 40px; }
+}
+.run-acts { margin-top: var(--sp-2); }
 @media (prefers-reduced-motion: reduce) { .run-choice-btn svg { transition: none; } }
 
 /* Its controls: quiet, but for the one that matters. */

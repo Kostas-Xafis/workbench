@@ -37,7 +37,8 @@ static const char *auto_hold(const char *slug,Json *state,gboolean start) {
     g_autoptr(Json) pick=one_sql("SELECT * FROM items i WHERE project=? AND status='todo' AND owner='agent'"
         " AND kind<>'idea' AND member_touched='' AND (taken_by IN ('','kostas') OR max(updated_at,coalesce(taken_at,''),coalesce(alive_at,''))<=datetime('now','-3 days'))"
         " AND NOT EXISTS (SELECT 1 FROM work_attempts a WHERE a.item_id=i.id AND a.ended_at IS NULL)"
-        " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run')"
+        " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run'"
+        " AND (continues IS NULL OR status!='done' OR incomplete<>0))"
         " AND (r.status IN ('failed','stopped') OR r.incomplete<>0))"
         " ORDER BY rank IS NULL,rank,priority,id LIMIT 1",slug);
     if (!pick) return "Nothing in Next up an agent can run.";

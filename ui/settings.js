@@ -28,6 +28,11 @@ async function loadSettings() {
 	} catch {}
 }
 async function saveSetting(key, value) {
+	if (key === "agents.codex-mode" && value === "danger-full-access" && !(await confirmFullAccess("all future Codex runs on this board"))) {
+		setRedraw();
+		renderSettings();
+		return;
+	}
 	const before = state.settings;
 	state.settings = { ...before, [key]: value ?? state.settingDefs[key]?.default };
 	try {
@@ -127,7 +132,7 @@ const SET_TABS = [
 	{ key: "projects", label: "Projects", local: true, scope: "board", says: () => CLOUD ? "Set the sidebar order and choose a folder on each computer." : "Change project folders, update agent rules or reorder the sidebar.", action: () => `<button type="button" class="primary" data-act="add">+ Add project</button>`, render: projectsTab, load: loadSettingsProjects, poll: loadSettingsProjects },
 	{ key: "you", label: "Profile and workday", local: true, scope: "board", render: () => setYouRender(), load: () => setYouLoad(), poll: () => setYouPoll() },
 	{ key: "agents", label: "Agents", local: true, scope: "board",
-		pages: [["start", "Starting agents"], ["model", "Model and effort"], ["permissions", "Permissions"], ["limits", "Run limits"], ["autopilot", "Autopilot"], ["requests", "Requests and deadlines"], ["owners", "Default assignments"], ["command", "Launch command"]],
+		pages: [["start", "Starting agents"], ["model", "Model, effort and access"], ["limits", "Run limits"], ["autopilot", "Autopilot"], ["requests", "Requests and deadlines"], ["owners", "Default assignments"], ["command", "Launch command"]],
 		render: () => setAgentsRender(), load: () => setAgentsLoad(), poll: () => setAgentsPoll() },
 	{ key: "data", label: "Data", local: true, scope: "board",
 		pages: [["backups", "Backups"], ["export", "Export"], ["database", "Database"], ["retention", "Retention"]],
@@ -148,7 +153,7 @@ const SET_TABS = [
 // A member's device has no tab it can't use: no wall saying so either.
 const setTabsHere = () => SET_TABS.filter((t) => !t.local || (OWNER && !MEMBER));
 // Keep existing bookmarks, including the former top-level About pages.
-const TAB_ALIAS = { start: "about/setup", health: "about/health", "about/you": "you", appearance: "look", updates: "about/updates" };
+const TAB_ALIAS = { "agents/permissions": "agents/model", start: "about/setup", health: "about/health", "about/you": "you", appearance: "look", updates: "about/updates" };
 const currentTab = () => setTabsHere().find((t) => t.key === settings.tab);
 const tabPages = (t) => (t.pages ?? [["", t.label]]).filter(([, , available]) => !available || available());
 function settingsTarget(path = "") {
@@ -542,7 +547,9 @@ function renderSettings() {
 	const a = document.activeElement;
 	const binding = !changedPage && panel.contains(a) && a.matches("[data-setting], [data-pref]") &&
 		(a.dataset.setting ? `[data-setting="${CSS.escape(a.dataset.setting)}"]` : `[data-pref="${CSS.escape(a.dataset.pref)}"]`);
+	const top = shell.scrollTop;
 	paint(panel, content);
+	if (!changedPage) shell.scrollTop = top;
 	if (q) setSift();
 	if (changedPage && view === "detail" && !side.contains(document.activeElement)) {
 		panel.querySelector(".set-head h2")?.focus({ preventScroll: true });

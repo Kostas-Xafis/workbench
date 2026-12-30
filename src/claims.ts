@@ -80,7 +80,9 @@ export function nextTask(db: Db, project: string, who: Identity = {}) {
 }
 
 export function heldForRetry(db: Db, id: number) {
-	const last = db.query("SELECT status, incomplete FROM runs WHERE item_id = ? AND kind = 'run' ORDER BY id DESC LIMIT 1").get(id) as { status: string; incomplete: number } | null;
+	// A successful reply must not silently re-enable automatic retries of earlier work.
+	const last = db.query(`SELECT status, incomplete FROM runs WHERE item_id = ? AND kind = 'run'
+		AND (continues IS NULL OR status != 'done' OR incomplete != 0) ORDER BY id DESC LIMIT 1`).get(id) as { status: string; incomplete: number } | null;
 	return !!last && (last.status === "stopped" || last.status === "failed" || !!last.incomplete);
 }
 

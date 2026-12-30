@@ -218,6 +218,8 @@ const FORMER_AGENT_COMMANDS = [
  * watches can't be asked, so it would refuse every tool. dispatch.ts withChoices puts them in the command. */
 export const AGENT_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const CODEX_MODES = ["read-only", "workspace-write", "danger-full-access"] as const;
+export const CODEX_EFFORTS = [...AGENT_EFFORTS, "ultra", "persistent"] as const;
 export const AGENT_MODES = ["auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
 export const AGENT_KINDS = ["claude", "codex", "dsh"] as const;
 const AGENTS: Defs = {
@@ -227,7 +229,8 @@ const AGENTS: Defs = {
 	"agents.command": { about: "The command that starts Claude Code", default: AGENT_COMMAND, check: text(2000, { empty: false }) },
 	"agents.codex-command": { about: "The command that starts Codex", default: CODEX_COMMAND, check: text(2000, { empty: false }) },
 	"agents.codex-model": { about: "Codex model (empty uses the command default)", default: CODEX_MODELS[0], check: oneOf("", ...CODEX_MODELS) },
-	"agents.codex-effort": { about: "Codex reasoning effort", default: "", check: oneOf("", ...AGENT_EFFORTS) },
+	"agents.codex-effort": { about: "Codex reasoning effort", default: "", check: oneOf("", ...CODEX_EFFORTS) },
+	"agents.codex-mode": { about: "Codex access for unattended runs", default: "", check: oneOf("", ...CODEX_MODES) },
 	"agents.dsh-command": { about: "The command that starts a DeepSeek Harness agent", default: DSH_COMMAND, check: text(2000, { empty: false }) },
 	// '' = made from the command above (dispatch.ts resumeCommand): --resume "$WB_RESUME" for --session-id, no -w.
 	"agents.continue-command": { about: "The command that continues an agent's session ('' = made from the command)", default: "", check: text(2000) },

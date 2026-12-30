@@ -42,7 +42,8 @@ int activity_trusted(void) {
     if (!EQ(board.person,"kostas")) return 0;
     if (board_only()) return 1;
     if (!phone_controls() || EQ(board.path,"/api/runs/test") || g_str_has_suffix(board.path,"/desktop")) return 0;
-    return !EQ(VAL("mode"),"bypassPermissions") && !EQ(field(GET(board.body,"choices"),"mode"),"bypassPermissions");
+    return !EQ(VAL("mode"),"danger-full-access") && !EQ(field(GET(board.body,"choices"),"mode"),"danger-full-access") &&
+        !EQ(VAL("mode"),"bypassPermissions") && !EQ(field(GET(board.body,"choices"),"mode"),"bypassPermissions");
 }
 void activity_refuse(int status) {
     respond_error(status,status==403?"Use the local board page for this operation.":

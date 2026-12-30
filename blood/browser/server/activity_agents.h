@@ -65,17 +65,23 @@ void helper_send(Json *input) {
         gboolean moved=NUM(GET(run,"moved"))!=0;
         ok=run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Run #'||?||' · '||?)",
                    item_id,id,moved?"moved to Claude Desktop":status)==1;
-        if (EQ(field(run,"kind"),"explain")) {
-            if (ok && EQ(status,"done") && *field(live,"result"))
-                ok=run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'agent',substr(?,1,12000))",
-                    item_id,field(live,"result"))==1;
-        } else if (ok && !moved) {
-            int reset=run_sql("UPDATE items SET status='todo',version=version+1,updated_at=datetime('now') WHERE id=? AND status IN ('doing','waiting')",item_id);
+        gboolean work=EQ(field(run,"kind"),"run"),follow_up=work && GET(run,"continues");
+        g_autofree char *reply=g_strdup(field(live,"result"));
+        gboolean answered=!moved && EQ(status,"done") && *g_strstrip(reply) &&
+            (follow_up || EQ(field(run,"kind"),"explain"));
+        if (ok && answered)
+            ok=run_sql("INSERT INTO notes(item_id,author,text) SELECT ?1,'agent',substr(?2,1,12000)"
+                " WHERE NOT EXISTS (SELECT 1 FROM (SELECT author,text FROM notes WHERE item_id=?1"
+                " ORDER BY id DESC LIMIT 1 OFFSET 1) WHERE author='agent' AND trim(text)=substr(?2,1,12000))",
+                item_id,reply)>=0;
+        if (ok && work && !moved) {
+            if (EQ(status,"done"))
+                ok=run_sql("UPDATE runs SET incomplete=1 WHERE id=? AND EXISTS (SELECT 1 FROM items WHERE id=runs.item_id"
+                    " AND (status='doing' OR (?='0' AND status IN ('todo','waiting'))))",id,answered?"1":"0")>=0;
+            int reset=ok?run_sql("UPDATE items SET status='todo',version=version+1,updated_at=datetime('now')"
+                " WHERE id=? AND (status='doing' OR (?='0' AND status='waiting'))",item_id,follow_up?"1":"0"):-1;
             ok=reset==0 || (reset==1 && run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench',"
                 "'Run #'||?||' left this unfinished. Returned to to-do.')",item_id,id)==1);
-            if (ok && EQ(status,"done") && EQ(field(run,"kind"),"run"))
-                ok=run_sql("UPDATE runs SET incomplete=1 WHERE id=? AND EXISTS "
-                    "(SELECT 1 FROM items WHERE id=runs.item_id AND status='todo')",id)>=0;
         }
         if (ok) ok=run_sql("UPDATE work_attempts SET ended_at=datetime('now'),session=(SELECT session FROM runs WHERE id=?1)"
             " WHERE run_id=?1 AND item_id=?2 AND ended_at IS NULL",id,item_id)>=0;
@@ -95,8 +101,8 @@ void activity_choices(void) {
     g_autoptr(Json) i=item(ref);
     if (!i) BAD("No such item.");
     const char *keys[]={"model","effort","mode"};
-    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
-        "^(auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
+    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max|ultra|persistent)\\z",
+        "^(read-only|workspace-write|danger-full-access|auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
     for (size_t j=0;j<G_N_ELEMENTS(keys);j++) {
         const char *key=keys[j];
         if (GET(board.body,key) && (!json_object_is_type(GET(board.body,key),json_type_string) ||
@@ -170,7 +176,7 @@ void activity_agents(void) {
             const char *lane="stuck",*reason="waiting",*message="Waiting at least a week";
             if (stalled) {
                 reason=incomplete?"incomplete":field(r,"status");
-                message=incomplete?"Run ended without a result":"The last run ended early.";
+                message=incomplete?"Task still open after the run":"The last run ended early.";
             } else if (EQ(status,"doing")) {
                 if (NUM(GET(i,"quiet_day"))) { reason="no-sign-of-life"; message="No activity for at least a day"; }
                 else { lane=reason="quiet"; message="Activity unconfirmed"; }

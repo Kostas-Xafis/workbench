@@ -215,6 +215,7 @@ static Json *launch(Json *spec, GError **error) {
         return problem(error,"Invalid run specification.");
     const char *what = *text(spec,"resume") ? "the command that continues agents" : "the command that starts agents";
     if (!strcmp(text(field(spec,"choices"),"mode"),"bypassPermissions")) what = "the agent command in Bypass permissions mode";
+    if (!strcmp(text(field(spec,"choices"),"mode"),"danger-full-access")) what = "the agent command with full access to this computer";
     if (!allowed(approval_text(spec),what,0,error)) return NULL;
     g_autofree char *cwd = run_cwd(spec);
     if (!cwd) return problem(error,"No project folder is available on this computer.");

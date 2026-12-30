@@ -237,16 +237,16 @@ function agReadyCard(x) {
 function agLostCard(x) {
 	const i = x.item;
 	const busy = ag.busy.has(`ask:${i.id}`) || ag.busy.has(`drop:${i.id}`);
-	const it = x.also.length ? "these items" : "this item";
+	const label = x.also.length ? `Reopen ${x.also.length + 1} tasks` : "Reopen task";
 	return agCard(x, "is-lost", `${agTitle(i)}${agAlso(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch))}
-		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Asking…" : "Ask the agent", { why: busy ? "…" : "", title: `Return ${it} to the agent’s queue and ask where the changes are.` })}${agBtn("drop", i.id, x.also.length ? `Drop ${x.also.length + 1}` : "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
+		<div class="ag-acts">${agBtn("ask", i.id, ag.busy.has(`ask:${i.id}`) ? "Reopening…" : label, { why: busy ? "…" : "", title: "Return the work to To do with a note asking where the changes are." })}${agBtn("drop", i.id, x.also.length ? `Drop ${x.also.length + 1}` : "Drop", { why: busy ? "…" : "" })}${agBtn("open", i.id, "Open")}</div>`);
 }
 const AG_FAILED = new Set(["failed", "land-failed"]);
 function agStuckCard(x) {
 	const i = x.item, st = AG_FAILED.has(x.reason) ? "failed" : "stuck";
 	const busy = ag.busy.has(`again:${i.id}`);
-	const label = x.again.kind === "land" ? "Merge it again" : "Run again";
+	const label = x.again.kind === "land" ? "Merge it again" : "Start new session";
 	const act = x.again.allowed
 		? agBtn(x.again.kind === "land" ? "land" : "run", i.id, busy ? "Starting…" : label, { why: busy ? "Starting…" : "" })
 		: x.again.why ? `<span class="ag-why-not" title="${esc(x.again.why)}">${esc(x.again.why)}</span>` : "";
@@ -382,7 +382,7 @@ agEl.addEventListener("click", async (e) => {
 		}
 		if (act === "run") return agAct(`again:${id}`, () => sendItem(id), "The agent is on it");
 		if (act === "landclean") return agLandClean(b);
-		if (act === "ask") return agAsk(id);
+		if (act === "ask") return agAsk(b, id);
 		if (act === "drop") return agDrop(b, id);
 		if (act === "finish") return agFinish(b, id);
 		return;
@@ -401,12 +401,14 @@ agEl.addEventListener("keydown", (e) => {
 });
 const agOpen = (id) => openItemById(id, { list: agOrder }).catch((err) => toast(err.message));
 
-// Lost: Ask the agent (a note, and back on its to-do: the board's own note and status writes), or Drop, for every item
-// that was on the branch. Outside the click handler, whose `act` is the button's.
-function agAsk(id) {
+// This reopens work. It does not send a message to any running agent.
+async function agAsk(b, id) {
 	const x = ag.data?.lost?.find((l) => l.item.id === id);
 	if (!x) return;
 	const items = [x.item, ...x.also];
+	const label = items.length > 1 ? `Reopen ${items.length} tasks` : "Reopen task";
+	const question = `${label} on ${x.branch}? Workbench will move the listed work to To do and add a note asking where the changes are. Autopilot may pick it up.\n\n${items.map(i => "• " + i.title).join("\n")}`;
+	if (!(await confirmIn(b, { text: question, yes: label }))) return;
 	const text = (i) => `This computer cannot find ${x.branch} or confirm delivery of wb-${i.ref} into ${x.base || "the main branch"}. Check the repository and report the revision or pull request before repeating any work.`;
 	return agAct(`ask:${id}`, async () => {
 		for (const i of items) { await act.note(i.id, text(i)); await act.update(i.id, { status: "todo" }); }
@@ -434,7 +436,7 @@ async function agDrop(b, id) {
 }
 
 // Land N clean: one merge run per branch that merges cleanly, the existing Merge it (POST /api/items/:id/land), one
-// after another; a limit (at once, per day, the cost cap) stops it, and the rest wait for a free slot.
+// after another; a limit (at once, per day, the cost cap) stops it, and the rest need a manual retry.
 async function agLandClean(b) {
 	const list = agClean();
 	if (!list.length) return;
@@ -448,14 +450,14 @@ async function agLandClean(b) {
 				await api(`/api/items/${x.item.id}/land`, { method: "POST", body: "{}" });
 				started++;
 			} catch (e) {
-				// A limit: the rest wait. Anything else is this one's own reason: the next one goes on.
+				// A board limit stops the batch. A branch-specific error leaves other branches eligible.
 				if (/Settings → Agents|doesn't start agents/.test(e.message)) { stop = e.message; break; }
 				stop ||= e.message;
 			}
 		}
 	});
 	const rest = list.length - started;
-	toast(!rest ? `${started} merge run${started === 1 ? "" : "s"} started` : `${started} of ${list.length} merge runs started. ${rest === 1 ? "One waits" : `${rest} wait`} for a free slot: ${stop}`);
+	toast(!rest ? `${started} merge run${started === 1 ? "" : "s"} started` : `${started} of ${list.length} merge runs started. No automatic retry. ${stop}`);
 }
 
 // The reader of an item waiting to be merged: everything its branch changes (GET /api/items/:id/diff), asked once per change.

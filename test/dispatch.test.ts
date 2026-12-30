@@ -767,7 +767,8 @@ describe("continuing a session", () => {
 		expect(lines.at(-1)).not.toContain(" -w ");
 		expect(lines.at(-1)).not.toContain("--session-id");
 		expect(readFileSync(out, "utf8")).toStartWith("Also add a test for it.\n");
-		expect(readFileSync(out, "utf8")).toContain("Nobody watches this session");
+		expect(readFileSync(out, "utf8")).toContain("Address only the message above");
+		expect(readFileSync(out, "utf8")).toContain("attach_image");
 		// Its events start with the message it was sent.
 		const ev = runEvents(db, done.id);
 		expect(ev[0]).toMatchObject({ n: 0, kind: "message", text: "Also add a test for it.", by: "kostas" });

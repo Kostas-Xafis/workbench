@@ -57,9 +57,8 @@ Boards made before organizations had one name for the whole board (Settings → 
 - **Apply defaults after:** how many days an ask with a default waits when the agent gives no date (default 3; 0: only on a date the agent gives).
 - **Agents may ask for secrets** (on by default): through the vault's password window. Off, every request is refused.
 - **Default assignments**: for each kind, whether a new item goes to you or to an agent when nobody says (on New, from `add_item`, from `wb add` and `wb import`). By default decisions, setup, checks, reviews and notices go to you; bugs, tasks and ideas to agents. Items already on the board stay with whoever has them.
-- **Starting agents** lets you choose Claude Code or DeepSeek Harness, enable runs and allow phone access.
-- **Model and effort** sets the defaults for Claude Code. DeepSeek Harness uses its own settings.
-- **Permissions** controls how Claude Code handles actions that need approval. You can override the mode for one item. See [Model, effort and mode](agents.md#model-effort-and-mode).
+- **Starting agents** lets you choose Codex, Claude Code or DeepSeek Harness, enable runs and allow phone access.
+- **Model, effort and access** sets the board defaults. Each task has its own overrides. Codex uses Workspace by default. Read only allows inspection. Full access allows unattended commands and changes outside the project. A new Full access command from the cloud board needs approval on the computer that runs it. Explanations stay read-only. DeepSeek Harness uses its own settings.
 - **Run limits** caps simultaneous runs, daily starts and daily usage. The defaults are one run at a time, five per day and no spending cap.
 - **Autopilot** sets the hours when agents can start automatically and which tracker warnings pause them.
 - **Launch command** lets you edit and test the command and read the agent instructions. See [Agents the board starts](agents.md#agents-the-board-starts) and [DeepSeek Harness](agents.md#deepseek-harness).
