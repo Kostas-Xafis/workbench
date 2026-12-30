@@ -1,6 +1,6 @@
 /* ---------- The Inbox: what waits on you, as a list beside the reader (#inbox) ---------- */
 
-// Start with all actions across projects. Optional filters narrow the list. Routine notices live in Catch up.
+// Start with all actions across projects. Optional filters narrow the list. Review also includes informational notices.
 // - The reader (createReader, reader.js) sits beside the list from 1101 px; narrower, a row opens the reader sheet.
 //   Focus mode (F or Q; #queue) hides the list and leaves one item at a time, full width.
 // - The answers go through the reader, so they go through `act` (answer.js) and its one-at-a-time guard. When one
@@ -17,7 +17,7 @@ const IB_TABS = [
 	["all", "All", "All actions"],
 	["answer", "Decide", "Decisions"],
 	["errands", "Do", "Checks and setup tasks"],
-	["look", "Review", "Reviews"],
+	["look", "Review", "Reviews and notices"],
 ];
 
 // The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1 or holds up
@@ -55,7 +55,6 @@ inboxEl.innerHTML = `<div class="ib-col">
 		<div class="ib-tabs" role="tablist" aria-label="Inbox categories"></div>
 		<div class="ib-tools"></div>
 		<div class="ib-list" role="listbox" aria-label="Items needing your attention" tabindex="-1"></div>
-		<div class="ib-updates"></div>
 	</div>
 	<div class="ib-pane">
 		<div class="ib-focus-head"></div>
@@ -82,8 +81,8 @@ const ibPane = createReader(ibPaneEl, {
 
 // The items of the project picked (all of them for every project, as far as the nav's switch shows: orgs.js).
 const ibInProject = (i) => (ib.project ? i.project === ib.project : inGroup(i.project));
-const ibAll = () => (ib.q?.items ?? []).filter((i) => i.kind !== "notice" && ibInProject(i));
-const ibMatches = (i, tab) => i.kind !== "notice" && (tab === "all" || ibTabOf(i) === tab);
+const ibAll = () => (ib.q?.items ?? []).filter(ibInProject);
+const ibMatches = (i, tab) => tab === "all" ? i.kind !== "notice" : ibTabOf(i) === tab;
 const ibHolds = (i) => (i.unblocks ?? 0) > 0;
 // A tab's items in order: what holds up agents first, then the queue's order.
 function ibTabItems(tab = ib.tab) {
@@ -140,7 +139,6 @@ async function inboxLoad() {
 		const since = ibOn() ? inboxSince() : ib.since || Number(localGet("inbox.since")) || hourBefore(86400e3);
 		const changed = q !== ib.q || since !== ib.since || ib.loadError;
 		Object.assign(ib, { q, since, loaded: true, loadError: false });
-		if (cuOn() && cu.digest) cuRender();
 		inboxCount();
 		if (changed && ibOn() && !ib.accepting) inboxRender();
 	} catch (e) {
@@ -160,7 +158,7 @@ async function ibAgentsLoad() {
 	if (agents === ib.agents) return;
 	ib.agents = agents;
 }
-// Inbox and project badges count actions. Keep project notices separate for Catch up.
+// Inbox and project badges count actions. Informational notices stay out of those counts.
 const ibByProject = new Map();
 const inboxAsks = (slug) => ibByProject.get(slug) ?? { mine: 0, look: 0 };
 // The nav's switch moved: the count and, while it shows, the list.
@@ -191,7 +189,6 @@ function ibPaintHead() {
 	if (document.activeElement?.matches("select") && el.contains(document.activeElement)) { ib.headLate = true; return; }
 	ib.headLate = false;
 	paint(el, ibHeadHtml());
-	paint($(".ib-updates", inboxEl), catchStrip());
 }
 inboxEl.addEventListener("focusout", (e) => {
 	if (ib.headLate && e.target.matches?.(".ib-head select")) requestAnimationFrame(() => { if (ibOn()) ibPaintHead(); });
@@ -199,7 +196,7 @@ inboxEl.addEventListener("focusout", (e) => {
 function ibHeadHtml() {
 	// The projects with asks of yours, and the one picked even when it has none.
 	const counts = new Map();
-	for (const i of ib.q?.items ?? []) if (inGroup(i.project) && i.kind !== "notice") counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
+	for (const i of ib.q?.items ?? []) if (inGroup(i.project) && (ib.tab === "look" || i.kind !== "notice")) counts.set(i.project, (counts.get(i.project) ?? 0) + 1);
 	if (ib.project && !counts.has(ib.project)) counts.set(ib.project, 0);
 	const order = state.projects.map((p) => p.slug);
 	const slugs = [...counts.keys()].sort((a, b) => ((order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) || a.localeCompare(b));
@@ -211,7 +208,7 @@ function ibHeadHtml() {
 	// Yours or everyone's, on a board with more than one person: two fixed choices, so two pills.
 	const whoChip = (key, label) => `<button type="button" class="ib-chip" data-ib-who="${key}" aria-pressed="${ib.who === key}">${esc(label)}</button>`;
 	const who = ib.q?.team ? `<div class="ib-chips ib-who" role="group" aria-label="Assigned to">${whoChip("mine", "Mine")}${whoChip("all", "Everyone's")}</div>` : "";
-	return `${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
+	return `${catchStrip()}${planHtml()}${who || projects ? `<div class="ib-filters">${who}${projects}</div>` : ""}`;
 }
 function ibTabsHtml() {
 	return IB_TABS.map(([key, label, title]) => `<button type="button" class="ib-tab" role="tab" data-ib-tab="${key}" aria-selected="${ib.tab === key}" title="${esc(title)}">${esc(label)}<i>${ibCount(key)}</i></button>`).join("");
@@ -287,7 +284,7 @@ function ibDeferredText(def) {
 }
 // What an empty tab says: nothing waits on you (or nothing of this kind), what's deferred and when it comes back,
 // and the tabs that do have something.
-const IB_NONE = { answer: "No decisions pending", errands: "No tasks pending", look: "Nothing to review" };
+const IB_NONE = { all: "No pending actions", answer: "No decisions pending", errands: "No tasks pending", look: "Nothing to review" };
 // Nothing in view, but folded groups still hold some: what they are, and the way into the old ones.
 function ibFoldedText() {
 	const left = ibTabItems();

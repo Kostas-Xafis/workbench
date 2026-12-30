@@ -22,13 +22,13 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 
 `#inbox`, where the board opens (the T key from anywhere): what waits on you across every project, as a list beside the item you're reading. The old addresses `#board` and `#today` open it too.
 
-- Open **Catch up** at the bottom of the list for project updates and recently finished work.
+- Open **Catch up** at the top of the list for recently finished work.
 - **N ready to start:** one quiet line that unfolds to the first item of each project's Next up that an agent could start, as many as the limits leave room for. **Start these N** starts them one after another, each with its own model, effort and mode, and says how many started and why the rest didn't. Only where the board starts agents from (as Run); a project on autopilot is left out.
 - Choose **All projects** or a project in the dropdown (`#inbox/<slug>`).
 - **All** opens first and shows every action. Use **Decide**, **Do** or **Review** to narrow the list.
   - **Decide** lists decisions.
   - **Do** lists checks, setup and other tasks for you, by where you do them: **On your phone**, **At the computer**, **With someone else**. A brief says it in its first lines (`**Where:** phone`, `**Takes:** 10 minutes`); without that, its words decide. Each group folds. What has waited over a month (not priority 1, and nobody waits on it) is one folded group at the end, and **Go through them** takes you through just those in focus mode: do it, put it off, give it back or drop it.
-  - **Review** shows work that needs your judgment. Informational notices appear in Catch up.
+  - **Review** shows work that needs your judgment. It also includes informational notices, which stay out of the All count.
 - The biggest blocker comes first. The list sorts by the number of tasks unblocked, priority, near deadlines, the active goal and age. Deferred items return on their chosen day.
 - **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. **new** marks what was filed since your last visit (an hour away starts a new one). Rows have no buttons: you answer in the item.
 - **The reader beside it:** wider than 1100 px the selected item shows beside the list; narrower, a row opens it as a sheet. Whatever you do there, the selection moves on to the next item.
@@ -38,8 +38,6 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 - **On a phone**, tap a row to read it. Swipe left to return to it tomorrow. Swipe right accepts a routine recommendation, No objections or Got it. To answer a decision requiring explicit approval, open it and choose an option or type a reply.
 
 ### Catch up
-
-**Project updates** (`#catchup/updates`) groups open notices by project. Open any update to read its history, see screenshots, acknowledge it or ask for changes. Closed updates stay searchable.
 
 **Finished work** (`#catchup`) shows what agents completed since you last looked, one piece at a time, pictures first.
 

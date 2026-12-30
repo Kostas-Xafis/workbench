@@ -3,7 +3,7 @@
 One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos. Three places: the **Inbox** (what waits on you), **Agents** (what they're doing, and what's ready to merge) and **Projects** (where you plan the work).
 It's a Bun server with SQLite and no runtime dependencies. The desktop app is optional.
 
-Start with the biggest blocker in **Inbox** and find routine updates in **Catch up**. Run `wb next --claim` to pick up a task with its context, or `wb start <ref>` to claim a specific one. [Agent handoffs](docs/agents.md#picking-up-work-and-handing-it-back) covers waiting, recovery and recording verification.
+Start with the biggest blocker in **Inbox** and find completed work in **Catch up** and notices under **Review**. Run `wb next --claim` to pick up a task with its context, or `wb start <ref>` to claim a specific one. [Agent handoffs](docs/agents.md#picking-up-work-and-handing-it-back) covers waiting, recovery and recording verification.
 
 ```bash
 wb open        # start the board if needed and open http://localhost:4321
