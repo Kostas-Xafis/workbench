@@ -114,8 +114,8 @@ static Json *test_command(const char *command) {
     }
     put(result,"path",str(path));
     g_autofree char *base = g_path_get_basename(bin);
-    gboolean wb_dsh = !strcmp(base,"wb") && !strcmp(word(words,i+1),"dsh");
-    char *args[] = {path,wb_dsh ? "dsh" : "--version",wb_dsh ? "--version" : NULL,NULL};
+    gboolean wrapper = !strcmp(base,"wb") && (!strcmp(word(words,i+1),"dsh") || !strcmp(word(words,i+1),"codex"));
+    char *args[] = {path,wrapper ? (char *)word(words,i+1) : "--version",wrapper ? "--version" : NULL,NULL};
     g_autoptr(GError) err = NULL;
     g_autofree char *version = capture(args,g_get_home_dir(),env,20,&err);
     if (err) {
@@ -125,7 +125,7 @@ static Json *test_command(const char *command) {
     g_strstrip(version);
     version[strcspn(version,"\r\n")] = 0;
     put(result,"version",str(version));
-    args[wb_dsh ? 2 : 1] = "--help";
+    args[wrapper ? 2 : 1] = "--help";
     g_autofree char *help = capture(args,g_get_home_dir(),env,20,NULL);
     if (!strcmp(base,"dsh")) {
         const char *profile = word(words,i+1);

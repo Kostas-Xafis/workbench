@@ -302,7 +302,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1
 		const patch = await fetch(`${BASE}/api/settings`, {
 			method: "PATCH",
 			headers: { "content-type": "application/json" },
-			body: json({ "agents.on": true, "agents.command": `${fake} -p "$WB_PROMPT" --session-id "$WB_SESSION"` }),
+			body: json({ "agents.kind": "claude", "agents.on": true, "agents.command": `${fake} -p "$WB_PROMPT" --session-id "$WB_SESSION"` }),
 		});
 		expect(patch.status).toBe(200);
 		const item = (await (await post("/api/items", json({ title: "Run me", project: "demo", owner: "agent" }), "application/json")).json()) as { id: number };

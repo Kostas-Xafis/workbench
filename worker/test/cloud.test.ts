@@ -538,7 +538,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		git("init", "-q", "-b", "main");
 		git("add", ".");
 		git("commit", "-q", "-m", `Start the thing (wb-${item.ref})`);
-		expect((await api("/api/settings", { method: "PATCH", body: JSON.stringify({ "agents.on": true, "agents.command": command, "agents.per-day": 50 }) })).status).toBe(200);
+		expect((await api("/api/settings", { method: "PATCH", body: JSON.stringify({ "agents.kind": "claude", "agents.on": true, "agents.command": command, "agents.per-day": 50 }) })).status).toBe(200);
 		const t = await json<{ id: number }>(post("/api/trackers", { project: "repo", name: "count", command: "echo 7/10", every: 3600 }));
 		tracker = t.id;
 

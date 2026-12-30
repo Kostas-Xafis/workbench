@@ -93,7 +93,7 @@ static Json *run_row(Json *r,gboolean strip) {
     if (!r) return NULL;
     if (strip) { DEL(r,"tail"); DEL(r,"command"); }
     const char *session=field(r,"session");
-    g_autofree char *url=GET(r,"ended_at") && g_uuid_string_is_valid(session)?
+    g_autofree char *url=GET(r,"ended_at") && !EQ(field(r,"provider"),"codex") && g_uuid_string_is_valid(session)?
         g_strconcat("claude://resume?session=",session,NULL):g_strdup("");
     SET(r,"desktop",STR(url));
     g_autoptr(Json) choices=json_tokener_parse(field(r,"choices"));
@@ -116,6 +116,7 @@ static char *prompt(Json *row) {
         "If you need a decision, file it on the board and wait on it.",field(row,"ref"),field(row,"title"));
 }
 static const char *configured(Json *prefs,int resume) {
+    if (EQ(field(prefs,"agents.kind"),"codex")) return resume?"":field(prefs,"agents.codex-command");
     gboolean dsh=EQ(field(prefs,"agents.kind"),"dsh");
     return field(prefs,resume?(dsh?"agents.dsh-continue-command":"agents.continue-command"):
                               (dsh?"agents.dsh-command":"agents.command"));
@@ -183,9 +184,10 @@ static void runs_view(void) {
     SET(result,"command",STR(configured(prefs,0)));
     SET(result,"prompt",STR("Read the item, answer and notes on Workbench, follow this project's instructions and record the result."));
     Json *starts=OBJ(), *defaults=OBJ(), *folders=ARR();
-    SET(defaults,"model",REF(GET(prefs,"agents.model")));
-    SET(defaults,"effort",REF(GET(prefs,"agents.effort")));
-    SET(defaults,"mode",REF(GET(prefs,"agents.mode")));
+    gboolean codex=EQ(field(prefs,"agents.kind"),"codex");
+    SET(defaults,"model",REF(GET(prefs,codex?"agents.codex-model":"agents.model")));
+    SET(defaults,"effort",REF(GET(prefs,codex?"agents.codex-effort":"agents.effort")));
+    SET(defaults,"mode",codex?STR(""):REF(GET(prefs,"agents.mode")));
     SET(starts,"board",defaults); g_autofree char *derived=activity_resume(configured(prefs,0),starts);
     SET(result,"continueCommand",STR(*configured(prefs,1)?configured(prefs,1):derived));
     SET(result,"starts",starts);

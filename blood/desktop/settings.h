@@ -185,10 +185,11 @@ static int st_group(const char *key) {
 static const char *st_options(const char *key) {
     if (g_str_has_prefix(key,"owner.")) return "kostas|agent";
     if (g_str_has_prefix(key,"share.")) return "1|2|4|8|12|24";
-    if (!strcmp(key,"agents.kind")) return "claude|dsh";
+    if (!strcmp(key,"agents.kind")) return "codex|claude|dsh";
+    if (!strcmp(key,"agents.codex-model")) return "|gpt-6.3-astra|gpt-6.2-sol|gpt-6-luna";
     if (!strcmp(key,"agents.mode")) return "|auto|acceptEdits|plan|dontAsk|bypassPermissions";
     if (!strcmp(key,"agents.model")) return "|fable|opus|sonnet|haiku";
-    if (!strcmp(key,"agents.effort")) return "|low|medium|high|xhigh|max";
+    if (!strcmp(key,"agents.codex-effort") || !strcmp(key,"agents.effort")) return "|low|medium|high|xhigh|max";
     if (!strcmp(key,"agents.unblocked")) return "tell|send";
     if (!strcmp(key,"agents.autopilot-trackers")) return "bad|warn|off";
     return NULL;
@@ -254,7 +255,7 @@ static void st_controls(void) {
         }
         g_hash_table_insert(st.fields,key,w);
         if (strcmp(key,"name")) gtk_widget_set_name(st_action(row,"Reset",G_CALLBACK(st_default),key),"sv-reset");
-        if (!strcmp(key,"agents.command") || !strcmp(key,"agents.dsh-command"))
+        if (!strcmp(key,"agents.command") || !strcmp(key,"agents.codex-command") || !strcmp(key,"agents.dsh-command"))
             st_action(row,"Test…",G_CALLBACK(st_test_agent),key);
     }
 }

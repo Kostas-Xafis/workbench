@@ -222,7 +222,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb run <ref>                     start an agent (Claude Code, or DeepSeek Harness: Settings → Agents) on an
                                    agent's to-do, in its project's folder, as Run does (off until turned on there,
                                    with its limits)
-    --model fable|opus|sonnet|haiku|default   for this run only (the item's choice and Settings' are the others)
+    --model fable|opus|sonnet|haiku|gpt-6.2-sol|gpt-6.3-astra|gpt-6-luna|default   for this run only (the item's choice and Settings' are the others)
     --effort low|medium|high|xhigh|max|default
     --mode auto|acceptEdits|plan|dontAsk|bypassPermissions
     --take                         one of your own tasks, bugs or ideas: hand it to the agent first (an idea becomes

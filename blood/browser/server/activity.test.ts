@@ -60,7 +60,7 @@ native("local job lifecycle, agent approvals, permissions and durable run output
     const db=open(path);
     addProject(db,{slug:"demo",name:"Demo",path:home});
     const item=addItem(db,{project:"demo",title:"Test run"});
-    updateSettings(db,{"agents.on":true,"agents.command":mock});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock});
     try {
         await fixture(home,path,async(api,until)=>{
             const j=await api("jobs",201,{title:"Build",item,eta_minutes:"1h10m"});
@@ -173,7 +173,7 @@ native("safe choices, atomic handoffs, spending caps, live and queued chat, and 
     const choice=addItem(db,{project:"demo",title:"Which?",kind:"decision",owner:"kostas",options:["Red","Blue"]});
     const idea=addItem(db,{project:"demo",title:"New direction",kind:"idea",owner:"kostas"});
     const handoff=addItem(db,{project:"demo",title:"Hand off"});
-    updateSettings(db,{"agents.on":true,"agents.command":command,"agents.model":"opus","agents.day-dollars":1,"agents.per-day":20});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":command,"agents.model":"opus","agents.day-dollars":1,"agents.per-day":20});
     const allowed=[command,interactive].map(s=>createHash("sha256").update(s).digest("hex"));
     writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
     try {
@@ -263,7 +263,7 @@ native("answer and send starts the released task exactly once and undo flags a r
     writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "$WB_TITLE" >> "$HOME/start-log"\nsleep 1\n',{mode:0o700});
     const db=open(path);
     addProject(db,{slug:"demo",name:"Demo",path:home});
-    updateSettings(db,{"agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
     const allowed=[createHash("sha256").update(mock).digest("hex")];
     writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
     try {
@@ -297,7 +297,7 @@ native("autopilot consent stays with the approved board and unblocked work is se
     writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "$WB_TITLE" >> "$HOME/start-log"\n',{mode:0o700});
     const db=open(path);
     addProject(db,{slug:"demo",name:"Demo",path:home});
-    updateSettings(db,{"agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
     db.run("UPDATE projects SET autopilot=1 WHERE slug='demo'");
     const allowed=[createHash("sha256").update(mock).digest("hex")];
     writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
@@ -367,4 +367,42 @@ native("quiet assignments, live runs, interrupted work and blockers stay distinc
         db.close();
         rmSync(home,{recursive:true,force:true});
     }
+});
+
+native("Codex uses Astra by default and resumes UUID threads without Claude Desktop",async()=>{
+    const home=mkdtempSync(join(tmpdir(),"board-codex-"));
+    const path=join(home,"workbench.db");
+    const db=open(path);
+    const session=crypto.randomUUID();
+    const command=join(home,"wb")+" codex -w";
+    writeFileSync(join(home,"wb"),`#!/bin/sh
+test "$1" = codex || exit 1
+echo '{"type":"system","subtype":"init","session_id":"${session}"}'
+echo '{"type":"result","subtype":"success","result":"Finished"}'
+`,{mode:0o700});
+    addProject(db,{slug:"demo",name:"Demo",path:home});
+    const item=addItem(db,{project:"demo",title:"Codex task"});
+    updateSettings(db,{"agents.on":true,"agents.codex-command":command,"agents.mode":"plan"});
+    const allowed=[createHash("sha256").update(command).digest("hex")];
+    writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
+    try {
+        await fixture(home,path,async(api,until)=>{
+            const info=await api("runs");
+            expect(info.kind).toBe("codex");
+            expect(info.starts.board.model).toBe("gpt-6.3-astra");
+            const {run}=await api("runs",201,{item});
+            expect(run.command).toBe(join(home,"wb")+" codex --model gpt-6.3-astra -w");
+            await until(async()=>!!(await api("runs/"+run.id)).ended_at);
+            const first=await api("runs/"+run.id);
+            expect(first.session).toBe(session);
+            expect(first.desktop).toBe("");
+            await api("runs/"+run.id+"/desktop",400,{});
+            updateSettings(db,{"agents.kind":"claude"});
+            await api("runs/"+run.id+"/continue",201,{message:"More"});
+            const next=(await api("runs?item="+item))[0];
+            expect(next.provider).toBe("codex");
+            expect(next.command).toContain('codex --model gpt-6.3-astra --resume "$WB_RESUME"');
+            await until(async()=>!!(await api("runs/"+next.id)).ended_at);
+        });
+    } finally { db.close(); rmSync(home,{recursive:true,force:true}); }
 });

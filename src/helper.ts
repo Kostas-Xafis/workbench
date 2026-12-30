@@ -354,7 +354,7 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		const trackers = (await (await cloudFetch(cfg, "/api/trackers")).json()) as Tracker[];
 		for (const t of trackers) if (t.kind !== "manual") allowed.push(hashOf(trackerText(t)));
 		const settings = (await (await cloudFetch(cfg, "/api/settings")).json()) as Record<string, unknown>;
-		for (const key of ["agents.command", "agents.dsh-command"])
+		for (const key of ["agents.command", "agents.codex-command", "agents.dsh-command"])
 			if (typeof settings[key] === "string") allowed.push(hashOf(agentText(settings[key] as string)));
 		for (const key of ["agents.continue-command", "agents.dsh-continue-command"])
 			if (typeof settings[key] === "string" && settings[key]) allowed.push(hashOf(agentText(settings[key] as string)));

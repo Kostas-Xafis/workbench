@@ -156,7 +156,7 @@ describe("signs of life", () => {
 	test("a live run makes an item alive, and it isn't stalled meanwhile", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "repo", name: "Repo", path: folder });
-		updateSettings(db, { "agents.on": true, "agents.command": cmd("FAKE_SLEEP=20"), "agents.per-day": 50 });
+		updateSettings(db, { "agents.kind": "claude", "agents.on": true, "agents.command": cmd("FAKE_SLEEP=20"), "agents.per-day": 50 });
 		const id = addItem(db, { title: "Run me", project: "repo", owner: "agent" });
 		const run = await startRun(db, id, here);
 		updateItem(db, id, { status: "doing" }, "agent");
@@ -359,7 +359,7 @@ describe("Running now", () => {
 describe("GET /api/agents", () => {
 	const db = freshDb();
 	addProject(db, { slug: "repo", name: "Repo", path: folder });
-	updateSettings(db, { "agents.on": true, "agents.command": cmd(), "agents.per-day": 50 });
+	updateSettings(db, { "agents.kind": "claude", "agents.on": true, "agents.command": cmd(), "agents.per-day": 50 });
 	const task = (title: string, more: Record<string, unknown> = {}) => addItem(db, { title, project: "repo", owner: "agent", ...more });
 
 	test("running, ready to land, stuck and finished, with counts", async () => {
@@ -457,7 +457,7 @@ describe("Waiting to be merged: one card per branch", () => {
 		const db = freshDb();
 		addProject(db, { slug: "repo", name: "Repo", path: folder });
 		addProject(db, { slug: "other", name: "Other", path: folder });
-		updateSettings(db, { "agents.on": true, "agents.command": cmd(), "agents.per-day": 50, "agents.at-once": 5 });
+		updateSettings(db, { "agents.kind": "claude", "agents.on": true, "agents.command": cmd(), "agents.per-day": 50, "agents.at-once": 5 });
 		fakeGit([
 			{ unmerged: [{ name: "feature-x", date: "", ahead: 4 }, { name: "feature-y", date: "", ahead: 1 }] },
 			{ project: "other", unmerged: [{ name: "feature-x", date: "", ahead: 2 }] },
@@ -695,7 +695,7 @@ describe("what polling /api/agents costs", () => {
 describe("Merge it: a run that lands a done item's branch", () => {
 	const db = freshDb();
 	addProject(db, { slug: "repo", name: "Repo", path: folder });
-	updateSettings(db, { "agents.on": true, "agents.command": cmd(`FAKE_OUT=${join(dir, "land-prompt.txt")}`), "agents.per-day": 50 });
+	updateSettings(db, { "agents.kind": "claude", "agents.on": true, "agents.command": cmd(`FAKE_OUT=${join(dir, "land-prompt.txt")}`), "agents.per-day": 50 });
 	const doneTask = (branch = "feature-x") => {
 		const id = addItem(db, { title: "Landable", project: "repo", owner: "agent", branch });
 		updateItem(db, id, { status: "done" }, "agent", "done on " + branch);

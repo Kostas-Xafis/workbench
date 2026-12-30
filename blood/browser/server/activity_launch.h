@@ -44,13 +44,19 @@ static Json *pick_choices(Json *i,Json *prefs,Json *once) {
     if (once && !json_object_is_type(once,json_type_object)) return NULL;
     g_autoptr(Json) choices=OBJ();
     const char *keys[]={"model","effort","mode"};
-    const char *patterns[]={"^(|fable|opus|sonnet|haiku)\\z","^(|low|medium|high|xhigh|max)\\z",
+    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
         "^(auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
     for (size_t j=0;j<G_N_ELEMENTS(keys);j++) {
         g_autofree char *column=g_strconcat("agent_",keys[j],NULL);
-        g_autofree char *pref=g_strconcat("agents.",keys[j],NULL);
+        gboolean codex=EQ(field(prefs,"agents.kind"),"codex");
+        if (codex && j==2) continue;
+        g_autofree char *pref=g_strconcat(codex?"agents.codex-":"agents.",keys[j],NULL);
         Json *value=GET(once,keys[j]);
         if (!value) value=GET(i,column);
+        if (j==0 && value && *text(value) && g_str_has_prefix(text(value),"gpt-")!=codex) {
+            if (GET(once,keys[j])) return NULL;
+            value=NULL;
+        }
         if (!value && *field(prefs,pref)) value=GET(prefs,pref);
         if (!value) continue;
         if (!json_object_is_type(value,json_type_string) ||
@@ -124,7 +130,7 @@ static const char *start_agent(Json *i,Launch l) {
     const char *session=l.parent?field(l.parent,"session"):uuid;
     if (l.parent && (!GET(l.parent,"ended_at") || !session_id(session))) return "There is no ended session to continue.";
     if (l.parent) {
-        const char *provider=g_str_has_prefix(session,"session-")?"dsh":"claude";
+        const char *provider=g_str_has_prefix(session,"session-")?"dsh":EQ(field(l.parent,"provider"),"codex")?"codex":"claude";
         if (*field(l.parent,"provider") && !EQ(field(l.parent,"provider"),provider)) return "This session does not match the recorded agent.";
         if (*field(l.parent,"computer") && !EQ(field(l.parent,"computer"),g_get_host_name())) return "Continue on the original computer.";
         if (!EQ(project,field(l.parent,"project"))) return "The item changed projects. Start a fresh run.";

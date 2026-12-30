@@ -237,7 +237,7 @@ function agentButton(p) {
 	const a = p.agents;
 	if (!a || a.state === "current" || !p.folder?.exists) return "";
 	const label = a.state === "none" ? "Set up agents" : "Update agents";
-	return `<button type="button" class="ghost sm" data-act="agents" title="Start an agent (Sonnet, low effort) that puts the latest workbench rules into this project's agent file and commits it on a branch"${settings.agentsBusy.has(p.slug) ? " disabled" : ""}>${label}</button>`;
+	return `<button type="button" class="ghost sm" data-act="agents" title="Start an agent that puts the latest workbench rules into this project's agent file and commits it on a branch"${settings.agentsBusy.has(p.slug) ? " disabled" : ""}>${label}</button>`;
 }
 // "Update agents": the board files the project's agent task and starts a run on it (POST /api/projects/:slug/agents).
 // When no agent can start (agents off, a limit), the prompt is copied instead, as the button did before, and the

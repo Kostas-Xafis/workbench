@@ -85,7 +85,7 @@ function git(cwd: string, args: string[]): { ok: boolean; out: string; err: stri
 }
 
 /** Where this checkout is, or '' when the folder isn't in a git repository. */
-function repoOf(cwd: string): Git | "" {
+export function repoOf(cwd: string): Git | "" {
 	const top = git(cwd, ["rev-parse", "--show-toplevel"]);
 	if (!top.ok || !top.out) return "";
 	let common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -110,7 +110,7 @@ function ignoreWorktrees(common: string) {
 }
 
 /** A new worktree on a new branch under the checkout at `root`. Returns its folder, or why not. */
-function makeWorktree(root: string, common: string): { cwd: string } | { error: string } {
+export function makeWorktree(root: string, common: string): { cwd: string } | { error: string } {
 	ignoreWorktrees(common);
 	const base = `${process.env.WB_ITEM || "wb"}-${process.env.WB_RUN || randomUUID().slice(0, 8)}`.replace(/[^\w.-]+/g, "-");
 	for (let n = 0; n < 5; n++) {

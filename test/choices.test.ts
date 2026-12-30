@@ -57,7 +57,7 @@ const task = (title: string) => addItem(db, { title, project: "repo", owner: "ag
 const set = (patch: Record<string, unknown>) => updateSettings(db, patch);
 // The flags a run gets so the board reaches it while it runs (test/live.test.ts) are left out here.
 set({ "agents.ask": false, "agents.tell": false });
-set({ "agents.on": true, "agents.per-day": 100, "agents.at-once": 5 });
+set({ "agents.kind": "claude", "agents.on": true, "agents.per-day": 100, "agents.at-once": 5 });
 
 async function ended(id: number): Promise<Run> {
 	for (let n = 0; n < 200; n++) {
@@ -114,6 +114,7 @@ describe("the command a run starts with", () => {
 describe("where the choice comes from", () => {
 	test("the item's own, else Settings', else the command; one run's own over all of them", () => {
 		const d = freshDb();
+		updateSettings(d, { "agents.kind": "claude" });
 		const id = addItem(d, { title: "Pick", project: "demo", owner: "agent" });
 		const i = () => getItem(d, id)!;
 		expect(runChoices(d, i())).toEqual({});

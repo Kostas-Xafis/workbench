@@ -126,14 +126,22 @@ const runWord = (r) => stoppingRun(r) ? "stop requested" : r.moved ? "moved to D
 /* What runs start with: a model, an effort, a permission mode (dispatch.ts Choices). Settings → Agents has the board's;
    an item can have its own (the reader's choice line), and wb run --model … one run's. */
 const CH_MODEL = [["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
+const CODEX_MODELS = [["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-sol", "GPT-6.2-Sol"], ["gpt-6-luna", "GPT-6-Luna"]];
+const isCodex = () => runs.info?.kind === "codex";
 const CH_EFFORT = [["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "extra high"], ["max", "max"]];
 const CH_MODE = [["auto", "Auto"], ["acceptEdits", "Accept edits"], ["plan", "Plan only"], ["dontAsk", "Don't ask"], ["bypassPermissions", "Bypass permissions"]];
 const CH_LISTS = { model: CH_MODEL, effort: CH_EFFORT, mode: CH_MODE };
-const chWord = (k, v) => (v ? CH_LISTS[k].find(([x]) => x === v)?.[1] ?? v : "");
+const choicesFor = (k) => isCodex() && k === "model" ? CODEX_MODELS : CH_LISTS[k];
+const chWord = (k, v) => (v ? choicesFor(k).find(([x]) => x === v)?.[1] ?? v : "");
 /** What a run starts with when the item says nothing: Settings' choice, else what the command says ('' for neither). */
 const boardChoice = (k) => { const s = runs.info?.starts; return s ? s.board[k] || s.command[k] || "" : ""; };
 /** The item's own choice for `k` (a value, '' for Claude Code's default), or null: the board's. */
-const ownChoice = (i, k) => (i?.[`agent_${k}`] ?? null);
+const ownChoice = (i, k) => {
+	const value = i?.[`agent_${k}`] ?? null;
+	if (isCodex() && k === "mode") return null;
+	if (k === "model" && value && !choicesFor(k).some(([x]) => x === value)) return null;
+	return value;
+};
 const itemChoice = (i, k) => ownChoice(i, k) ?? boardChoice(k);
 const hasOwnChoice = (i) => ["model", "effort", "mode"].some((k) => ownChoice(i, k) !== null);
 /** "Opus · high · Auto". */
@@ -308,7 +316,7 @@ function headHtml(item, r, list) {
 	const where = runWhere(r);
 	const pick = list.length > 1 ? `<select class="run-pick" data-run-pick aria-label="Run history">${list.map((x) => `<option value="${x.id}"${x.id === r.id ? " selected" : ""}>#${x.id} · ${esc(runWord(x))} · ${esc(ago(x.started_at))}</option>`).join("")}</select>` : "";
 	return `<div class="run-top"><h3>Agent</h3>${state}${facts ? `<span class="run-muted">${esc(facts)}</span>` : ""}${where ? `<code class="run-where" title="${esc(r.cwd)}">${esc(where)}</code>` : ""}<span class="spacer"></span>${pick}</div>
-		<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
+		<div class="run-sub">${esc([`#${r.id}`, r.provider === "claude" ? "Claude Code" : r.provider === "codex" ? "Codex" : r.provider === "dsh" ? "DeepSeek Harness" : "", r.computer, r.kind === "explain" && "an explanation", r.continues && `continues #${r.continues}`, r.started_from ? `${ago(r.started_at)} from ${r.started_from}` : ago(r.started_at), r.uses].filter(Boolean).join(" · "))}</div>`;
 }
 /* The item's choice line: what its runs start with, in one quiet line that opens three small selects. Changing one
    saves it on the item at once (PUT /api/items/:id/agent): it holds for every run on it from then on. */
@@ -320,20 +328,21 @@ function choiceHtml(item) {
 	const own = hasOwnChoice(item);
 	const now = choiceText((k) => itemChoice(item, k));
 	// Named for what it answers: which agent works this item.
-	const text = `Which agent: ${own ? now || "Claude Code's defaults" : `board defaults${now ? ` (${now})` : ""}`}`;
+	const fallback = isCodex() ? "Codex default" : "Claude Code's default";
+	const text = `${isCodex() ? "Codex" : "Which agent"}: ${own ? now || fallback : `board defaults${now ? ` (${now})` : ""}`}`;
 	const open = runView.item === item.id && runView.choice;
-	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="Choose a model, effort level and permissions for this item">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
+	const line = `<button type="button" class="run-choice-btn" data-run-choice aria-expanded="${open}" title="Choose settings for this item">${esc(text)}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><g stroke-width="1.6"><path d="m5 6.5 3 3 3-3"/></g></svg></button>`;
 	if (!open) return `<div class="run-choice">${line}</div>`;
 	const sel = (k, label, extra) => {
 		const v = ownChoice(item, k);
 		// "" in the select: the board's default (null); "-": Claude Code's own (no flag).
 		const cur = v === null ? "" : v === "" ? "-" : v;
 		const board = chWord(k, boardChoice(k));
-		const opts = [["", `${label} · board default${board ? ` (${board})` : ""}`], ...extra, ...CH_LISTS[k].filter(([x]) => x !== "bypassPermissions" || OWNER || cur === x)];
+		const opts = [["", `${label} · board default${board ? ` (${board})` : ""}`], ...extra, ...choicesFor(k).filter(([x]) => x !== "bypassPermissions" || OWNER || cur === x)];
 		return `<select data-run-ch="${k}" aria-label="${label}">${opts.map(([x, t]) => `<option value="${esc(x)}"${x === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
 	};
 	const hint = (itemChoice(item, "mode") === "bypassPermissions" ? "The agent can take any action without permission checks. " : "") + "Applies to future runs on this item.";
-	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", "Claude Code's default"]])}${sel("effort", "Effort", [["-", "Claude Code's default"]])}${sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
+	return `<div class="run-choice open">${line}<span class="run-choice-sels">${sel("model", "Model", [["-", fallback]])}${sel("effort", "Effort", [["-", fallback]])}${isCodex() ? "" : sel("mode", "Mode", [])}</span><small class="run-muted">${esc(hint)}</small></div>`;
 }
 function actsHtml(item, r) {
 	if (stoppingRun(r)) return '<div class="run-acts" role="status">Waiting for the computer to confirm the stop. Reconnect it to finish.</div>';
@@ -344,7 +353,7 @@ function actsHtml(item, r) {
 	const live = r && !r.ended_at;
 	if (live) b.push(`<button type="button" class="ghost sm danger" data-run-stop="${r.id}">Stop</button>`);
 	// While it runs, with its session known: stop it here and carry on in Claude Desktop.
-	if (live && RUN_UUID.test(r.session || "")) b.push(`<button type="button" class="ghost sm" data-run-move="${r.id}" title="Stop this run and continue the same session in Claude Desktop on this computer">Move to Claude Desktop</button>`);
+	if (live && r.provider !== "codex" && RUN_UUID.test(r.session || "")) b.push(`<button type="button" class="ghost sm" data-run-move="${r.id}" title="Stop this run and continue the same session in Claude Desktop on this computer">Move to Claude Desktop</button>`);
 	const newest = r && runsOf(item)[0]?.id === r.id;
 	// Moved to Claude Desktop: it goes on there, so opening it there comes first.
 	const desk = r?.desktop ? `<a class="${r.moved && newest ? "primary" : "ghost"} sm btn" href="${esc(r.desktop)}" title="Open this session in Claude Desktop and add it to the sidebar">Open in Claude Desktop</a>` : "";
@@ -356,7 +365,7 @@ function actsHtml(item, r) {
 		b.push(`<button type="button" class="ghost sm" data-run-tell title="${runTells(r) ? "Send a message now. If the agent is busy, it will get your message when this run ends." : "Send a message when this run ends"}">Tell the agent…</button>`);
 	if (desk && !r.moved) b.push(desk);
 	if (r?.session && RUN_UUID.test(r.session))
-		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}claude --resume ${r.session}`)}" title="Resume in a terminal">Copy resume command</button>`);
+		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`${r.cwd ? `cd ${shq(r.cwd)} && ` : ""}${r.provider === "codex" ? "codex resume" : "claude --resume"} ${r.session}`)}" title="Resume in a terminal">Copy resume command</button>`);
 	else if (r?.session && RUN_DSH.test(r.session))
 		b.push(`<button type="button" class="ghost sm" data-run-copy="${esc(`wb continue ${r.id} "…"`)}" title="Resume in a terminal on this computer">Copy continue command</button>`);
 	const run = runBtn(item, r);
@@ -405,7 +414,7 @@ function runPanel(item) {
 		if (!runs.info?.on || !canExplain(item)) return memberLine(item) ? `<div class="run-box">${memberLine(item)}</div>` : "";
 		const why = restartWhy(item), kind = restartKind(item);
 		const explains = "Choose “Explain this” for a summary of the item and what you need to do. The agent won’t change the project.";
-		const agent = runs.info?.kind === "dsh" ? "DeepSeek Harness" : "Claude Code";
+		const agent = isCodex() ? "Codex" : runs.info?.kind === "dsh" ? "DeepSeek Harness" : "Claude Code";
 		const hint = kind === "take" ? `“Run with an agent” assigns this item to ${agent} and starts a session in ${runFolder(item)}. ${explains}`
 			: kind ? `Run starts ${agent} in ${runFolder(item)}. If the agent needs your input, it will pause and add a request to your Inbox. ${explains}`
 			: explains;
@@ -651,16 +660,20 @@ function agentDefaults(off, approval) {
 	const cmd = runs.info?.starts?.command ?? {};
 	const opts = (k, none) => {
 		const said = cmd[k];
-		const known = CH_LISTS[k].some(([x]) => x === said);
+		const known = choicesFor(k).some(([x]) => x === said);
 		// The command's own value stands for '' (as the command says), so it isn't offered twice.
-		return [[ "", said ? `${chWord(k, said)} (as the command says)` : none ], ...CH_LISTS[k].filter(([x]) => !(known && x === said))];
+		return [[ "", said ? `${chWord(k, said)} (as the command says)` : none ], ...choicesFor(k).filter(([x]) => !(known && x === said))];
 	};
 	const splits = runs.info?.starts?.splits !== false;
 	const cant = splits ? "" : " <b>Your launch command runs multiple commands. Set these options directly in the launch command.</b>";
+	const modelKey = isCodex() ? "agents.codex-model" : "agents.model";
+	const effortKey = isCodex() ? "agents.codex-effort" : "agents.effort";
+	const fallback = isCodex() ? "Codex default" : "Claude Code's default";
 	const model = optionList([
-		optRow({ label: "Model", hint: "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: "agents.model" }, control: ctlSelect({ setting: "agents.model" }, opts("model", "Claude Code's default"), { label: "Model agents start with" }), off }),
-		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: "agents.effort" }, control: ctlSelect({ setting: "agents.effort" }, opts("effort", "Claude Code's default"), { label: "Effort agents start with" }), off }),
+		optRow({ label: "Model", hint: isCodex() ? "Use Sol for everyday coding, Astra for complex work and Luna for simple tasks. You can override the model per item." : "Choose a default Claude Code model. You can override it in the agent panel for each item.", bind: { setting: modelKey }, control: ctlSelect({ setting: modelKey }, opts("model", fallback), { label: "Model agents start with" }), off }),
+		optRow({ label: "Effort", hint: "Higher effort takes more time and uses more of your plan.", bind: { setting: effortKey }, control: ctlSelect({ setting: effortKey }, opts("effort", fallback), { label: "Effort agents start with" }), off }),
 	]);
+	if (isCodex()) return { model, permissions: optionList(['<div class="so-wide">Codex can write in its workspace. Explanations are read-only. Actions requiring approval are denied.</div>']) };
 	const permissions = optionList([
 		approval,
 		optRow({
@@ -682,16 +695,16 @@ function runsSettings() {
 	const spent = info.cap ? `$${info.spent.toFixed(2)} of $${info.cap} so far today` : info.spent ? `$${info.spent.toFixed(2)} so far today` : "";
 	const off = !setting("agents.on");
 	const dsh = info.kind === "dsh";
-	const intro = dsh
+	const intro = isCodex() ? "Codex uses your local CLI sign-in and plan. Messages arrive after the current run ends." : dsh
 		? "DeepSeek Harness runs unattended in the project folder using your saved account, model and limits. It reports no cost, so the daily spending cap only covers Claude Code. DSH cannot ask for permissions on the board and receives messages after its run ends."
 		: "Claude Code runs unattended in the project folder using your account, plan limits or API credits.";
-	const cmdKey = dsh ? "agents.dsh-command" : "agents.command";
+	const cmdKey = isCodex() ? "agents.codex-command" : dsh ? "agents.dsh-command" : "agents.command";
 	const cmdValue = setting(cmdKey);
 	const cmdChanged = JSON.stringify(cmdValue) !== JSON.stringify(state.settingDefs[cmdKey]?.default);
 	const cmdHint = `Workbench runs this command in Bash from the project folder. It uses your shell’s PATH and provides
 		<code>$WB_PROMPT</code>, <code>$WB_ITEM</code>, <code>$WB_TITLE</code>, <code>$WB_PROJECT</code> and <code>$WB_SESSION</code>.
-		${dsh ? "Continue uses the session ID returned by DeepSeek Harness." : "Use the session ID with <code>claude --resume</code> to continue in a terminal."}`;
-	const cmdUnattended = dsh
+		${isCodex() ? "Continue resumes the original Codex thread." : dsh ? "Continue uses the session ID returned by DeepSeek Harness." : "Use the session ID with <code>claude --resume</code> to continue in a terminal."}`;
+	const cmdUnattended = isCodex() ? "<code>wb codex -w</code> starts Codex in a separate Git worktree. Outside Git it uses the project folder. Sign in with <code>codex login</code> first." : dsh
 		? `<code>wb dsh</code> runs DeepSeek Harness in a sandbox with access to the project folder and Workbench tools. It cannot answer approval prompts.
 			With <code>-w</code>, it works on a separate branch. It can write to the Git directory to commit changes and to the main checkout during merges.
 			<code>--permission-mode danger-full-access</code> removes the sandbox. <code>--approval-policy never</code> rejects actions that require approval.`
@@ -702,7 +715,7 @@ function runsSettings() {
 	const cmdTextarea = `<textarea data-setting="${cmdKey}" data-type="string" rows="3" spellcheck="false" aria-label="The command that starts an agent">${esc(cmdValue)}</textarea>`;
 	const approval = optRow({ label: "Ask for permission on the board", hint: `Starting with the next run, review blocked actions in the Inbox or agent panel. Allow once, allow for the run or deny. After ${PERM_MIN} minutes without a reply, the board denies this and all later requests for that run.${dsh ? " This option only applies to Claude Code." : ""}`, bind: { setting: "agents.ask" }, control: ctlToggle({ setting: "agents.ask" }, { label: "Ask for permission on the board" }), off });
 	const start = optionList([
-		optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
+		optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["codex", "Codex"], ["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
 		optRow({ label: "Let the board start agents", hint: "Enables Run, Answer &amp; send and automatic starts.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
 		optRow({ label: "Control agents from paired phones", hint: "Allow paired phones to start, stop and message agents. You can always answer from a phone.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
 		optRow({ label: "When an agent can resume", hint: "Get a notification and start the agent yourself, or let the board start it within the run limits you set.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Notify me"], ["send", "Resume automatically"]], { label: "When an agent can resume" }), off }),
@@ -710,7 +723,7 @@ function runsSettings() {
 	const limits = optionList([
 		optRow({ label: "Maximum simultaneous runs", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),
 		optRow({ label: "Daily run limit", hint: `${info.today} started today. The limit resets at <a href="#settings/you">${String(setting("day.start")).padStart(2, "0")}:00</a>.`, bind: { setting: "agents.per-day" }, control: ctlNumber({ setting: "agents.per-day" }, { min: 1, max: 200, unit: "agents", label: "Agents started per day, at most" }), off }),
-		optRow({ label: "Daily usage limit", hint: `Pause new runs when today’s <a href="/usage">usage</a> reaches this amount. Active runs can finish. On a subscription, API prices estimate usage without adding a charge. Use 0 for no limit.${dsh ? " DeepSeek Harness runs do not count toward this limit." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
+		optRow({ label: "Daily usage limit", hint: `Pause new runs when today’s <a href="/usage">usage</a> reaches this amount. Active runs can finish. On a subscription, API prices estimate usage without adding a charge. Use 0 for no limit.${isCodex() ? " Codex runs do not count toward this limit." : dsh ? " DeepSeek Harness runs do not count toward this limit." : ""}${spent ? ` <b>${esc(spent)}</b> at API prices.` : ""}`, bind: { setting: "agents.day-dollars" }, control: ctlNumber({ setting: "agents.day-dollars" }, { min: 0, max: 10000, unit: "dollars", label: "No new agent once today's runs come to this many dollars at API prices (0 for no cap)" }), off }),
 	]);
 	const autopilot = optionList(autopilotRows(off));
 	const command = optionList([`<div class="agents-tab"><div class="so-wide run-cmd">
@@ -734,7 +747,7 @@ $("#settings-view").addEventListener("click", async (e) => {
 	}
 });
 onSettingsChange((key) => {
-	if (key === "agents.kind" || key === "agents.command" || key === "agents.dsh-command") runs.test = null;
+	if (key === "agents.kind" || key === "agents.command" || key === "agents.codex-command" || key === "agents.dsh-command") runs.test = null;
 	if (!key || key.startsWith("agents.")) runsLoad();
 });
 /* ---------- end: Answer & send ---------- */

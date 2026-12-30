@@ -62,7 +62,7 @@ static gboolean without_worktree(GPtrArray *w, gboolean resume) {
     guint pos = program(w);
     if (pos == w->len) return FALSE;
     g_autofree char *exe = g_path_get_basename(word(w,pos));
-    pos += !strcmp(exe,"wb") && !strcmp(word(w,pos+1),"dsh") ? 2 : 1;
+    pos += !strcmp(exe,"wb") && (!strcmp(word(w,pos+1),"dsh") || !strcmp(word(w,pos+1),"codex")) ? 2 : 1;
     for (guint i = 0; i < w->len; i++) {
         if (strcmp(word(w,i),"-p") && strcmp(word(w,i),"--print")) continue;
         if (!i) return FALSE;
@@ -85,7 +85,7 @@ static char *derive_command(Json *spec, int variant, gboolean local) {
     if (choices && !json_object_is_type(choices,json_type_object)) return NULL;
     const char *keys[] = {"model","effort","mode"};
     const char *flags[] = {"--model","--effort","--permission-mode"};
-    const char *options[] = {"^(|fable|opus|sonnet|haiku)\\z","^(|low|medium|high|xhigh|max)\\z",
+    const char *options[] = {"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
                              "^(auto|acceptEdits|plan|dontAsk)\\z"};
     g_autoptr(GPtrArray) extra = g_ptr_array_new_with_free_func(g_free);
     for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
@@ -113,6 +113,8 @@ static char *derive_command(Json *spec, int variant, gboolean local) {
     }
     guint pos = program(words);
     if (pos >= words->len) return NULL;
+    g_autofree char *exe = g_path_get_basename(word(words,pos));
+    if (!strcmp(exe,"wb") && !strcmp(word(words,pos+1),"codex")) pos++;
     for (guint n = 0; n < extra->len; n++) g_ptr_array_insert(words,++pos,g_strdup(word(extra,n)));
     Json *live = field(spec,"live");
     pos = 0;
@@ -207,7 +209,7 @@ static void policy_init(void) {
         g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256,cmd,-1);
         add(allowed,str(hash));
     }
-    const char *keys[] = {"agents.command","agents.dsh-command","agents.continue-command","agents.dsh-continue-command"};
+    const char *keys[] = {"agents.command","agents.codex-command","agents.dsh-command","agents.continue-command","agents.dsh-continue-command"};
     for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
         const char *cmd = text(settings,keys[i]);
         if (!*cmd) continue;

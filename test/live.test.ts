@@ -73,7 +73,7 @@ addProject(db, { slug: "repo", name: "Repo", path: folder });
 const here: From = { where: "local", label: "this computer" };
 const task = (title: string) => addItem(db, { title, project: "repo", owner: "agent" });
 const set = (patch: Record<string, unknown>) => updateSettings(db, patch);
-set({ "agents.on": true, "agents.per-day": 100, "agents.at-once": 5 });
+set({ "agents.kind": "claude", "agents.on": true, "agents.per-day": 100, "agents.at-once": 5 });
 // Its stdin closes as soon as its turn ends (the board waits 15 s; one test sets its own).
 INPUT_IDLE.ms = 0;
 

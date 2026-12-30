@@ -89,7 +89,7 @@ static Json *normalize(const char *key,Json *value,Json *defs,Json *choices) {
     g_autoptr(GRegex) spaces=g_regex_new("\\s+",0,0,NULL);
     g_autofree char *s=g_regex_replace_literal(spaces,text(value),-1,0," ",0,NULL);
     g_strstrip(s);
-    if (!*s && (EQ(key,"name") || EQ(key,"agents.command") || EQ(key,"agents.dsh-command"))) return NULL;
+    if (!*s && (EQ(key,"name") || EQ(key,"agents.command") || EQ(key,"agents.codex-command") || EQ(key,"agents.dsh-command"))) return NULL;
     if (g_utf8_strlen(s,-1)>(EQ(key,"org")?60:g_str_has_suffix(key,"command")?2000:40)) return NULL;
     if (*s && EQ(key,"updates.skip")) {
         if (!g_regex_match_simple("^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9a-zA-Z.-]+)?$",s,0,0)) return NULL;

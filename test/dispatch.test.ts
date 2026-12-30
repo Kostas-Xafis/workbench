@@ -141,7 +141,7 @@ describe("dispatch", () => {
 	});
 
 	test("a run: in the project's folder, its output read, session and cost from the stream", async () => {
-		set({ "agents.on": true, "agents.command": cmd(`FAKE_OUT=${join(dir, "prompt.txt")}`), "agents.per-day": 50 });
+		set({ "agents.kind": "claude", "agents.on": true, "agents.command": cmd(`FAKE_OUT=${join(dir, "prompt.txt")}`), "agents.per-day": 50 });
 		const t = task("Make the thing");
 		const run = await startRun(db, t, here);
 		expect(run.status).toBe("running");
@@ -722,6 +722,7 @@ describe("continuing a session", () => {
 		expect(resumeCommand('claude -p "$WB_PROMPT" --resume "$WB_RESUME"')).toBe('claude -p "$WB_PROMPT" --resume "$WB_RESUME"');
 		expect(resumeCommand('my-agent --max-budget-usd 5 --print "$WB_PROMPT"')).toBe('my-agent --max-budget-usd 5 --resume "$WB_RESUME" --print "$WB_PROMPT"');
 		const d = freshDb();
+		updateSettings(d, { "agents.kind": "claude" });
 		expect(continueCommand(d)).toBe(resumeCommand(AGENT_COMMAND));
 		updateSettings(d, { "agents.command": 'claude -p "$WB_PROMPT" --session-id "$WB_SESSION" --max-budget-usd 5' });
 		expect(continueCommand(d)).toBe('claude --resume "$WB_RESUME" -p "$WB_PROMPT" --max-budget-usd 5');

@@ -199,6 +199,8 @@ const SETUP: Defs = {
  * -w: in a git worktree of its own, on a new branch, so your own checkout isn't touched. */
 export const AGENT_COMMAND =
 	'claude -p "$WB_PROMPT" --output-format stream-json --verbose --permission-mode auto --allowedTools mcp__wb -w --session-id "$WB_SESSION" --name "$WB_TITLE"';
+export const CODEX_MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] as const;
+export const CODEX_COMMAND = "wb codex -w";
 /** The command a DeepSeek Harness (dsh) agent starts with, when Settings → Agents picks it. `wb dsh` is the
  * workbench's runner for it (dsh.ts): it runs `dsh --profile headless --json`, signs in with the DeepSeek account
  * saved in DSH, adds the board's MCP server, and turns DSH's events into what the board shows. -w: a git worktree of
@@ -217,12 +219,15 @@ const FORMER_AGENT_COMMANDS = [
 export const AGENT_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const AGENT_MODES = ["auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
-export const AGENT_KINDS = ["claude", "dsh"] as const;
+export const AGENT_KINDS = ["claude", "codex", "dsh"] as const;
 const AGENTS: Defs = {
 	"agents.on": { about: "The board may start agents", default: false, check: bool },
-	// Which agent the board starts: Claude Code, or DeepSeek Harness through its own command.
-	"agents.kind": { about: "The agent the board starts: Claude Code or DeepSeek Harness", default: "claude", check: oneOf(...AGENT_KINDS) },
-	"agents.command": { about: "The command that starts an agent", default: AGENT_COMMAND, check: text(2000, { empty: false }) },
+	// Each agent keeps its own launch command and defaults.
+	"agents.kind": { about: "The agent the board starts: Claude Code, Codex or DeepSeek Harness", default: "codex", check: oneOf(...AGENT_KINDS) },
+	"agents.command": { about: "The command that starts Claude Code", default: AGENT_COMMAND, check: text(2000, { empty: false }) },
+	"agents.codex-command": { about: "The command that starts Codex", default: CODEX_COMMAND, check: text(2000, { empty: false }) },
+	"agents.codex-model": { about: "Codex model (empty uses the command default)", default: CODEX_MODELS[0], check: oneOf("", ...CODEX_MODELS) },
+	"agents.codex-effort": { about: "Codex reasoning effort", default: "", check: oneOf("", ...AGENT_EFFORTS) },
 	"agents.dsh-command": { about: "The command that starts a DeepSeek Harness agent", default: DSH_COMMAND, check: text(2000, { empty: false }) },
 	// '' = made from the command above (dispatch.ts resumeCommand): --resume "$WB_RESUME" for --session-id, no -w.
 	"agents.continue-command": { about: "The command that continues an agent's session ('' = made from the command)", default: "", check: text(2000) },

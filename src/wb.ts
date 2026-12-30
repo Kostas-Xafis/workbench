@@ -17,6 +17,11 @@ import { toBoard, useLocalFolders } from "./folders";
 import { imageBytes } from "./images";
 import { exportFileLines, exportKind, exportLines, importExport, importSummary, localTarget, toStdout } from "./export";
 
+if (Bun.argv[2] === "codex") {
+	const { codexCommand } = await import("./codex");
+	process.exit(await codexCommand(Bun.argv.slice(3)));
+}
+
 // The board's DeepSeek Harness runner: its own arguments, and never a board command (it also runs while this
 // computer syncs with the cloud board).
 if (Bun.argv[2] === "dsh") {

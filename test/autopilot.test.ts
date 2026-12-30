@@ -46,7 +46,7 @@ function reset() {
 	db.run("DELETE FROM items");
 	db.run("DELETE FROM trackers");
 	db.run("UPDATE projects SET autopilot = 0");
-	set({ "agents.on": true, "agents.command": 'fake -p "$WB_PROMPT"', "agents.at-once": 5, "agents.per-day": 50, "agents.day-dollars": 0, "agents.autopilot-hours": null, "agents.autopilot-zone": null, "agents.autopilot-trackers": null });
+	set({ "agents.kind": "claude", "agents.on": true, "agents.command": 'fake -p "$WB_PROMPT"', "agents.at-once": 5, "agents.per-day": 50, "agents.day-dollars": 0, "agents.autopilot-hours": null, "agents.autopilot-zone": null, "agents.autopilot-trackers": null });
 	launched.length = 0;
 	costs.of = async () => new Map();
 }

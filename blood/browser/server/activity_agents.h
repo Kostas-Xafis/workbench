@@ -97,7 +97,7 @@ void activity_choices(void) {
     g_autoptr(Json) i=item(ref);
     if (!i) BAD("No such item.");
     const char *keys[]={"model","effort","mode"};
-    const char *patterns[]={"^(|fable|opus|sonnet|haiku)\\z","^(|low|medium|high|xhigh|max)\\z",
+    const char *patterns[]={"^(|fable|opus|sonnet|haiku|gpt-6[.]3-astra|gpt-6[.]2-sol|gpt-6-luna)\\z","^(|low|medium|high|xhigh|max)\\z",
         "^(auto|acceptEdits|plan|dontAsk|bypassPermissions)\\z"};
     for (size_t j=0;j<G_N_ELEMENTS(keys);j++) {
         const char *key=keys[j];

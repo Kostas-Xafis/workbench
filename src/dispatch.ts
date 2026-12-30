@@ -27,7 +27,7 @@ import { branchMates } from "./landing";
 import { blockersOf } from "./links";
 import { resolveAsk } from "./asks";
 import { staleOf } from "./stale";
-import { AGENT_COMMAND, AGENT_EFFORTS, AGENT_MODELS, AGENT_MODES, dayStartHour, getSetting, yourName } from "./settings";
+import { AGENT_COMMAND, CODEX_MODELS, AGENT_EFFORTS, AGENT_MODELS, AGENT_MODES, dayStartHour, getSetting, yourName } from "./settings";
 import { runShell, shellPath } from "./trackers";
 import { sessionsCost } from "./usage";
 import { deliverQueued, pendingPermissions } from "./live";
@@ -49,7 +49,7 @@ export type Run = {
 	status: RunStatus;
 	exit_code: number | null;
 	/** Execution identity is fixed for the lifetime of the session. Empty on older boards. */
-	provider: "claude" | "dsh" | "";
+	provider: "claude" | "codex" | "dsh" | "";
 	computer: string;
 	/** The process exited successfully but left work without a result or a blocker. */
 	incomplete: number;
@@ -169,7 +169,7 @@ export function createRunTables(db: Db) {
 const COLS = "r.*, i.ref, i.title";
 const FROM = "runs r JOIN items i ON i.id = r.item_id";
 /** A row as the API gives it: with its Claude Desktop link once it has ended. */
-const withLink = (r: Run): Run => ({ ...r, desktop: r.ended_at ? desktopLink(r.session) : "", uses: choiceLabel(parseChoices(r.choices)) });
+const withLink = (r: Run): Run => ({ ...r, desktop: r.ended_at && r.provider !== "codex" ? desktopLink(r.session) : "", uses: choiceLabel(parseChoices(r.choices)) });
 export const getRun = (db: Db, id: number) => {
 	const r = db.query(`SELECT ${COLS} FROM ${FROM} WHERE r.id = ?`).get(id) as Run | null;
 	return r ? withLink(r) : undefined;
@@ -234,14 +234,14 @@ export type Limits = {
 	perDay: number;
 	cap: number;
 	unblocked: "tell" | "send";
-	/** Which agent the board starts: Claude Code, or DeepSeek Harness (dsh.ts). */
-	kind: "claude" | "dsh";
+	/** The provider used for fresh runs. Continue uses the original provider. */
+	kind: "claude" | "codex" | "dsh";
 	command: string;
 	/** The command that continues a session: Settings' own, or the one made from `command` (resumeCommand). */
 	continueCommand: string;
 };
-export const limits = (db: Db, kind = getSetting<"claude" | "dsh">(db, "agents.kind")): Limits => {
-	const command = getSetting<string>(db, kind === "dsh" ? "agents.dsh-command" : "agents.command");
+export const limits = (db: Db, kind = getSetting<"claude" | "codex" | "dsh">(db, "agents.kind")): Limits => {
+	const command = getSetting<string>(db, kind === "codex" ? "agents.codex-command" : kind === "dsh" ? "agents.dsh-command" : "agents.command");
 	return {
 		on: getSetting<boolean>(db, "agents.on"),
 		phone: getSetting<boolean>(db, "agents.phone"),
@@ -252,7 +252,7 @@ export const limits = (db: Db, kind = getSetting<"claude" | "dsh">(db, "agents.k
 		kind,
 		command,
 		continueCommand:
-			getSetting<string>(db, kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command") || resumeCommand(command),
+			kind === "codex" ? resumeCommand(command) : getSetting<string>(db, kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command") || resumeCommand(command),
 	};
 };
 
@@ -297,7 +297,7 @@ export function resumeCommand(command: string): string {
 		// the board's `wb dsh`, takes the flags after that name: `wb dsh --resume "$WB_RESUME"`, not `wb --resume … dsh`.
 		const program = out.findIndex((w) => !(w.plain && /^\w+=/.test(w.raw)));
 		let at = print >= 0 ? print : program + 1;
-		if (print < 0 && program >= 0 && (out[program].text.split("/").pop() === "wb") && out[program + 1]?.plain && out[program + 1].text === "dsh") at = program + 2;
+		if (print < 0 && program >= 0 && (out[program].text.split("/").pop() === "wb") && out[program + 1]?.plain && ["dsh", "codex"].includes(out[program + 1].text)) at = program + 2;
 		if (at <= 0) return "";
 		out.splice(at, 0, ...resume);
 	}
@@ -390,7 +390,7 @@ export type Choices = { model?: string; effort?: string; mode?: string };
 const CHOICE_FLAGS = { model: "--model", effort: "--effort", mode: "--permission-mode" } as const;
 type ChoiceKey = keyof typeof CHOICE_FLAGS;
 const CHOICE_KEYS = Object.keys(CHOICE_FLAGS) as ChoiceKey[];
-const CHOICE_VALUES: Record<ChoiceKey, readonly string[]> = { model: ["", ...AGENT_MODELS], effort: ["", ...AGENT_EFFORTS], mode: AGENT_MODES };
+const CHOICE_VALUES: Record<ChoiceKey, readonly string[]> = { model: ["", ...AGENT_MODELS, ...CODEX_MODELS], effort: ["", ...AGENT_EFFORTS], mode: AGENT_MODES };
 /** The modes the computer helper runs a command in without a new OK, when its command is otherwise one it allowed
  * (madeFrom). Bypass permissions lets the agent do anything at all: that command text needs its own yes there. */
 export const SAFE_MODES = ["auto", "acceptEdits", "plan", "dontAsk"];
@@ -405,7 +405,7 @@ export function checkChoices(c: unknown): Choices {
 		const v = o[k];
 		if (v === undefined || v === null) continue;
 		if (typeof v !== "string" || !CHOICE_VALUES[k].includes(v))
-			throw new Error(`${k === "mode" ? "the mode" : `the ${k}`} is one of ${CHOICE_VALUES[k].filter(Boolean).join(", ")}${k === "mode" ? "" : ", or '' for Claude Code's default"}`);
+			throw new Error(`${k === "mode" ? "the mode" : `the ${k}`} is one of ${CHOICE_VALUES[k].filter(Boolean).join(", ")}${k === "mode" ? "" : ", or '' for the agent's default"}`);
 		out[k] = v;
 	}
 	return out;
@@ -455,7 +455,8 @@ export function withChoices(command: string, choices: Choices = {}): string | un
 		// After the program (and any VAR=value before it).
 		const at = out.findIndex((w) => !(w.plain && /^\w+=/.test(w.raw))) + 1;
 		if (at <= 0) return undefined;
-		out.splice(at, 0, ...adds);
+		const wrapper = out[at - 1].text.split("/").pop() === "wb" && out[at]?.text === "codex";
+		out.splice(wrapper ? at + 1 : at, 0, ...adds);
 	}
 	return out.map((w) => w.raw).join(" ");
 }
@@ -484,7 +485,7 @@ const parseChoices = (s: string): Choices => {
 	}
 };
 
-const MODEL_WORD: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+const MODEL_WORD: Record<string, string> = { "gpt-6.3-astra": "GPT-6.3-Astra", "gpt-6.2-sol": "GPT-6.2-Sol", "gpt-6-luna": "GPT-6-Luna", fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const EFFORT_WORD: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
 export const MODE_WORD: Record<string, string> = { auto: "Auto", acceptEdits: "Accept edits", plan: "Plan only", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", default: "Manual", manual: "Manual" };
 /** "Opus · high · Auto": what's set of a run's choices, in words ('' when none is). */
@@ -500,7 +501,13 @@ export function runChoices(db: Db, i: Pick<Item, "agent_model" | "agent_effort" 
 	const own = { model: i.agent_model, effort: i.agent_effort, mode: i.agent_mode };
 	const out: Choices = {};
 	for (const k of CHOICE_KEYS) {
-		const board = getSetting<string>(db, `agents.${k}`);
+		if (kind === "codex" && k === "mode") continue;
+		const board = getSetting<string>(db, `agents.${kind === "codex" ? "codex-" : ""}${k}`);
+		if (k === "model") {
+			const models: readonly string[] = kind === "codex" ? CODEX_MODELS : AGENT_MODELS;
+			if (once.model && !models.includes(once.model)) throw new Error("Choose a model for " + kind);
+			if (own.model && !models.includes(own.model)) own.model = null;
+		}
 		const v = once[k] !== undefined ? once[k] : own[k] != null ? own[k]! : board || undefined;
 		if (v !== undefined && CHOICE_VALUES[k].includes(v)) out[k] = v;
 	}
@@ -626,7 +633,7 @@ export function runLine(r: Run): string {
 		r.refused && `refused ${r.refused}`,
 		r.session &&
 			(UUID.test(r.session)
-				? `claude --resume ${r.session}${r.cwd ? ` in ${r.cwd}` : ""}`
+				? `${r.provider === "codex" ? "codex resume" : "claude --resume"} ${r.session}${r.cwd ? ` in ${r.cwd}` : ""}`
 				: DSH_SESSION.test(r.session) ? `wb continue ${r.id} "…"` : ""),
 	]
 		.filter(Boolean)
@@ -887,6 +894,8 @@ function canScope() {
 // socket and token (to talk to that session's app), and its own way of running (simple mode, no cron, effort).
 // Settings of your own (CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_BEDROCK, …) stay.
 const NESTED = [
+	"CODEX_THREAD_ID",
+	"CODEX_SESSION_ID",
 	"CLAUDECODE",
 	"CLAUDE_CODE_ENTRYPOINT",
 	"CLAUDE_CODE_SSE_PORT",
@@ -1256,7 +1265,7 @@ export async function continueRun(db: Db, runId: number, message: string, from: 
 	if (!l.continueCommand) throw new Error("set the continue command in Settings → Agents");
 	const choices = runChoices(db, i, {}, l.kind);
 	const command = commandWith(l.continueCommand, choices);
-	const derived = !getSetting<string>(db, l.kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command");
+	const derived = l.kind === "codex" || !getSetting<string>(db, l.kind === "dsh" ? "agents.dsh-continue-command" : "agents.continue-command");
 	const id = await launchNew(db, i, from, {
 		session: r.session,
 		provider: l.kind,
@@ -2038,6 +2047,7 @@ export async function stopRun(db: Db, id: number, by = "kostas"): Promise<Run> {
 export function moveRefusal(r: Run | undefined): string | undefined {
 	if (!r) return "no such run";
 	if (r.ended_at) return `run #${r.id} has ended: open it in Claude Desktop with its link`;
+	if (r.provider === "codex") return "Codex sessions cannot move to Claude Desktop.";
 	if (!UUID.test(r.session)) return `run #${r.id} has no Claude Code session yet: wait a moment, or stop it`;
 }
 /** Marks a run that's going as moved to Claude Desktop (and stopping): how it ends is then "moved", not "stopped".
@@ -2109,7 +2119,7 @@ export function openInDesktop(db: Db, id: number): Run {
 	if (!r) throw new Error(`no run #${id}`);
 	if (!desktop.here) throw new Error("the cloud board can't open Claude Desktop: use claude --resume on the computer it ran on");
 	if (!r.ended_at) throw new Error(`run #${id} is still going: open it in Claude Desktop once it ends`);
-	const link = desktopLink(r.session);
+	const link = r.provider === "codex" ? "" : desktopLink(r.session);
 	if (!link) throw new Error(`run #${id} has no Claude Code session to open`);
 	desktop.open(link);
 	return r;
@@ -2183,7 +2193,7 @@ export async function runsInfo(db: Db, from: From | null, projects?: Set<string>
 		// What runs start with: Settings → Agents' own ('' = as the command says), what the command says, and whether
 		// the board can put a choice in it (the reader's choice line).
 		starts: {
-			board: Object.fromEntries(CHOICE_KEYS.map((k) => [k, getSetting<string>(db, `agents.${k}`)])) as Record<ChoiceKey, string>,
+			board: Object.fromEntries(CHOICE_KEYS.map((k) => [k, l.kind === "codex" ? (k === "mode" ? "" : getSetting<string>(db, `agents.codex-${k}`)) : getSetting<string>(db, `agents.${k}`)])) as Record<ChoiceKey, string>,
 			command: commandChoices(l.command),
 			splits: !!shellWords(l.command)?.length,
 		},
@@ -2206,9 +2216,9 @@ export async function testCommand(command: string) {
 	// Its version and help are its own, not `wb`'s or the dsh launcher's alone.
 	const after = words.slice(at + 1);
 	const base = bin.split("/").pop() ?? bin;
-	const test = base === "wb" && after[0] === "dsh" ? `${q(bin)} dsh` : q(bin);
+	const test = base === "wb" && ["dsh", "codex"].includes(after[0]) ? `${q(bin)} ${after[0]}` : q(bin);
 	const helps: string[] = [];
-	if (base === "wb" && after[0] === "dsh") helps.push(`${q(bin)} dsh`);
+	if (test !== q(bin)) helps.push(test);
 	else if (base === "dsh") {
 		helps.push(q(bin));
 		const p = after.findIndex((w) => w === "--profile");

@@ -62,7 +62,7 @@ static void activity_control(int action) {
     const char *session=field(r,"session");
     if (action==9) {
         if (!board_only()) return activity_refuse(403);
-        if (!ended || !g_uuid_string_is_valid(session)) BAD("An ended Claude Code session is required.");
+        if (!ended || EQ(field(r,"provider"),"codex") || !g_uuid_string_is_valid(session)) BAD("An ended Claude Code session is required.");
         g_autofree char *link=g_strconcat("claude://resume?session=",session,NULL);
         char *argv[]={"xdg-open",link,NULL};
         if (!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_STDOUT_TO_DEV_NULL|
@@ -71,7 +71,7 @@ static void activity_control(int action) {
     }
     if (!ended && !local_tag(r)) return activity_refuse(403);
     if (action==4 || action==8) {
-        if (action==8 && (ended || !g_uuid_string_is_valid(session))) BAD("Move needs a running Claude Code session.");
+        if (action==8 && (ended || EQ(field(r,"provider"),"codex") || !g_uuid_string_is_valid(session))) BAD("Move needs a running Claude Code session.");
         if (!ended) {
             if (run_sql("UPDATE runs SET status='stopped',moved=? WHERE id=? AND ended_at IS NULL",action==8?"1":"0",id)!=1)
                 FAIL("Could not record stop.");
