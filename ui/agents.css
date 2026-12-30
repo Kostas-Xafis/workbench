@@ -7,8 +7,11 @@
 .ag-counts { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
 .ag-filters { margin-left: auto; }
 
-.ag-limits { font-size: var(--fs-12); color: var(--faint); margin-top: calc(-1 * var(--sp-2)); }
-.ag-limits p { margin: 0; }
+.ag-limits { font-size: var(--fs-12); color: var(--muted); margin-bottom: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-3); overflow-wrap: anywhere; }
+.ag-limits summary { cursor: pointer; font-weight: 600; }
+.ag-limits summary::after { content: "＋"; float: right; }
+.ag-limits[open] summary::after { content: "−"; }
+.ag-limits p { margin: var(--sp-2) 0 0; }
 
 .ag-lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
 .ag-lane { display: flex; flex-direction: column; min-width: 0; }

@@ -21,7 +21,6 @@ agEl.hidden = true;
 agEl.innerHTML = `<div class="ag-wrap">
 	<header class="ag-head"><span class="ag-counts" aria-live="polite"></span><select class="k-pick ag-filters" aria-label="Project" hidden></select></header>
 	<div class="ag-error" role="status" hidden></div>
-	<div class="ag-limits" hidden></div>
 	<div class="ag-lanes">
 		<section class="ag-lane" data-lane="running" aria-label="Activity"><h2><span class="ag-dot idle" aria-hidden="true"></span>Activity <i></i></h2>
 			<div class="ag-list" role="listbox" aria-label="Running now"></div>
@@ -32,7 +31,9 @@ agEl.innerHTML = `<div class="ag-wrap">
 			<div data-lane="stuck"><div class="ag-list" role="listbox" aria-label="Recovery"></div></div>
 			<div data-lane="blocked" hidden><div class="ag-list" role="listbox" aria-label="Blocked work"></div></div></section>
 		<section class="ag-lane" data-lane="ready" aria-label="Delivery"><h2>Delivery <i></i><span class="ag-h-act"></span></h2>
-			<div class="ag-git" hidden></div><div class="ag-list" role="listbox" aria-label="Waiting to be merged"></div>
+			<div class="ag-git" hidden></div>
+			<details class="ag-limits" hidden><summary></summary><div></div></details>
+			<div class="ag-list" role="listbox" aria-label="Waiting to be merged"></div>
 			<div class="ag-lost" hidden><h3>Delivery unconfirmed <i></i></h3><p class="ag-lost-why">Workbench couldn’t find the branch. Check whether the changes were merged.</p><div class="ag-list" role="listbox" aria-label="Delivery unconfirmed"></div></div></section>
 	</div>
 	<section class="ag-log" aria-label="Finished"><h2><span>Finished</span> <i></i></h2><div class="ag-list" role="listbox" aria-label="Finished"></div></section>
@@ -292,8 +293,14 @@ function agRender() {
 	paint(pick, agFilters());
 	pick.hidden = !pick.options.length;
 	const lim = agEl.querySelector(".ag-limits");
-	lim.hidden = !d.limits.length;
-	paint(lim, d.limits.map((l) => `<p>${esc(l)}</p>`).join(""));
+	const warnings = d.limits.filter((message) => {
+		const project = state.projects.find((p) => message.startsWith(p.slug + ": "));
+		return !project || (ag.project ? project.slug === ag.project : inGroup(project.slug));
+	});
+	lim.hidden = !warnings.length;
+	if (lim.hidden) lim.open = false;
+	lim.querySelector("summary").textContent = `Merge status incomplete · ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`;
+	paint(lim.querySelector("div"), warnings.map((l) => `<p>${esc(l)}</p>`).join(""));
 	// Only the heading signals the change from idle to running.
 	agEl.querySelector('[data-lane="running"] h2 .ag-dot').classList.toggle("idle", !v.running.length);
 	for (const [lane, list] of Object.entries({ running: activity, ready: [...v.ready, ...v.lost], attention })) {
@@ -302,8 +309,8 @@ function agRender() {
 	}
 	agEl.querySelector(".ag-log h2 i").textContent = v.finished.length || "";
 	const checked = agEl.querySelector(".ag-git");
-	checked.hidden = !d.git_checked_at;
-	if (d.git_checked_at) checked.textContent = `${d.git_stale ? "Cached Git status" : "Git checked"} · ${ago(d.git_checked_at)}`;
+	checked.hidden = !d.git_checked_at && !d.git_stale;
+	checked.textContent = d.git_stale ? "Git status is out of date" : d.git_checked_at ? `Git checked · ${ago(d.git_checked_at)}` : "";
 	// Land the clean ones: a merge run each (the limits apply; agAct says how many started).
 	const clean = agClean(v);
 	paint(agEl.querySelector('[data-lane="ready"] .ag-h-act'), clean.length
@@ -329,9 +336,9 @@ function agRender() {
 		el.parentElement.hidden = !v[lane].length;
 		if (v[lane].length) draw(el, v[lane], agUpdateCard, [], lane);
 	}
-	for (const [lane, card, total] of [["running", agRunningCard, activity.length], ["ready", agReadyCard, v.ready.length + v.lost.length], ["stuck", agStuckCard, attention.length]]) {
+	for (const [lane, card, hasContent] of [["running", agRunningCard, activity.length], ["ready", agReadyCard, v.lost.length || warnings.length || d.git_stale], ["stuck", agStuckCard, attention.length]]) {
 		const el = agLane(lane);
-		el.hidden = total > 0 && !v[lane].length;
+		el.hidden = !!hasContent && !v[lane].length;
 		if (!el.hidden) draw(el, v[lane], card, empty[lane], lane);
 	}
 	if (v.lost.length) draw(lostBox.querySelector(".ag-list"), v.lost, agLostCard, ["", ""], "lost");
