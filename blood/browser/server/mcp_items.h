@@ -79,6 +79,10 @@ static gboolean brief(void) {
     }
     TMP *key=g_strconcat("owner.",kind,NULL);
     const char *who=*after("owner")?after("owner"):OPT(key),*body=after("body"),*title=after("title");
+    if(!m.entry && HAS(m.args,"blocks") && EQ(kind,"setup") &&
+        (g_regex_match_simple(RUN_ACCESS_FAILURE,title,G_REGEX_CASELESS,0) || g_regex_match_simple(RUN_ACCESS_FAILURE,body,G_REGEX_CASELESS,0))) {
+        fail("%s",RUN_ACCESS_MESSAGE); return FALSE;
+    }
     gboolean mine=EQ(who,"kostas"),urgent=EQ(after("priority"),"1");
     gboolean changed=!m.entry || !EQ(kind,field(m.entry,"kind")) || !EQ(who,field(m.entry,"owner"));
     if(mine && !m.entry && !g_regex_match_simple("\\S",body,0,0)) {

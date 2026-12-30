@@ -330,6 +330,10 @@ describe("permissions on the board", () => {
 			const next = ask("Edit", { file_path: join(folder, "b.ts") });
 			expect(next).toMatchObject({ answer: "deny", answered_by: "board" });
 			expect(next.message).toContain("Nobody answered the last permission");
+			for (const p of [done, next]) {
+				expect(p.message).toContain("on the original item");
+				expect(p.message).not.toContain("add_item");
+			}
 			expect(() => answerPermission(db, p.id, "allow")).toThrow("Too late");
 		} finally {
 			PERMISSION_WAIT.ms = was;

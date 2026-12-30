@@ -19,6 +19,8 @@ import {
 	noWorktree,
 	save,
 	continueCommand,
+	continuePrompt,
+	landPrompt,
 	continueRun,
 	costs,
 	launchCwd,
@@ -533,7 +535,12 @@ describe("the command", () => {
 		const i = { ref: "abcd", title: "T" };
 		expect(runPrompt(db, i, AGENT_COMMAND)).toContain("git worktree of your own");
 		expect(runPrompt(db, i, cmd())).not.toContain("worktree");
-		expect(runPrompt(db, i, cmd())).toContain("Don't leave it waiting on nothing");
+		const prompt = runPrompt(db, i, cmd());
+		expect(prompt).toContain("add_item with blocks");
+		for (const text of [prompt, continuePrompt(db, i, "Try again"), landPrompt(db, { ...i, branch: "feature", project: "repo" })]) {
+			expect(text).toContain("add_note");
+			expect(text).toContain("do not create a blocker item");
+		}
 	});
 
 	test("a board with the former default saved gets today's; a command of your own stays", () => {

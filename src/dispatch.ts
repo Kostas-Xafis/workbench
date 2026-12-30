@@ -827,6 +827,8 @@ export function okForAgents(db: Db, id: number) {
 	db.query("UPDATE items SET member_touched = '' WHERE id = ?").run(id);
 }
 
+const runAccess = "If the sandbox, local tools, Git or board permissions prevent completion, use add_note on the original item with the error, saved work and next step. If board writes fail, include that in your final report. Leave the work unfinished and do not create a blocker item.";
+
 export function runPrompt(db: Db, i: Pick<Item, "ref" | "title"> & { id?: number }, command = limits(db).command): string {
 	const name = yourName(db);
 	const member = i.id ? memberWrote(db, i.id) : "";
@@ -838,8 +840,10 @@ export function runPrompt(db: Db, i: Pick<Item, "ref" | "title"> & { id?: number
 	return `Work on wb-${i.ref} (${i.title}) from the workbench. ${name} sent it to you from the board; nobody watches this session, so don't ask questions here.
 1. Read it with the wb MCP server's get_item: its body, answer and notes are the brief. Then call start_item. Read the returned handoff brief and pass the attempt on writes.
 2. Do it, by this project's own rules (its CLAUDE.md or AGENTS.md).
-3. Done: finish_item with a note on what changed, verification, any remaining risks, branch, revision and merge_target where known, merged or not: finished work on an unmerged branch is done, and the board shows it as waiting to be merged. Need ${name} for anything (a decision, a check on a device, a review, a setup step, a permission you don't have): file it as its own item and wait on it (add_item with blocks: wb-${i.ref}), so the board brings this item back when it's dealt with. Don't leave it waiting on nothing: nobody would bring it back.${own}
-Without the MCP server, the wb command does the same: wb show, wb start, wb done, wb wait.${whose}`;
+3. Done: finish_item with a note on what changed, verification, any remaining risks, branch, revision and merge_target where known, merged or not: finished work on an unmerged branch is done, and the board shows it as waiting to be merged.
+4. ${runAccess}
+5. If ${name} needs to decide something, check a device, review the result or set up an account, use add_item with blocks: wb-${i.ref}. The board returns this task to the queue when answered.${own}
+Without the MCP server, the wb command does the same: wb show, wb start, wb note, wb done, wb wait.${whose}`;
 }
 /** What an explaining agent is told (Explain this): read the item and what it names, change nothing, and reply
  * with what it is and what it asks of you. The board files the reply on the item (endRun). */
@@ -1186,8 +1190,8 @@ export function landPrompt(db: Db, i: Pick<Item, "ref" | "title" | "branch" | "p
 3. Run the project's checks (its tests, typecheck, build: what its rules name) on the merged result, and fix what the merge broke.
 4. Never force-push, and never rewrite ${main}'s history.
 5. Landed: add_note to wb-${i.ref} saying what landed where (the merge commit or the pull request, and the branch)${mates.length ? `, and to ${all.slice(1).join(", ")} the same` : ""}. Leave ${mates.length ? "their status as it is: they're" : "its status as it is: it's"} done.
-6. Can't land it (conflicts you can't settle, checks that fail, a permission you don't have): file what you need from ${name} as its own item (add_item), add_note to wb-${i.ref} saying why and naming that item, and stop there.${own}
-Without the MCP server, the wb command does the same: wb show, wb note, wb add.`;
+6. If the merge fails or permissions prevent it, use add_note on wb-${i.ref} to record the failure and next step. Leave its status done and do not create a blocker item.${own}
+Without the MCP server, the wb command does the same: wb show, wb note.`;
 }
 
 /**
@@ -1236,10 +1240,10 @@ export function continuePrompt(db: Db, i: Pick<Item, "ref">, message: string, ki
 	if (kind === "land")
 		return `${message}
 
-(${name} sent this from the workbench board, on wb-${i.ref}, while you land its branch. Nobody watches this session: as before, add_note to wb-${i.ref} saying what landed where and leave its status as it is, or file what you need as its own item and say so in a note.)`;
+(${name} sent this from the workbench board, on wb-${i.ref}, while you land its branch. Nobody watches this session: as before, add_note to wb-${i.ref} saying what landed where and leave its status as it is, or record the failure there without creating a blocker item.)`;
 	return `${message}
 
-(${name} sent this from the workbench board, on wb-${i.ref}. Nobody watches this session: put any question on the board, and finish_item or wait on what you need as before.)`;
+(${name} sent this from the workbench board, on wb-${i.ref}. Nobody watches this session: put any question on the board, and finish_item or wait on what you need as before. ${runAccess})`;
 }
 
 /**

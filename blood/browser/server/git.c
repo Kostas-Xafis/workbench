@@ -138,7 +138,7 @@ static char *merge_prompt(Json *i,Json *mates,const char *base) {
         "Use this project's rules to merge locally or open a pull request, naming all of the items. "
         "Only merge locally into a clean checkout. Preserve other work. Never force-push or rewrite the target branch. "
         "Run the project's checks on the merged result. Record the branch and commit or pull request in a note on each item, "
-        "leaving its status done. If blocked, file the necessary request on the board, link it in a note and stop.",
+        "leaving its status done. If the merge fails, record the error and next step on the original item without creating a blocker item.",
         str(i,"branch"),base,ids->str);
 }
 void repo_land(void) {

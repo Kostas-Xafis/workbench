@@ -53,6 +53,11 @@ Write
   2. Where you find it: File → Version history…, no shortcut. (picture: the menu, with the new entry)
   Details for the next agent: docs/specs/version-history.md`;
 
+// Only applies to agent-filed setup requests that would block another item. Keep ordinary
+// account setup, including access to an external service's sandbox, available.
+export const runAccessFailure = /\b(?:index\.lock|writable git metadata|(?:git|board|workbench|worktree|repository) write (?:access|permissions?)|(?:sandbox|sandboxed run) (?:blocks?|blocked|denies|denied|prevents?|prevented) (?:git|writes?|local|browser|tests?)|read-only (?:worktree|checkout|workspace))\b/i;
+export const RUN_ACCESS_MESSAGE = "Record the run failure, saved work and next step on the original task with add_note or wb note. No blocker was filed.";
+
 /**
  * Whether a reason to wait is really "it's finished, only the merge is left" (a merge, a pull request, CI, landing):
  * an item an agent leaves waiting or doing for that reads as not done. The answer it gets instead (MERGE_WAIT).

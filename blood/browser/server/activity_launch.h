@@ -70,8 +70,8 @@ static Json *pick_choices(Json *i,Json *prefs,Json *once) {
 static char *run_prompt(Json *i,const char *kind,const char *msg) {
     if (msg) return g_strdup_printf("%s\n\n(Sent from the Workbench board on wb-%s. %s)",msg,field(i,"ref"),
         EQ(kind,"explain")?"Reply in plain words and change nothing. The board saves your reply as a note.":
-        EQ(kind,"land")?"Record the merge result in a note and leave the item status as it is.":
-        "File questions on the board. Finish the item or wait on what you need.");
+        EQ(kind,"land")?"Record the merge result or failure on the original item without a separate blocker. Leave its status as it is.":
+        "File questions on the board. Record run or permission failures on the original item without a separate blocker.");
     if (EQ(kind,"explain")) return g_strdup_printf("Explain wb-%s (%s). Read the item, its history and relevant code. "
         "Change nothing. Do not edit files, commit or update the item. Say what is needed and what you recommend "
         "in plain words in under 250 words. The board adds your reply as a note.",field(i,"ref"),field(i,"title"));

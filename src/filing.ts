@@ -9,7 +9,7 @@
 import { guardWrite, claim, type Identity } from "./claims";
 import { addItem, getItem, type Db, type Item, type ItemPatch } from "./db";
 import { capRefusal, DEFAULT_KINDS, deadlineText, wayOut } from "./asks";
-import { checkBrief } from "./brief";
+import { checkBrief, runAccessFailure, RUN_ACCESS_MESSAGE } from "./brief";
 import { addImage, type Prepared } from "./images";
 import { linkRefusal, waitOn } from "./links";
 import { ASKING_KINDS, similarRulings } from "./rulings";
@@ -52,6 +52,8 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 	let warnings: string[] = [];
 	let gave = false;
 	if (f.byAgent) {
+		if (f.blocks !== undefined && kind === "setup" && (runAccessFailure.test(item.title) || runAccessFailure.test(item.body ?? "")))
+			throw new Refusal(RUN_ACCESS_MESSAGE);
 		const brief = checkBrief(
 			{ title: item.title, body: item.body ?? "", kind, owner },
 			{ name: yourName(db), images: f.images?.count ?? 0, attach: f.attach ?? "attach a screenshot" },

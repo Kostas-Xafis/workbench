@@ -197,6 +197,25 @@ describe("the tools agents use", () => {
 	}
 	const BODY = "Pick one of the two ways to do it, because the agent waits on the answer. A is cheaper, B is faster to ship.";
 
+	test("a run access failure stays on the task while account setup can still be linked", async () => {
+		const task = add("Fix navigation");
+		const ref = "wb-" + getItem(db, task)!.ref;
+		const before = listItems(db).length;
+		const setup = { kind: "setup", blocks: ref, title: "Restore Git and board write access", body: BODY };
+		for (const request of [setup, { ...setup, title: "Restore access", body: "Git cannot create index.lock." }]) {
+			const refused = await call("add_item", request);
+			expect(refused.error).toBe(true);
+			expect(refused.text).toContain("add_note");
+		}
+		expect(listItems(db)).toHaveLength(before);
+		expect(status(task)).toBe("todo");
+		expect(blockersOf(db, task)).toEqual([]);
+		const ask = await call("add_item", { ...setup, title: "Create a payment sandbox account", body: "Open the provider dashboard to enable a sandbox account for checkout tests." });
+		expect(ask.error).toBe(false);
+		expect(blockersOf(db, task)).toHaveLength(1);
+		updateItem(db, blockersOf(db, task)[0].id, { status: "done" });
+		expect(status(task)).toBe("todo");
+	});
 	test("add_item with blocks files the question and makes the task wait on it, in one call", async () => {
 		const task = add("Agent task");
 		updateItem(db, task, { status: "doing" });
@@ -262,5 +281,6 @@ describe("the tools agents use", () => {
 		});
 		const body = (await (await mcpHttp(req, db, { loopback: true })).json()) as any;
 		expect(body.result.instructions).toContain("blocks");
+		expect(body.result.instructions).toContain("Use add_note on the original task");
 	});
 });

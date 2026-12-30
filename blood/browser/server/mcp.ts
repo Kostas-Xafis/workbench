@@ -2,6 +2,7 @@
 // validation schemas. Only these JSON constants are linked into local-server.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { runAccessFailure, RUN_ACCESS_MESSAGE } from "../../../src/brief";
 const entry=join(import.meta.dir,"../../../src/mcp.ts");
 const bundle=await Bun.build({
     target:"bun",entrypoints:[entry],throw:true,
@@ -24,9 +25,9 @@ const {tables}=await import("data:text/javascript;base64,"+Buffer.from(code).toS
 tables.info.websiteUrl="";
 // Keep the shared session budget even with the longer desktop display name.
 tables.instructions=tables.instructions.replace(/^- Items are .*$/m,
-    "- For wb-xxxx, get_item first and read its brief and notes. Find work with list_items q, then start_item or add_item. Use finish_item with the result and branch even before merge. The board detects merges. Never wait for merge, PR or CI. File separate items for {{name}}.")
-    .replace(/^- Blocked on .*$/m,
-    "- Blocked on {{name}}? Use add_item with blocks or wait_item with on. Answers unblock work automatically. Never poll. Ask on the board, never in chat. Agents never start agents.");
+    "- For wb-xxxx, get_item first and read its brief and notes. Find work with list_items q, then start_item or add_item. Use finish_item with the result and branch even before merge. The board detects merges. Never wait for merge, PR or CI.");
+console.log("#define RUN_ACCESS_FAILURE", JSON.stringify(runAccessFailure.source));
+console.log("#define RUN_ACCESS_MESSAGE", JSON.stringify(RUN_ACCESS_MESSAGE));
 for(const [key,value] of Object.entries(tables)){
     console.log("static const char meta_"+key+"[] = "+JSON.stringify(JSON.stringify(value))+";");
 }

@@ -113,6 +113,7 @@ static Json *decorate(Json *list,gboolean strip) {
 static char *prompt(Json *row) {
     return g_strdup_printf("Work on wb-%s (%s) from the workbench. Read the item, answer and notes with get_item or wb show. "
         "Start it, follow this project's AGENTS.md or CLAUDE.md, then finish the item with a summary and your branch. "
+        "Record run or permission failures with add_note on the original task without creating a blocker item. "
         "If you need a decision, file it on the board and wait on it.",field(row,"ref"),field(row,"title"));
 }
 static const char *configured(Json *prefs,int resume) {

@@ -133,11 +133,11 @@ const CAPABILITIES = { tools: {}, resources: {}, prompts: {}, completions: {} };
 
 // {{name}} and {{owner-defaults}} in what agents read are filled in per request (personal), from the board's settings.
 const INSTRUCTIONS = `{{name}}'s local board of open work across projects. Open work lives here, never in markdown lists.
-- Items are wb-xxxx. A prompt naming one: get_item first, its body and notes are the brief. Starting work {{name}} gave you: start_item its item (list_items q) or add_item one; finish_item with what changed and where. Finished on a branch that isn't merged is done too: finish_item naming the branch (the board shows it as waiting to be merged, and notices the merge); never leave it doing or waiting for a merge, a PR or CI. What you leave for {{name}} is its own item.
+- Items are wb-xxxx. A prompt naming one: get_item first, its body and notes are the brief. Starting work {{name}} gave you: start_item its item (list_items q) or add_item one; finish_item with what changed and where. Finished on a branch that isn't merged is done too: finish_item naming the branch (the board shows it as waiting to be merged, and notices the merge); never leave it doing or waiting for a merge, a PR or CI.
 - Claim an assigned item with start_item or pass ref "next" for the next eligible task. Use its brief and pass the returned attempt on subsequent writes. Pass the version to reject a stale edit. When blocked or finished, include verification, remaining risks, branch, revision and merge_target where known.
 - Kinds: task, bug (code); check ({{name}} tries it on a device: write steps); review (only {{name}} can judge); decision (only {{name}} can answer); setup (accounts, consoles, stores); notice (what changed; doesn't wait on them); idea. {{owner-defaults}} {{name}} is owner kostas.
 - Decide yourself and keep moving; ask only about money, accounts, stores, what can't be undone, or what the product should be. Use pick "many" for related choices. Only reversible low-risk decisions may use approval "routine" for timed defaults. File changes as notices.
-- Blocked on {{name}}? add_item with blocks: <your item> files the ask and waits in one call (or wait_item on). Your item returns to todo when it's answered: don't poll. The board may run you unwatched: put questions on the board, not in the chat. Agents never start agents.
+- Run or permission failure? Use add_note on the original task. Never file a blocker for it. For human decisions or checks use add_item with blocks or wait_item with on. Answers resume work. Ask on the board. Never poll or start agents.
 - {{name}} reads on a phone: an item stands alone, in plain words, with a screenshot (attach_image) for anything on screen.
 - Rulings are {{name}}'s standing answers (project_overview, list_rulings): read before you ask, and follow them. Picking up an answered decision: rewrite its drafted ruling as one clear line (update_ruling). add_ruling only for a rule {{name}} states.
 - Goals: give the items you file the goal they serve (add_item goal); don't create goals unless asked. Trackers (quotas): list before using one up, refresh after. Reports need their own colour icon. Jobs only for long local work with a clear finish (builds, test suites, training). Never track servers, previews, watchers or quick checks. Use \`wb job run "what it is" -- <command>\` (or job), so the board shows it.
@@ -1740,9 +1740,9 @@ type Prompt = {
 
 const TRACKING = `Track it on the workbench with this server's tools:
 - Use start_item to claim it. Read the brief and keep the returned attempt for writes. Add the branch once you have one.
-- add_note for what {{name}} should know along the way; wait_item when you're blocked, saying on what. When it's something {{name}} has to answer or do, file it as its own item and wait on it (add_item with blocks: this item, or wait_item with on): the board resumes you when it's answered.
+- Use add_note on the original item for progress and run or permission failures. Never file a blocker for a run failure. For a human decision or check, use add_item with blocks or wait_item with on. The board resumes work when answered.
 - finish_item with a note, verification, remaining risks, branch, revision and merge_target where known, as soon as the work is complete: on a branch that isn't merged yet, it's still done.
-- Decide what you can yourself. Anything you leave for {{name}} is its own item (add_item): a check, a decision with your recommendation, or a notice of what changed. It makes sense without opening anything else, with a screenshot for anything on screen (attach_image).
+- Decide what you can yourself. Use add_item for a check, a decision with your recommendation, or a notice of what changed. It makes sense without opening anything else, with a screenshot for anything on screen (attach_image).
 - This item's images, if it lists any, are part of the brief: read them with get_image.`;
 
 /** For work-on: the rulings that bear on the item (by its words), and its own drafted one to rewrite. */

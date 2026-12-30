@@ -73,6 +73,8 @@ native("standalone MCP protocol, shared schemas, item dependencies and every too
             await expect(call("start_item",{ref},{"x-wb-session":"other"})).rejects.toThrow("holds");
             await expect(call("finish_item",{ref,attempt:start.attempt,version:work.item.version})).rejects.toThrow("changed");
             await expect(call("add_item",{title:"Not authorised",body,blocks:ref})).rejects.toThrow("holds");
+            await expect(call("add_item",{kind:"setup",title:"Restore Git write access",body,blocks:ref,attempt:start.attempt})).rejects.toThrow("add_note");
+            expect((await data("get_item",{ref})).item.waits_on).toBeUndefined();
             const decision=await data("add_item",{title:"Choose a colour",body,options:["Red","Blue"],recommended:"Blue",blocks:ref,attempt:start.attempt});
             expect((await data("get_item",{ref})).item.waits_on[0].ref).toBe(decision.item.ref);
             expect(decision.item.approval).toBe("explicit");

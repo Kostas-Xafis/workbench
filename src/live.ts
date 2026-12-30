@@ -78,14 +78,15 @@ const FROM = "run_permissions p JOIN runs r ON r.id = p.run_id JOIN items i ON i
 export const getPermission = (db: Db, id: number) => (db.query(`SELECT ${COLS} FROM ${FROM} WHERE p.id = ?`).get(id) as Permission | null) ?? undefined;
 
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60e3));
-const timedOutText = (db: Db) =>
-	`Nobody answered on the board within ${minutes(PERMISSION_WAIT.ms)} min, so it isn't allowed. Go on without it, or file what you need from ${yourName(db)} as its own item (add_item with blocks: your item) and wait on it.`;
+const deniedAdvice = "Continue without it if possible. Otherwise report the failure on the original item without filing another request.";
+const timedOutText = () =>
+	`Nobody answered on the board within ${minutes(PERMISSION_WAIT.ms)} min, so it isn't allowed. ${deniedAdvice}`;
 
 /** Waiting ones that can't be answered any more get their no: past PERMISSION_WAIT, or their run has ended. */
 function expire(db: Db) {
 	const cutoff = new Date(Date.now() - PERMISSION_WAIT.ms).toISOString().slice(0, 19).replace("T", " ");
 	db.query("UPDATE run_permissions SET answer = 'timeout', answered_at = datetime('now'), answered_by = 'board', message = ? WHERE answer = '' AND asked_at <= ?").run(
-		timedOutText(db),
+		timedOutText(),
 		cutoff,
 	);
 	db.query(
@@ -131,7 +132,7 @@ export function askPermission(db: Db, runId: number, a: { tool_name?: unknown; i
 		id = insert(
 			"deny",
 			"board",
-			`Nobody answered the last permission this run asked for on the board, so this one isn't allowed either. Go on without it, or file what you need from ${yourName(db)} as its own item and wait on it.`,
+			`Nobody answered the last permission this run asked for on the board, so this one isn't allowed either. ${deniedAdvice}`,
 		);
 	else id = insert("");
 	return getPermission(db, id)!;
