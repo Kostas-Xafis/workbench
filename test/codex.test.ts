@@ -34,14 +34,35 @@ test("Codex JSON events link the thread, and Continue preserves the provider aft
 	const bin = join(dir, "bin");
 	mkdirSync(bin);
 	const session = crypto.randomUUID();
-	writeFileSync(join(bin, "codex"), `#!/bin/sh
-cat >/dev/null
-echo '{"type":"thread.started","thread_id":"${session}"}'
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}'
-echo '{"type":"turn.completed"}'
+	writeFileSync(join(bin, "codex"), `#!${process.execPath}
+import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
+if (process.argv[2] !== "app-server") process.exit(1);
+const threadId = "${session}";
+const send = msg => console.log(JSON.stringify(msg));
+for await (const line of createInterface({input:process.stdin})) {
+	const {id,method,params} = JSON.parse(line);
+	appendFileSync("requests",line+"\\n");
+	if (!id) continue;
+	let result = {};
+	switch(method) {
+	case "project/list": result = {data:[{id:"project",roots:[{path:process.cwd()}]}]}; break;
+	case "thread/start": case "thread/resume": result = {thread:{id:threadId,name:"Review · Test"}}; break;
+	case "thread/read": result = {readState:{revision:"one",firstUnread:null}}; break;
+	case "turn/start":
+		const text = process.env.WB_RESUME ? "Done" : "Please check the result.";
+		if (!process.env.WB_RESUME) send({method:"item/completed",params:{threadId,item:{
+			type:"mcpToolCall",server:"wb",tool:"add_item",arguments:{kind:"review"},status:"completed"
+		}}});
+		send({method:"item/completed",params:{threadId,item:{type:"agentMessage",text}}});
+		send({method:"turn/completed",params:{threadId,turn:{status:"completed"}}});
+		break;
+	}
+	send({id,result});
+}
 `, { mode: 0o755 });
 	addProject(db, { slug: "repo", name: "Repo", path: dir });
-	const id = addItem(db, { project: "repo", owner: "agent", title: "Test" });
+	const id = addItem(db, { project: "repo", owner: "agent", title: "Test [wb-abcd]" });
 	const here = { where: "local", label: "here" } as const;
 	const command = `PATH=${bin}:$PATH ${process.execPath} ${join(import.meta.dir, "../src/wb.ts")} codex --model gpt-6.3-astra --resume "$WB_RESUME"`;
 	updateSettings(db, { "agents.on": true, "agents.codex-command": command });
@@ -61,4 +82,11 @@ echo '{"type":"turn.completed"}'
 	updateSettings(db, { "agents.kind": "claude", "agents.command": "false" });
 	const second = await ended((await continueRun(db, first.id, "Continue", here)).id);
 	expect(second).toMatchObject({ provider: "codex", session, desktop: "", status: "done" });
+	const messages = (await Bun.file(join(dir, "requests")).text()).trim().split("\n").map(line => JSON.parse(line));
+	const params = (method: string) => messages.filter(m => m.method === method).map(m => m.params);
+	expect(params("thread/start")).toMatchObject([{ projectId: "project", ephemeral: false, approvalPolicy: "never", sandbox: "workspace-write" }]);
+	expect(params("thread/resume")).toMatchObject([{ threadId: session }]);
+	expect(params("turn/start")).toHaveLength(2);
+	expect(params("thread/name/set").map(p => p.name)).toEqual(["Test", "Review · Test", "Test"]);
+	expect(params("thread/readState/update")).toEqual([{ threadId: session, operation: { type: "unread" }, expectedRevision: "one" }]);
 });

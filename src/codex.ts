@@ -6,7 +6,7 @@ import { makeWorktree, repoOf } from "./dsh";
 const help = "wb codex [-w | --worktree] [--model MODEL] [--effort LEVEL] [--resume UUID] (reads WB_PROMPT)";
 const emit = (event: object) => process.stdout.write(JSON.stringify(event) + "\n");
 
-/** Run Codex in the board's checkout and adapt its JSONL thread events to the shared run log. */
+/** Run Codex in the board's checkout and adapt its app-server events to the shared run log. */
 export async function codexCommand(argv: string[]): Promise<number> {
 	const bin = Bun.which("codex") || Bun.which("/usr/lib/chatgpt/resources/codex");
 	if (argv.includes("--help")) {
@@ -32,44 +32,110 @@ export async function codexCommand(argv: string[]): Promise<number> {
 		cwd = wt.cwd;
 	}
 	const explain = process.env.WB_KIND === "explain";
-	// The MCP process needs the same board and run identity for writes to the reserved item.
-	const args = ["exec", "--json", "--sandbox", explain ? "read-only" : "workspace-write",
-		"-c", 'approval_policy="never"', "-c", 'mcp_servers.wb.command="wb"', "-c", 'mcp_servers.wb.args=["mcp"]',
-		"-c", 'mcp_servers.wb.env_vars=["WB_RUN","WB_DB","WB_PROJECT","WB_ITEM","WB_KIND"]'];
-
-	if (!repo) args.push("--skip-git-repo-check");
-	if (repo && !explain) {
-		args.push("--add-dir", repo.common);
-		if (process.env.WB_KIND === "land") args.push("--add-dir", repo.main);
-	}
-	if (values.model) args.push("--model", values.model);
-	if (values.effort) args.push("--effort", values.effort);
-	if (values.resume) args.push("resume", values.resume);
-	args.push("-");
+	// exec sessions are excluded from the app's interactive history. A local app-server
+	// creates a regular durable thread, with the worktree as its actual working directory.
+	const dirs = repo && !explain ? [repo.common, ...(process.env.WB_KIND === "land" ? [repo.main] : [])] : [];
+	const args = ["app-server", "-c", 'mcp_servers.wb.command="wb"', "-c", 'mcp_servers.wb.args=["mcp"]',
+		"-c", 'mcp_servers.wb.env_vars=["WB_RUN","WB_DB","WB_PROJECT","WB_ITEM","WB_KIND"]',
+		"-c", "sandbox_workspace_write.writable_roots=" + JSON.stringify(dirs)];
 	const child = spawn(bin, args, { cwd, stdio: ["pipe", "pipe", "inherit"] });
-	let error = "", reply = "", completed = false;
-	const exit = new Promise<number>((resolve) => {
-		child.on("error", (e) => { error = e.message; resolve(1); });
-		child.on("close", (code) => resolve(code ?? 1));
-	});
+	const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+	let failure = "Codex closed before completing the turn.";
+	child.on("error", (e) => { failure = e.message; });
 	child.stdin.on("error", () => {});
-	child.stdin.end(prompt);
-	for await (const line of createInterface({ input: child.stdout })) {
-		let event;
-		try { event = JSON.parse(line); } catch { console.error(line); continue; }
-		const item = event.item;
-		if (event.type === "thread.started") {
-			emit({ type: "system", subtype: "init", session_id: event.thread_id, cwd, model: values.model });
-		} else if (event.type === "item.completed" && item?.type === "agent_message") {
-			reply = item.text;
-			emit({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
-		} else if (event.type === "item.started" && item && ["command_execution", "mcp_tool_call", "file_change"].includes(item.type)) {
-			emit({ type: "assistant", message: { content: [{ type: "tool_use", id: item.id,
-				name: item.tool || (item.command ? "Bash" : "Edit"), input: item.arguments || { command: item.command, changes: item.changes } }] } });
-		} else if (event.type === "turn.completed") completed = true;
-		else if (event.type === "turn.failed" || event.type === "error") error = event.error?.message || event.message;
+	const send = (message: object) => child.stdin.write(JSON.stringify(message) + "\n");
+	let sequence = 0, threadId = "", reply = "", needsReview = false;
+	let finished: { status: string; error?: { message?: string } } | undefined;
+
+	// Read notifications even while waiting for an RPC reply. A short turn can end
+	// while the thread name is being saved. Never start a second turn on an error.
+	async function receive() {
+		const line = await lines.next();
+		if (line.done) throw new Error(failure);
+		const msg = JSON.parse(line.value);
+		if (msg.method && msg.id != null) {
+			// This runner has no interactive approver. Fail closed on server requests.
+			send({ id: msg.id, error: { code: -32601, message: "Unattended Workbench run" } });
+		} else if (threadId && msg.params?.threadId === threadId) {
+			const item = msg.params.item;
+			if (msg.method === "turn/completed") finished = msg.params.turn;
+			else if (msg.method === "item/completed" && item?.type === "mcpToolCall" && item.server === "wb" && item.status === "completed" && !item.result?.isError) {
+				const input = item.arguments ?? {};
+				if (item.tool === "wait_item" && input.ref === process.env.WB_ITEM) needsReview = true;
+				if (item.tool === "add_item" && ((input.blocks && input.blocks === process.env.WB_ITEM) ||
+					["review", "setup", "decision", "check"].includes(input.kind))) needsReview = true;
+			} else if (msg.method === "item/completed" && item?.type === "agentMessage") {
+				reply = item.text;
+				emit({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
+			} else if (msg.method === "item/started" && ["commandExecution", "mcpToolCall", "fileChange"].includes(item?.type)) {
+				emit({ type: "assistant", message: { content: [{ type: "tool_use", id: item.id,
+					name: item.tool || (item.command ? "Bash" : "Edit"), input: item.arguments || { command: item.command, changes: item.changes } }] } });
+			}
+		}
+		return msg;
 	}
-	const ok = (await exit) === 0 && completed;
-	emit({ type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: ok ? reply : error || "Codex stopped before completing the turn." });
-	return ok ? 0 : 1;
+	async function request(method: string, params: object) {
+		const id = ++sequence;
+		send({ method, id, params });
+		const timer = setTimeout(() => { failure = "Codex timed out on " + method; child.kill(); }, 60000);
+		try {
+			for (;;) {
+				const msg = await receive();
+				if (msg.id !== id || msg.method) continue;
+				if (msg.error) throw new Error(method + ": " + msg.error.message);
+				return msg.result;
+			}
+		} finally { clearTimeout(timer); }
+	}
+	// Older app servers may lack project and read-state support. These are cosmetic.
+	const optional = (method: string, params: object) => request(method, params).catch((e) => {
+		console.error(String(e));
+		return undefined;
+	});
+	try {
+		await request("initialize", { clientInfo: { name: "workbench", version: "1" }, capabilities: { experimentalApi: true } });
+		send({ method: "initialized" });
+		let projectId: string | undefined;
+		if (!values.resume) {
+			let cursor: string | undefined;
+			do {
+				const page = await optional("project/list", { limit: 100, cursor });
+				projectId = page?.data?.find((p: { roots: { path: string }[] }) =>
+					p.roots.some(r => r.path === process.cwd() || (repo && r.path === repo.main)))?.id;
+				cursor = page?.nextCursor;
+			} while (cursor && !projectId);
+		}
+		const settings = { cwd, model: values.model, sandbox: explain ? "read-only" : "workspace-write", approvalPolicy: "never" };
+		const started = values.resume
+			? await request("thread/resume", { ...settings, threadId: values.resume, excludeTurns: true })
+			: await request("thread/start", { ...settings, projectId, ephemeral: false });
+		threadId = started.thread.id;
+		if (!threadId || (values.resume && values.resume !== threadId)) throw new Error("Unexpected Codex thread.");
+		emit({ type: "system", subtype: "init", session_id: threadId, cwd, model: started.model || values.model });
+		const title = process.env.WB_TITLE?.replace(/\[?\bwb-[a-z0-9]+\b\]?/gi, "").replace(/\s+/g, " ").trim() || "Workbench task";
+		const review = explain ? "" : "\n\nIn the final reply, if you need the owner's inspection, decision or action, start with “Review needed” and say what to check. Include the relevant Workbench request. Otherwise summarize the result and verification.";
+		await request("turn/start", { threadId, effort: values.effort, input: [{ type: "text", text: prompt + review, text_elements: [] }] });
+		if (!values.resume) await optional("thread/name/set", { threadId, name: title });
+		while (!finished) await receive();
+		const ok = finished.status === "completed";
+		const attention = !ok || needsReview || /^\s*[*# _]*review needed\b/i.test(reply);
+		if (attention || (values.resume && started.thread.name === "Review · " + title)) {
+			await optional("thread/name/set", { threadId, name: (attention ? "Review · " : "") + title });
+		}
+		if (attention) {
+			const state = (await optional("thread/read", { threadId, includeTurns: false }))?.readState;
+			if (state?.revision && !state.firstUnread)
+				await optional("thread/readState/update", { threadId, operation: { type: "unread" }, expectedRevision: state.revision });
+		}
+		if (!ok) throw new Error(finished.error?.message || "Codex turn " + finished.status);
+		emit({ type: "result", subtype: "success", is_error: false, result: reply });
+		return 0;
+	} catch (error) {
+		emit({ type: "result", subtype: "error", is_error: true, result: String(error) });
+		return 1;
+	} finally {
+		child.stdin.end();
+		const kill = setTimeout(() => child.kill(), 3000);
+		kill.unref();
+	}
 }
