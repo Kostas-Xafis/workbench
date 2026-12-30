@@ -20,7 +20,10 @@ export BLOOD_CC="$PWD/native-cc"
 (
     cd "$stage"
     case "${2:-}" in
-        --test) blood test --release ;;
+        --test)
+            blood test --release
+            blood check
+            blood lint ;;
         --fixture)
             # Test only. The production server cannot accept synthetic peer addresses.
             sed -i 's/"-std=gnu17"/"-std=gnu17", "-DTEST_BOARD_EVENTS"/' package.blood

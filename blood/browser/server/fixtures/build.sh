@@ -6,4 +6,4 @@ trap 'rm -rf "$stage"' EXIT
 cp fixtures/*.blood storage.c storage.h storage.blood test_storage.c "$stage"
 export DESKTOP_CC="${BLOOD_CC:-clang}"
 export BLOOD_CC="$PWD/native-cc"
-(cd "$stage" && blood build --release -o "$1")
+(cd "$stage" && blood check && blood lint && blood build --release -o "$1")

@@ -14,6 +14,8 @@ export BLOOD_CC="$PWD/../host/gtk-cc"
     cd "$stage"
     if [ "${2:-}" = --test ]; then
         blood test --release
+        blood check
+        blood lint
     else
         blood build --release -o "$stage/helper"
         install -m755 "$stage/helper" "$out/helper.new"

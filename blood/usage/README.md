@@ -4,7 +4,7 @@ The scanner reads local transcript files for the first load of Usage. Workbench 
 
 ## Run locally
 
-Tested with Blood 0.0.24 and Clang 21 on Linux. From this directory, with those tools on PATH, run the following in a terminal.
+Tested with Blood 0.0.28 and Clang 21 on Linux. From this directory, with those tools on PATH, run the following in a terminal.
 
 ```sh
 blood test --release

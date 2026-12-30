@@ -122,7 +122,7 @@ fn phone(mode: i32, setting: i32) needs { Native } {
 fn route(mode: i32, mut buf: Vec<u8>) needs { Native } {
     let n = Native.metadata(mut buf)
     let request = try { std.json.decode<Request>(std.text.from_utf8(buf.slice(0, n))?)? } catch {
-        _ => { Native.reject(403); return }
+        std.Malformed {} | std.json.Bad { .. } => { Native.reject(403); return }
     }
     if !allowed(request, mode == CLOUD) { Native.reject(403); return }
     if !current() { Native.reject(409); return }

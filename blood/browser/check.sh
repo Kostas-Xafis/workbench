@@ -2,7 +2,14 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export WB_BROWSER_DIST="${WB_BROWSER_DIST:-$PWD/dist/workbench-blood-linux-x64}"
-(cd blood/browser/host && DESKTOP_CC="${BLOOD_CC:-clang}" BLOOD_CC="$PWD/gtk-cc" blood test --release)
+(
+    cd blood/browser/host
+    export DESKTOP_CC="${BLOOD_CC:-clang}"
+    export BLOOD_CC="$PWD/gtk-cc"
+    blood test --release
+    blood check
+    blood lint
+)
 bun test test/browser-gateway.test.ts
 sh blood/browser/gateway/test.sh "$WB_BROWSER_DIST"
 sh blood/browser/helper/build.sh "$WB_BROWSER_DIST" --test

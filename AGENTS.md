@@ -3,6 +3,18 @@
 One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos (Inbox, Agents, Projects).
 A Bun server with SQLite and no runtime dependencies; the desktop app (Tauri) is optional. See README.md and docs/.
 
+## Blood development
+
+Use Blood 0.0.28. Before editing Blood code or its build scripts, read the official
+`blood` skill at `~/.blood/default/share/skill/SKILL.md` or the matching toolchain's
+`share/skill/SKILL.md`. Before adding a helper, search with `blood pkg search <keyword>`
+and `blood map --sig 'std.*<keyword>*'`. Run `blood test` while editing. Finish with
+`blood check`, `blood lint` and a build of each affected binary.
+
+Run `bun run test:blood` for the native desktop and usage scanner. For the browser,
+run `bun run build:browser && bun run test:browser` so checks include generated routes
+and the native bindings in the staged packages.
+
 <!-- workbench rules v10: kept by `wb integrate`; run it again to update. Project notes go outside these markers. -->
 ## Open work lives on the workbench
 

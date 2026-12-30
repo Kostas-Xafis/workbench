@@ -6,6 +6,7 @@ test "only main frame history counts towards periodic collection" {
     assert route_count(2, "report", data) == 2
     assert route_count(2, "", data) == 2
     assert route_count(2, "a", "{}") == 2
+    assert route_count(2, "a", "{") == 2
     assert route_count(ROUTES_PER_COLLECTION, "a", data) == ROUTES_PER_COLLECTION
 }
 

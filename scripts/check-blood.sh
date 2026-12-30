@@ -4,15 +4,17 @@ set -eu
 cd "$(dirname "$0")/.."
 (
 	cd blood/usage
-	blood lint
 	blood test --release
+	blood check
+	blood lint
 )
 (
 	cd blood/desktop
 	export DESKTOP_CC="${BLOOD_CC:-clang}"
 	export BLOOD_CC="$PWD/gtk-cc"
-	blood lint
 	blood test --release
+	blood check
+	blood lint
 )
 bun run build:usage
 bun run build:native

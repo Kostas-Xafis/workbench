@@ -4,7 +4,7 @@ Workbench Native shares the live board with the web client and paired devices. B
 
 ## Build and run
 
-For a source build, install Bun, Blood 0.0.24, Clang 21 with C23 `#embed`, a C compiler, pkg-config and the development packages for GTK 3, json-c, OpenSSL and WebKitGTK 4.1 (2.40+). On Debian or Ubuntu the library packages are `libgtk-3-dev`, `libjson-c-dev`, `libssl-dev` and `libwebkit2gtk-4.1-dev`. Set `BLOOD_CC=clang-21` if needed. No Rust, Cargo or Tauri installation is required.
+For a source build, install Bun, Blood 0.0.28, Clang 21 with C23 `#embed`, a C compiler, pkg-config and the development packages for GTK 3, json-c, OpenSSL and WebKitGTK 4.1 (2.40+). On Debian or Ubuntu the library packages are `libgtk-3-dev`, `libjson-c-dev`, `libssl-dev` and `libwebkit2gtk-4.1-dev`. Set `BLOOD_CC=clang-21` if needed. No Rust, Cargo or Tauri installation is required.
 
 ```sh
 bun run build:native           # GTK executable and HTML report reader
@@ -69,7 +69,7 @@ For a **read-only snapshot**, run `./dist/workbench-native blood/desktop/demo.js
 
 ## Verification
 
-`bun run test:blood` runs Blood lint, model and usage scanner tests, release builds and Bun integration tests. Run these additional checks with Xvfb, xauth, xdotool and a session bus installed.
+`bun run test:blood` runs Blood checks and lint, model and usage scanner tests, release builds and Bun integration tests. Run these additional checks with Xvfb, xauth, xdotool and a session bus installed.
 
 ```sh
 bun run test:native-ui

@@ -37,7 +37,7 @@ The [Blood Browser desktop](blood/browser/README.md) runs the existing web inter
 
 The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It builds and runs independently of Tauri. A separate WebKitGTK reader starts when you open an interactive HTML report. The optional [usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both tools are experimental. The existing web board, Tauri app and cloud deployment remain available.
 
-For the native build, install Blood 0.0.24, Bun, Clang 21, pkg-config and development files for GTK 3, json-c, OpenSSL and WebKitGTK 4.1. See the [build and launcher instructions](blood/desktop/README.md) for details.
+For the native build, install Blood 0.0.28, Bun, Clang 21, pkg-config and development files for GTK 3, json-c, OpenSSL and WebKitGTK 4.1. See the [build and launcher instructions](blood/desktop/README.md) for details.
 
 ```bash
 bun run test:blood                           # build and check both tools

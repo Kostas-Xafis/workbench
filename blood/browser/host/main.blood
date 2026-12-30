@@ -145,7 +145,7 @@ struct RouteChange { frameId: str }
 const ROUTES_PER_COLLECTION: u32 = 8
 fn route_count(count: u32, frame: str, data: str) -> u32 {
     if frame == "" || count >= ROUTES_PER_COLLECTION { return count }
-    let change = try { std.json.decode<RouteChange>(data)? } catch { _ => return count }
+    let change = try { std.json.decode<RouteChange>(data)? } catch { std.json.Bad { .. } => return count }
     if change.frameId == frame { count + 1 } else { count }
 }
 @derive(std.Json)
@@ -244,7 +244,7 @@ fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
             }
             "Page.frameNavigated" => {
                 let nav = try { std.json.decode<Navigation>(read_metadata(mut metadata))? } catch {
-                    _ => {
+                    std.json.Bad { .. } => {
                         Native.bind(0)
                         Native.fail("Invalid browser navigation.")
                         continue
@@ -262,7 +262,7 @@ fn run(mode: i32, hidden: i32) -> u8 needs { Native } {
             }
             "Runtime.executionContextCreated" => {
                 let event_data = try { std.json.decode<Created>(read_metadata(mut metadata))? } catch {
-                    _ => { continue }
+                    std.json.Bad { .. } => { continue }
                 }
                 if trusted(main_frame, event_data.context) { Native.bind(event_data.context.id) }
             }

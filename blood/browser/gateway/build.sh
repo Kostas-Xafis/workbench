@@ -14,6 +14,8 @@ export BLOOD_CC="$PWD/native-cc"
     cd "$stage"
     if [ "${2:-}" = --test ]; then
         blood test --release
+        blood check
+        blood lint
     else
         blood build --release -o "$stage/gateway"
         install -m755 "$stage/gateway" "$out/gateway.new"

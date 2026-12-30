@@ -9,7 +9,7 @@ out=${WB_BROWSER_DIST:-"$PWD/dist/workbench-blood-linux-x64"}
 mkdir -p "$out"
 export WB_BROWSER_DIST="$(cd "$out" && pwd)"
 out=$WB_BROWSER_DIST
-command -v blood >/dev/null || { echo "Install Blood 0.0.24 and add it to PATH." >&2; exit 1; }
+command -v blood >/dev/null || { echo "Install Blood 0.0.28 and add it to PATH." >&2; exit 1; }
 pkg-config --exists gtk+-3.0 json-c libsoup-3.0 openssl "sqlite3 >= 3.38" || {
     echo 'Install the development files for GTK 3, json-c, libsoup 3, OpenSSL and SQLite.' >&2
     exit 1
