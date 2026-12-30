@@ -4,8 +4,6 @@
 // project's Next up (GET /api/queue's `next`, plan.ts), as many as the limits leave room for, started one after another
 // through Run's own path (sendItem, dispatch.js), so each starts with its own model, effort and mode. Only where the
 // board may start agents (Run's checks); a project whose autopilot is on is left out (it starts its own).
-// What finished while you were away is Catch up's (catchup.js), and what to unblock first is the top of the Inbox's own
-// lists, so neither is said here again.
 const PLAN_START_MAX = 4;
 const plan = { starting: false };
 

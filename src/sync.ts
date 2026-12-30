@@ -1,3 +1,4 @@
+import { RETIRE_DEPENDENCIES } from "./links";
 /**
  * Sync: the board on Cloudflare instead of this computer (worker/, docs/cloud.md). Off by default. When it's on,
  * everything goes over the network to the cloud board: the page, the API, the MCP server (`wb mcp` relays to it),
@@ -105,6 +106,8 @@ export function writeRows(db: Db, table: string, columns: string[], rows: Cell[]
 			if (r.length !== columns.length) throw new Error(`a row of ${table} has ${r.length} values for ${columns.length} columns`);
 			ins.run(...r.map(fromCell));
 		}
+		if (table === "items" || table === "item_links" || table === "resume_requests")
+			for (const sql of RETIRE_DEPENDENCIES) db.run(sql);
 	})();
 	return rows.length;
 }

@@ -125,7 +125,7 @@ const staleMark = (i) => (i.stale ? `<span class="k-stale" title="${esc(STALE_TI
 const deferredMark = (i) => (i.deferred_until && OPEN.includes(i.status) && parseTime(i.deferred_until) > Date.now()
 	? `<span title="Hidden from your Inbox until this date">deferred to ${esc(day(i.deferred_until, { weekday: true, relative: true }))}</span>` : "");
 /**
- * The meta line of an item's row: project · area · recommends: X · unblocks N · stalled N d · deferred to … · age.
+ * The meta line of an item's row: project · area · recommends: X · stalled N d · deferred to … · age.
  * `project: false` leaves the project out (a list of one project's items).
  */
 function rowMeta(i, { project = true } = {}) {
@@ -134,7 +134,6 @@ function rowMeta(i, { project = true } = {}) {
 		project && i.project ? esc(projectName(i.project)) : "",
 		i.area ? esc(i.area) : "",
 		rec ? `recommends: <b>${esc(rec)}</b>` : "",
-		i.unblocks > 0 ? `unblocks ${i.unblocks}` : "",
 		i.taken_name ? (i.taken_by === ME ? "you have it" : `${esc(i.taken_name)} has it`) : "",
 		staleMark(i),
 		deferredMark(i),

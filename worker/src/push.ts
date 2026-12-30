@@ -74,7 +74,7 @@ type Sub = { device_id: string; endpoint: string; p256dh: string; auth: string; 
 
 /* ---------- What changed ---------- */
 
-type ItemRow = { id: number; ref: string; project: string; title: string; kind: string; owner: string; for_person: string; status: string; updated_at: string; waiting_on: number };
+type ItemRow = { id: number; ref: string; project: string; title: string; kind: string; owner: string; for_person: string; status: string; updated_at: string };
 const OPEN = ["todo", "doing", "waiting"];
 // ui/core.js needsYou: yours, open, and not a notice.
 const needsYou = (i: ItemRow | undefined) => !!i && i.owner === "kostas" && OPEN.includes(i.status) && i.kind !== "notice";
@@ -107,7 +107,7 @@ export class Watch {
 		// caught by comparing the fields, not the time.
 		const rows = db
 			.query(
-				`SELECT id, ref, project, title, kind, owner, for_person, status, updated_at, (SELECT COUNT(*) FROM item_links l WHERE l.item_id = items.id) AS waiting_on
+				`SELECT id, ref, project, title, kind, owner, for_person, status, updated_at
 				FROM items WHERE updated_at >= ?`,
 			)
 			.all(this.mark) as ItemRow[];
@@ -126,7 +126,6 @@ export class Watch {
 			// Handed to someone else counts as new for them (their devices only).
 			if (needsYou(i) && (!needsYou(was) || was?.for_person !== i.for_person)) ev("needs", `Needs you · ${at}`, `${i.kind}: ${i.title}`, `wb-${i.ref}`, target, i.project, i.for_person);
 			else if (i.owner === "agent" && i.status === "done" && was && was.status !== "done") ev("done", `Done · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
-			else if (i.owner === "agent" && i.status === "todo" && was?.status === "waiting" && was.waiting_on > 0) ev("resumed", `Can carry on · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
 			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${at}`, i.title, `wb-${i.ref}`, target, i.project);
 		}
 		// A run asks for a permission (src/live.ts): it waits for you, so it's a "needs you".
@@ -216,7 +215,6 @@ export function summary(events: PushEvent[], title: string): PushEvent {
 		n("needs") && (n("needs") === 1 ? "1 thing needs you" : `${n("needs")} things need you`),
 		n("done") && (n("done") === 1 ? "1 finished by an agent" : `${n("done")} finished by agents`),
 		n("stuck") && (n("stuck") === 1 ? "1 agent is waiting" : `${n("stuck")} agents are waiting`),
-		n("resumed") && (n("resumed") === 1 ? "1 agent can carry on" : `${n("resumed")} agents can carry on`),
 		n("reports") && `${n("reports")} report${s(n("reports"))} added or updated`,
 		n("trackers") && `${n("trackers")} tracker${s(n("trackers"))} to look at`,
 	].filter(Boolean);

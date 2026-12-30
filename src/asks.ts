@@ -13,7 +13,6 @@
  * Every way an ask ends (an answer, Got it, an objection, its default at the deadline) goes through resolveAsk, so
  * whatever should follow an answer has one place to hook in.
  */
-import { revokeAnswer } from "./links";
 import { addNote, getItem, itemOptions, updateItem, type Db, type Item, type ItemPatch } from "./db";
 import { askCap, askDays, ownerFor, yourName } from "./settings";
 import { draftRuling } from "./rulings";
@@ -309,7 +308,7 @@ function readAnswer(i: Item, given: string | string[]): { answer: string; picks?
 }
 
 const isDue = (i: Item, now: Date) =>
-	i.owner === "kostas" && !i.answer && !i.waiting_on && OPEN.includes(i.status) && !!i.decide_by && i.decide_by <= sqlTime(now) && goesAhead(i);
+	i.owner === "kostas" && !i.answer && OPEN.includes(i.status) && !!i.decide_by && i.decide_by <= sqlTime(now) && goesAhead(i);
 
 /**
  * Ends an ask, the one way every path does: the board's buttons, `wb answer`, answer_decision, and the default at
@@ -322,7 +321,7 @@ export function resolveAsk(db: Db, id: number, how: How, author = "kostas") {
 		.transaction(() => {
 			const i = getItem(db, id);
 			if (!i) throw new Error(`no item #${id}`);
-			const back = { owner: "agent" as const, status: i.kind === "decision" && i.blocks.length ? ("done" as const) : i.status === "doing" ? ("doing" as const) : ("todo" as const) };
+			const back = { owner: "agent" as const, status: i.status === "doing" ? ("doing" as const) : ("todo" as const) };
 			if ("answer" in how) {
 				if (i.kind !== "decision") throw new Error("Only a decision can be answered.");
 				if (typeof how.answer !== "string" && !(Array.isArray(how.answer) && how.answer.every((s) => typeof s === "string" && s.trim())))
@@ -390,7 +389,6 @@ export function reopenAsk(db: Db, id: number, author = "kostas") {
 			addNote(db, id, `Answer taken back: ${i.answer}`, author);
 			// updateItem empties the answer and picks of a decision handed back to Kostas (db.ts).
 			updateItem(db, id, { owner: "kostas", status: "todo" }, author);
-			revokeAnswer(db, id);
 			db.query(
 				"UPDATE rulings SET retired_at = COALESCE(retired_at, datetime('now')), from_answer = '', updated_at = datetime('now') WHERE item_id = ? AND origin = 'answer'",
 			).run(id);
@@ -456,5 +454,5 @@ export function capRefusal(db: Db, a: { project: string; kind: string; owner: st
 - If nothing needs ${name}'s decision, file a notice (kind notice): what changed and what stays if they say nothing. It doesn't wait on them.
 - Decide it yourself, and say what you chose in a notice, so ${name} can still object.
 - Or drop one of the open asks that no longer matters (list them with owner kostas).
-Priority 1 (a launch blocker) still gets through.`;
+Priority 1 (urgent work) still gets through.`;
 }

@@ -131,7 +131,7 @@ static void goals(Json *rows) {
         if(*field(r,"due")) SET(v,"due",REF(GET(r,"due")));
         SET(v,"active",REF(GET(r,"is_active"))); SET(v,"items",REF(GET(stats,"total")));
         SET(v,"done",REF(GET(stats,"done"))); SET(v,"open",REF(GET(stats,"open")));
-        SET(v,"waiting_on_kostas",REF(GET(stats,"mine"))); SET(v,"blocked_by",linked(GET(stats,"blockers")));
+        SET(v,"waiting_on_kostas",REF(GET(stats,"mine")));
         ADD(list,v);
         g_string_append_printf(text,"%s#%s %s [%s] %s/%s done",i?"\n":"",field(v,"id"),field(v,"title"),field(v,"status"),field(v,"done"),field(v,"items"));
     }

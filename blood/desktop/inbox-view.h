@@ -81,7 +81,6 @@ static int ib_age(json_object *item) {
 }
 static int ib_group(json_object *i) {
     if (ed_is(i,"kind","notice")) return 2;
-    if (intfield(i,"unblocks")>0) return 0;
     if (ib.tab!=1) return 1;
     if (intfield(i,"priority")!=1 && ib_age(i)>43200) return 4;
     return ed_is(i,"where","phone") ? 1 : ed_is(i,"where","people") ? 3 : 2;
@@ -749,7 +748,6 @@ static void ib_row(json_object *i) {
     if (intfield(i,"priority")==1) g_string_append(meta," · P1");
     if (!ib.slug) g_string_append_printf(meta," · %s",ib_project_name(strfield(i,"project")));
     if (ib.all && *strfield(i,"for_name")) g_string_append_printf(meta," · for %s",strfield(i,"for_name"));
-    if (intfield(i,"unblocks")) g_string_append_printf(meta," · unblocks %d",intfield(i,"unblocks"));
     if (intfield(i,"minutes")) g_string_append_printf(meta," · %d min",intfield(i,"minutes"));
     if (!ib_tab(i)) {
         g_autofree char *rec=ed_lines(i,"recommended");
@@ -801,18 +799,18 @@ static void ib_layout(void) {
         gtk_button_set_label(GTK_BUTTON(ib.tabs[n]),text);
         gtk_widget_set_name(ib.tabs[n],n==ib.tab ? "ib-on" : "ib-tab");
     }
-    const char *heads[]={"Unblocks work",ib.tab==IB_ALL ? "Other actions" : ib.tab==1 ? "On your phone" : !ib.tab ? "Decide" : "Reviews",
+    const char *heads[]={NULL,ib.tab==IB_ALL ? "Actions" : ib.tab==1 ? "On your phone" : !ib.tab ? "Decide" : "Reviews",
         ib.tab==1 ? "At the computer" : "Notices · just so you know","With someone else","Waiting over a month"};
-    for (int k=0; k<5; k++) {
+    for (int k=1; k<5; k++) {
         if (!groups[k] || (ib.sweep && k!=4)) continue;
-        if (k && ib.tab==1) {
+        if (ib.tab==1) {
             GtkWidget *heading=group(ib.list,"ib-fold",GTK_ORIENTATION_HORIZONTAL,4,FALSE);
             g_autofree char *s=g_strdup_printf("%s  %s   %d",ib.folded[k] ? "▸" : "▾",heads[k],groups[k]);
             GtkWidget *b=ib_button(heading,s,"ib-link",NULL);
             g_signal_connect(b,"clicked",G_CALLBACK(ib_fold),GINT_TO_POINTER(k));
             if (k==4) ib_button(heading,"Go through","ib-link","sweep");
             if (ib.folded[k] && !ib.focus_mode) continue;
-        } else if (k==0 || k==2 || groups[k]!=counts[ib.tab]) {
+        } else if (k==2 || groups[k]!=counts[ib.tab]) {
             g_autofree char *s=g_utf8_strup(heads[k],-1);
             ib_label(ib.list,s,"ib-heading",1,FALSE);
         }

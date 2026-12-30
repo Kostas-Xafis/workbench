@@ -8,7 +8,7 @@ import { applyDue } from "./asks";
 import { mayNotStart, wbAuthor, wbJobBy } from "./author";
 import { PORT } from "./server";
 import { cloudCommand, cloudFirst } from "./cloudcli";
-import { parseWb, needsComputer, runChoicesOf } from "./cliargs";
+import { checkIndependentItems, parseWb, needsComputer, runChoicesOf } from "./cliargs";
 import { cliHelpers, runCli, type CliCtx } from "./cli";
 import { resolveHeaderSpecs } from "./sourceheaders";
 import { continueRun, startRun, listRuns, pollRuns, runsText, stopRun } from "./dispatch";
@@ -31,7 +31,9 @@ if (Bun.argv[2] === "dsh") {
 
 const { values: o, positionals: args } = (() => {
 	try {
-		return parseWb(Bun.argv.slice(2));
+		const parsed = parseWb(Bun.argv.slice(2));
+		checkIndependentItems(parsed.values);
+		return parsed;
 	} catch (e) {
 		// A mistyped option says so in a line, not with a stack trace.
 		console.error(`wb: ${(e as Error).message.split(". ")[0]} (wb help lists them)`);

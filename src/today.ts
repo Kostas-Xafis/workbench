@@ -56,7 +56,7 @@ export function todayData(db: Db, project = "", since?: string | null, visible?:
 		.query(
 			`SELECT id, ref, project, title, kind, branch, done_at FROM items
 			 WHERE status = 'done' AND owner != 'kostas' AND done_at >= $since ${scope("project")}
-			 AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL)) ORDER BY done_at DESC, id DESC`,
+			ORDER BY done_at DESC, id DESC`,
 		)
 		.all(args) as Omit<TodayDone, "note" | "outcome" | "pics">[];
 	const ids = rows.map((r) => r.id);
@@ -105,11 +105,11 @@ export function catchUp(db: Db, person: string, until: string, now = new Date())
 	return caughtUp(db, person, now);
 }
 
-type Loose = Item & { unblocks?: number; stale?: unknown; decide_by?: string };
+type Loose = Item & { stale?: unknown; decide_by?: string };
 const days = (from: string, to = new Date()) => Math.max(0, Math.floor((to.getTime() - parse(from).getTime()) / DAY));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The brief as text: what waits on the person (new, oldest, unblocking), what agents finished, stuck work, deadlines, reports. */
+/** The brief as text: what waits on the person (new, oldest), what agents finished, stuck work, deadlines, reports. */
 export function briefText(db: Db, project = "", since?: string | null, now = new Date()) {
 	const t = todayData(db, project, since);
 	const live = new Set((db.query("SELECT slug FROM projects WHERE archived_at IS NULL").all() as { slug: string }[]).map((p) => p.slug));
@@ -118,17 +118,15 @@ export function briefText(db: Db, project = "", since?: string | null, now = new
 	const mine = open.filter(needsKostas).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
 	const where = (i: Item) => (project ? "" : ` [${i.project}]`);
 	const line = (i: Loose, extra = "") =>
-		`- wb-${i.ref} ${i.kind}: ${i.title}${where(i)}${i.priority === 1 ? " (P1)" : ""}${i.unblocks ? ` (unblocks ${i.unblocks})` : ""}${i.stale ? " (stale)" : ""}${extra}`;
+		`- wb-${i.ref} ${i.kind}: ${i.title}${where(i)}${i.priority === 1 ? " (P1)" : ""}${i.stale ? " (stale)" : ""}${extra}`;
 	const out: string[] = [`Today${project ? ` in ${project}` : ""}, since ${t.since} UTC.`];
 	const fresh = mine.filter((i) => i.created_at >= t.since);
 	if (mine.length) {
 		const shown = new Set<number>();
 		const pick = (list: Loose[], n: number) => list.filter((i) => !shown.has(i.id)).slice(0, n).map((i) => (shown.add(i.id), i));
-		const unblock = pick(mine.filter((i) => (i.unblocks ?? 0) > 0).sort((a, b) => b.unblocks! - a.unblocks!), 3);
 		const news = pick([...fresh].reverse(), 4);
 		const oldest = pick(mine, 3);
 		out.push("", `Waiting on you: ${mine.length}${fresh.length ? `, ${fresh.length} new since then` : ""}.`);
-		for (const i of unblock) out.push(line(i));
 		for (const i of news) out.push(line(i, " (new)"));
 		for (const i of oldest) out.push(line(i, ` (waiting ${plural(days(i.created_at, now), "day")})`));
 	}

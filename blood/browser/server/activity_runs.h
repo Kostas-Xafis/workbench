@@ -114,7 +114,7 @@ static char *prompt(Json *row) {
     return g_strdup_printf("Work on wb-%s (%s) from the workbench. Read the item, answer and notes with get_item or wb show. "
         "Start it, follow this project's AGENTS.md or CLAUDE.md, then finish the item with a summary and your branch. "
         "Record run or permission failures with add_note on the original task without creating a blocker item. "
-        "If you need a decision, file it on the board and wait on it.",field(row,"ref"),field(row,"title"));
+        "If you need a decision, file it independently. Never block one item on another.",field(row,"ref"),field(row,"title"));
 }
 static const char *configured(Json *prefs,int resume) {
     if (EQ(field(prefs,"agents.kind"),"codex")) return resume?"":field(prefs,"agents.codex-command");
@@ -172,8 +172,8 @@ static void runs_view(void) {
     g_autoptr(Json) prefs=catalog_preferences();
     Json *result=usage_today();
     if (!result || !prefs) { json_object_put(result); FAIL("Cannot read run settings."); }
-    const char *names[]={"on","phone","atOnce","perDay","cap","unblocked","kind"};
-    const char *config[]={"agents.on","agents.phone","agents.at-once","agents.per-day","agents.day-dollars","agents.unblocked","agents.kind"};
+    const char *names[]={"on","phone","atOnce","perDay","cap","kind"};
+    const char *config[]={"agents.on","agents.phone","agents.at-once","agents.per-day","agents.day-dollars","agents.kind"};
     for (size_t i=0;i<G_N_ELEMENTS(names);i++) SET(result,names[i],REF(GET(prefs,config[i])));
     Json *active=decorate(rows_sql(RUN_ROWS " WHERE r.ended_at IS NULL ORDER BY r.id"),TRUE);
     const char *why=(local_read() || phone_controls())?refusal(prefs,result,length(active)):inactive;

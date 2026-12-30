@@ -196,18 +196,6 @@ static gboolean top_row(Json *row) {
 static size_t count(Json *v) {
     return json_object_is_type(v,json_type_array)?json_object_array_length(v):0;
 }
-static void recount(Json *row) {
-    if (!GET(row,"ref") || !GET(row,"id")) return;
-    if (json_object_get_int(GET(row,"waiting_on"))>0 || json_object_get_int(GET(row,"unblocks"))>0) {
-        g_autoptr(Json) n=one_sql("WITH seen AS (SELECT i.id,i.status FROM items i JOIN projects p ON p.slug=i.project "
-            "JOIN people_orgs m ON p.org=m.org WHERE m.person=? AND p.org!='') "
-            "SELECT (SELECT count(*) FROM item_links l JOIN seen s ON s.id=l.blocker_id WHERE l.item_id=?2) AS waiting_on, "
-            "(SELECT count(*) FROM item_links l JOIN seen s ON s.id=l.item_id WHERE l.blocker_id=?2 AND s.status='waiting') AS unblocks",
-            board.person,field(row,"id"));
-        if (json_object_get_int(GET(row,"waiting_on"))>0) SET(row,"waiting_on",NUM(json_object_get_int(GET(n,"waiting_on"))));
-        if (json_object_get_int(GET(row,"unblocks"))>0) SET(row,"unblocks",NUM(json_object_get_int(GET(n,"unblocks"))));
-    }
-}
 static void walk(Json *v,gboolean top) {
     if (json_object_is_type(v,json_type_array)) {
         for (size_t i=json_object_array_length(v);i>0;i--) {
@@ -235,7 +223,6 @@ static void walk(Json *v,gboolean top) {
         else walk(x,FALSE);
     }
     if (GET(v,"slug") && GET(v,"path")) SET(v,"path",STR(""));
-    recount(v);
     if (top && SAME(scope->out,"runs")) {
         g_autoptr(GDateTime) now=g_date_time_new_now_utc();
         g_autofree char *day=g_date_time_format(now,"%F");
@@ -303,7 +290,7 @@ static gboolean matches(Json *row,GRegex *term) {
     g_autofree char *full=g_strconcat("wb-",ref,NULL);
     if (match(term,full)) return TRUE;
     if (!GET(row,"ref")) return FALSE;
-    g_autoptr(Json) notes=rows_sql("SELECT text FROM notes WHERE item_id=?",field(row,"id"));
+    g_autoptr(Json) notes=rows_sql("SELECT text FROM visible_notes WHERE item_id=?",field(row,"id"));
     EACH(notes,i) {
         const char *s=field(AT(notes,i),"text");
         if (!hidden(s) && match(term,s)) return TRUE;

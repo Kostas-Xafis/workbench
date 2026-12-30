@@ -3,7 +3,7 @@
 // A check is something you try on a device, so it runs here one step at a time: Pass or Fail, a few words, photos.
 // Every answer is saved on the server as you give it, so you can start on the phone and finish at the desk. The
 // view is #check/<ref> (the overview), #check/<ref>/<n> (step n). When the last step is answered, Finish closes
-// the check (all passed) or files a bug per failed step and makes the check wait on them.
+// the check and files an independent bug for each failed step.
 // Other views open it with openCheckRun(ref).
 const ck = { ref: "", data: null, draft: {}, busy: false, sure: false, need: false };
 const ckEl = document.createElement("section");
@@ -112,7 +112,7 @@ function ckOverview() {
 		return `${head}<button type="button" class="ck-row ${r.result}" data-ck-step="${i + 1}"><span class="ck-badge">${ckState(r) || r.n}</span>
 			<span class="ck-rt"><span class="t">${ckPlain(r.title)}</span>${ckWhy(r) ? `<small>${esc(ckWhy(r))}</small>` : ""}</span></button>`;
 	}).join("");
-	const intro = d.item.status === "waiting" ? "This check is blocked. You can run it once the related work is done."
+	const intro = d.item.status === "waiting" ? "This check is on hold."
 		: closed ? "This check is closed."
 		: !d.started ? `${n === 1 && !d.steps[0].detail ? "One step" : `${n} step${n > 1 ? "s" : ""}`}. Try each step and choose Pass or Fail. Your progress saves automatically, even if you switch devices.`
 		: `${answered} of ${n} done${failed ? `, ${failed} failed` : ""}. Progress saved. You can continue on another device.`;
@@ -154,7 +154,7 @@ function ckEnd() {
 	const body = failed
 		? `<h2>${d.bugs.length} bug${d.bugs.length > 1 ? "s" : ""} filed</h2><p>${esc(d.summary)} out of ${d.steps.length}.</p>
 			<div class="ck-bugs">${bugs}</div>
-			<div class="ck-what">Agents received the failed steps, expected results, notes and photos. Once all the bugs are fixed, this check will return to your Inbox for another try.</div>`
+			<div class="ck-what">Agents received the failed steps, expected results, notes and photos. This check is complete. Reopen it to try again at any time.</div>`
 		: `<h2>${d.steps.length === 1 ? "Step passed" : `All ${d.steps.length} steps passed`}</h2><p>${esc(d.summary)}.</p><div class="ck-what">The check is done.</div>`;
 	return `<div class="ck-wrap">${ckTop()}<div class="ck-main"><div class="ck-end"><div class="big${failed ? " fail" : ""}">${ckIc(failed ? "cross" : "tick")}</div>${body}</div></div>
 		<footer class="ck-bar"><button type="button" class="ck-go" data-ck-back>Back to the board</button></footer></div>`;

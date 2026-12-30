@@ -30,7 +30,7 @@ const pv = {
 	slug: "", goal: null, tab: localGet("project.tab") || "work", kind: "task", sel: null,
 	// While a drag or a save of the order is under way: the ids of Next up as shown, so a poll doesn't put them back.
 	order: null, dragging: false,
-	// Waiting items' why and blockers, from their full item: id → { at: updated_at, why, on: [{ ref, title }], since }.
+	// Waiting items' latest updates, from their full item: id → { at: updated_at, why, since }.
 	waits: new Map(),
 	done: null, doneFor: "", doneShown: PJ_DONE_STEP,
 	rulings: { slug: "", focus: 0, q: "", retired: false, editing: 0, adding: false, embedded: true },
@@ -181,7 +181,6 @@ const pjLive = (i) => (typeof runActive === "function" && runActive(i.id) ? `<sp
 const runStarter = (r) => (!r.started_by || r.started_by === "kostas" || r.started_by === "web" ? setting("name") || "The owner" : r.started_by === "board" ? "The board" : r.started_by);
 function pjRunState(i) {
 	const r = typeof runActive === "function" ? runActive(i.id) : null;
-	if (i.needs_review) return chip("Review withdrawn answer", "stuck");
 	if (!r) {
 		if (i.status !== "doing" || i.stale) return "";
 		const last = [i.alive_at || "", i.updated_at || ""].sort()[1];
@@ -219,7 +218,7 @@ function pjLoadWaits(list) {
 			// A later refresh or a project change may already have replaced this request.
 			if (pv.waits.get(i.id) !== pending) return;
 			const since = [...full.notes].reverse().find((n) => /→ waiting$/.test(n.text) || /^Waits on /.test(n.text))?.at ?? null;
-			pv.waits.set(i.id, { at: i.updated_at, why: pjWaitWhy(full.notes), on: full.waits_on ?? [], since });
+			pv.waits.set(i.id, { at: i.updated_at, why: pjWaitWhy(full.notes), since });
 			pjDrawSoon();
 		}).catch(() => {
 			// A failed read should be retried on the next draw, unless a newer request has already taken over.
@@ -240,8 +239,7 @@ function pjRow(i, kind) {
 	}
 	if (kind === "waiting") {
 		const w = pv.waits.get(i.id);
-		const on = w?.on?.length ? `waits on ${w.on.map((b) => `<b>${esc(b.title)}</b>`).join(", ")}` : "";
-		const meta = [w?.why ? esc(w.why) : "", on, i.area ? esc(i.area) : ""].filter(Boolean).join(" · ") || rowMeta(i, { project: false });
+		const meta = [w?.why ? esc(w.why) : "", i.area ? esc(i.area) : ""].filter(Boolean).join(" · ") || rowMeta(i, { project: false });
 		return row(i, { meta, right: pjAge(w?.since ?? i.updated_at), selected: sel });
 	}
 	if (kind === "idea") return row(i, { meta: pjMeta(i), right: `<button type="button" class="ghost sm" data-task="${i.id}">Make it a task</button>`, selected: sel });

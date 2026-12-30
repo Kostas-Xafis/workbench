@@ -2,7 +2,7 @@
  * Running a check on a device, one step at a time (wb-28cb). A check's brief is cut into steps (the numbered list);
  * each step gets Pass or Fail, a few words and photos, saved on the server as it goes, so a run started on the phone
  * can be finished at the desk. Finishing closes the check (everything passed) or files a bug per failed step and
- * makes the check wait on them (links.ts), so it comes back to Kostas's to-do once they are done.
+ * finishes the check. The bugs can be worked on independently.
  *
  * Tables (additive): `check_runs` (one row per step of a run), `check_run_log` (one row per run: when it started
  * and finished, the outcome). The newest run of an item is its current one; a finished run stays as history until
@@ -10,7 +10,6 @@
  */
 import { addItem, addNote, getItem, inheritMark, markItem, memberAuthor, updateItem, type Db, type Item } from "./db";
 import { addImage, imageData, imageInfo, itemImages, removeImage, setImageCaption } from "./images";
-import { waitOn } from "./links";
 import { yourName } from "./settings";
 
 export function createCheckRunTables(db: Db) {
@@ -223,8 +222,7 @@ const checkItem = (db: Db, id: number): Item => {
 const latestLog = (db: Db, id: number) => db.query("SELECT * FROM check_run_log WHERE item_id = ? ORDER BY run DESC LIMIT 1").get(id) as LogRow | null;
 
 /**
- * The run that results go into. After a finished run, a check that is open again (its bugs are fixed and it
- * came back to todo) starts a new one; a finished check that stays closed or waiting shows its last run.
+ * The run that results go into. After a finished run, a check that is open again (manually reopened) starts a new one; a finished check that stays closed or waiting shows its last run.
  */
 function currentRun(db: Db, item: Item, create = false): LogRow | null {
 	let log = latestLog(db, item.id);
@@ -391,8 +389,7 @@ function bugBody(db: Db, item: Item, s: Step, total: number, words: string, righ
 
 /**
  * Ends the run. All steps passed: the check is done, with a note. Any failed: a bug per failed step (same project,
- * for an agent, with the words and the photos copied on) and the check waits on them, so it comes back to todo by
- * itself when they are finished.
+ * for an agent, with the words and the photos copied on) and the completed check keeps its results.
  */
 export function finishRun(db: Db, id: number, device = "", author = "kostas"): RunState {
 	const item = checkItem(db, id);
@@ -439,7 +436,7 @@ export function finishRun(db: Db, id: number, device = "", author = "kostas"): R
 			addNote(db, id, `Step ${s.n} failed: wb-${bug.ref} filed`, author);
 		}
 		db.query("UPDATE check_run_log SET finished_at = datetime('now'), outcome = 'failed', bugs = ? WHERE item_id = ? AND run = ?").run(JSON.stringify(bugs), id, log.run);
-		waitOn(db, id, bugs.map((b) => b.id), author);
+		updateItem(db, id, { status: "done" }, author);
 	})();
 	return runState(db, id);
 }

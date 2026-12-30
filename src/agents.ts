@@ -4,7 +4,7 @@
  * /api/items/:id/land, `wb land`), which starts a run that lands a done item's branch (dispatch.ts startLand).
  *
  * Activity distinguishes live runs and recent signals from quiet assignments. Needs attention covers failed and
- * incomplete runs, extended silence, blockers and requests for review. Delivery groups finished work by project
+ * incomplete runs, extended silence and manual holds. Delivery groups finished work by project
  * and branch. Missing branches without verified revisions stay separate. Finished lists outcomes and checks
  * for the requested window regardless of delivery status.
  *
@@ -15,7 +15,6 @@
  */
 import { getItem, itemsWithNotes, listItems, notesByItem, projects, type Db, type Item, type Note, type Project } from "./db";
 import { codeLinksOf, forgetGitReads, refsIn, repoStateOf, type CodeLinks, type PullRequest, type RepoState } from "./git";
-import { blockersOf, type LinkRef } from "./links";
 import { getRun, itemRefusal, landRefusal, liveRuns, startLand, startRefusal, type From, type Run } from "./dispatch";
 import { itemBranches, LOST_DAYS, READY_DAYS, settleLanding, wasOnIt, type ItemFacts } from "./landing";
 import { finishingNote, isChange, outcome, picsOf, type Pic } from "./outcome";
@@ -127,7 +126,6 @@ const brief = (i: Item) => ({
 	merge_target: i.merge_target ?? "",
 	verification: i.verification ?? "",
 	remaining: i.remaining ?? "",
-	needs_review: !!i.needs_review,
 	desktop: i.desktop ?? "",
 	alive: !!i.alive,
 	alive_at: i.alive_at ?? null,
@@ -196,11 +194,10 @@ export type Ready = {
 export type Stuck = {
 	item: AgentItem;
 	note?: string;
-	blocker?: Pick<LinkRef, "id" | "title" | "kind" | "project">;
 	/** A merge run that broke: the other items finished on the branch. */
 	also?: AgentItem[];
 	why: string;
-	reason: "failed" | "stopped" | "incomplete" | "review" | "quiet" | "blocked" | "waits-on-you" | "waiting" | "no-sign-of-life" | "land-failed" | "land-stopped";
+	reason: "failed" | "stopped" | "incomplete" | "quiet" | "blocked" | "waiting" | "no-sign-of-life" | "land-failed" | "land-stopped";
 	since: string;
 	run: AgentRun | null;
 	/** Run again (dispatch.ts's restart rule), or Merge it again for a merge run that broke. */
@@ -220,10 +217,8 @@ export type AgentsView = {
 	/** Branches of done items that are gone, with nothing naming them in the main branch: Ask the agent, or Drop. */
 	lost: Ready[];
 	stuck: Stuck[];
-	/** Items that wait on an answer of Konstantinos's: in the Inbox, so not stuck, nor counted as it. */
-	waits_on_you: Stuck[];
 	finished: Finished[];
-	counts: { running: number; quiet: number; blocked: number; waits_on_you: number; ready: number; lost: number; stuck: number; finished: number };
+	counts: { running: number; quiet: number; blocked: number; ready: number; lost: number; stuck: number; finished: number };
 	/** Whether this client may start agents now (on, limits), and why not: Run again and Merge it need it too. */
 	start: { allowed: boolean; why: string };
 	/** What the board couldn't know (git state on the cloud board, a folder git can't read), in words. */
@@ -277,7 +272,6 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 	const doneIds = (
 		db.query(`SELECT id FROM items WHERE owner = 'agent' AND status = 'done'
 			AND project IN (SELECT value FROM json_each(?))
-			AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL))
 			AND (done_at >= ? OR (branch != '' AND done_at >= ?))
 			ORDER BY done_at DESC, id DESC`).all(scope, since, readyFrom) as { id: number }[]
 	).map((r) => r.id);
@@ -385,11 +379,10 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 	};
 	const openReady: { i: Item; work: OpenWork }[] = [];
 
-	// ---- Stuck, and what waits on an answer ----
+	// ---- Stuck and on hold ----
 	const stuck: Stuck[] = [];
 	const quiet: Stuck[] = [];
 	const blocked: Stuck[] = [];
-	const waitsOnYou: Stuck[] = [];
 	for (const i of open) {
 		if (taken.has(i.id)) continue;
 		const last = latestRun(i.id);
@@ -399,32 +392,18 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 			return { kind: "run" as const, allowed: !why, why };
 		};
 		// Why it's stuck, and what there is of it already: a run that failed after the work was done reads as such.
-		const add = (why: string, reason: Stuck["reason"], at: string, link?: LinkRef) => {
-			const dest = reason === "waits-on-you" ? waitsOnYou : reason === "quiet" ? quiet : reason === "blocked" ? blocked : stuck;
-			const blocker = link && { id: link.id, title: link.title, project: link.project, kind: link.kind };
+		const add = (why: string, reason: Stuck["reason"], at: string) => {
+			const dest = reason === "quiet" ? quiet : reason === "blocked" ? blocked : stuck;
 			dest.push({
 				item: brief(i), why: work ? `${why} · ${workWords(i, work)}` : why, reason, since: at, run: runBrief(last),
-				note: firstLine(lastWords(notesOf(i.id))?.text ?? ""), blocker,
-				again: reason === "quiet" || reason === "blocked" || reason === "review" ? { kind: "run", allowed: false, why } : again(),
+				note: firstLine(lastWords(notesOf(i.id))?.text ?? ""),
+				again: reason === "quiet" || reason === "blocked" ? { kind: "run", allowed: false, why } : again(),
 			});
 		};
-		if (i.needs_review) {
-			add("An answer was withdrawn", "review", i.updated_at);
-			continue;
-		}
-		// A real dependency takes precedence over an earlier failed attempt. Never include a hidden project's title.
-		if (i.status === "waiting") {
-			const links = blockersOf(db, i.id).filter((b) => OPEN.includes(b.status) && !b.answer);
-			const seen = links.filter((b) => !q.visible || q.visible.has(b.project));
-			const ask = seen.find((b) => b.owner === "kostas");
-			if (ask) add(`waits on you: ${ask.title}`, "waits-on-you", i.updated_at, ask);
-			else if (links.length) add("Waiting for another item", "blocked", i.updated_at, seen[0]);
-			if (links.length) continue;
-		}
 		// A run moved to Claude Desktop goes on there: not stuck.
 		if (last?.ended_at && !last.moved && (last.incomplete || last.status === "failed" || last.status === "stopped")) {
 			const what = last.kind === "land" ? "its merge run" : "its run";
-			if (last.incomplete) add("Run ended without a result or blocker", "incomplete", last.ended_at);
+			if (last.incomplete) add("Run ended without a result", "incomplete", last.ended_at);
 			else if (last.status === "failed") add(`${what} failed${last.error ? `: ${last.error}` : ""}`, "failed", last.ended_at);
 			else add(`${what} was stopped`, "stopped", last.ended_at);
 			continue;
@@ -552,9 +531,8 @@ export async function agentsView(db: Db, q: { project?: string; since?: string; 
 		ready,
 		lost,
 		stuck,
-		waits_on_you: waitsOnYou,
 		finished,
-		counts: { running: running.length, quiet: quiet.length, blocked: blocked.length, waits_on_you: waitsOnYou.length, ready: ready.length, lost: lost.length, stuck: stuck.length, finished: finished.length },
+		counts: { running: running.length, quiet: quiet.length, blocked: blocked.length, ready: ready.length, lost: lost.length, stuck: stuck.length, finished: finished.length },
 		start: startOk,
 		limits,
 	};

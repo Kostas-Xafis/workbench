@@ -15,17 +15,14 @@ static Json *next_for_agent(const char *project) {
     if(prior) return prior;
     Json *i=one_sql("SELECT i.* FROM items i JOIN projects p ON p.slug=i.project AND p.archived_at IS NULL"
         " WHERE i.project=? AND i.status='todo' AND i.owner='agent' AND i.kind<>'idea'"
-        " AND i.needs_review=0 AND i.member_touched='' AND (i.taken_by IN ('','kostas') OR"
+        " AND i.member_touched='' AND (i.taken_by IN ('','kostas') OR"
         " max(i.updated_at,coalesce(i.taken_at,''),coalesce(i.alive_at,''))<=datetime('now','-3 days'))"
-        " AND NOT EXISTS (SELECT 1 FROM item_links WHERE item_id=i.id)"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.item_id WHERE l.blocker_id=i.id AND b.member_touched<>'')"
         " AND NOT EXISTS (SELECT 1 FROM runs WHERE item_id=i.id AND ended_at IS NULL)"
         " AND NOT EXISTS (SELECT 1 FROM work_attempts WHERE item_id=i.id AND ended_at IS NULL)"
         " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run')"
-        " AND (r.status IN ('failed','stopped') OR r.incomplete<>0) AND NOT EXISTS"
-        " (SELECT 1 FROM resume_requests WHERE item_id=i.id AND state='pending'))"
+        " AND (r.status IN ('failed','stopped') OR r.incomplete<>0))"
         " ORDER BY i.rank IS NULL,i.rank,i.priority,i.id LIMIT 1",project);
-    if(!i) fail("No eligible task. Check blockers or held attempts.");
+    if(!i) fail("No eligible task. Check held attempts.");
     return i;
 }
 
@@ -53,11 +50,6 @@ static gboolean guard_agent(Json *i,const char *status,gboolean creating) {
     g_autoptr(Json) held=one_sql("SELECT 1 FROM items WHERE id=? AND taken_by<>'' AND taken_by<>?"
         " AND max(updated_at,coalesce(taken_at,''),coalesce(alive_at,''))>datetime('now','-3 days')",id,run?s(run,"person"):person());
     if(held) return fail("Someone else has taken the item.");
-    if(*status && !EQ(status,"waiting") && !EQ(status,"dropped")) {
-        if(json_object_get_boolean(GET(i,"needs_review"))) return fail("Review the withdrawn answer before continuing.");
-        g_autoptr(Json) blocked=one_sql("SELECT 1 FROM item_links WHERE item_id=?",id);
-        if(blocked) return fail("Resolve the blockers first.");
-    }
     if(*status && (EQ(current,"done") || EQ(current,"dropped")) && !EQ(current,status))
         return fail("Reopen the item explicitly on the board.");
     if(!EQ(status,"doing") || (!board.capturing && !EQ(s(i,"owner"),"agent"))) return TRUE;
@@ -76,7 +68,6 @@ static gboolean guard_agent(Json *i,const char *status,gboolean creating) {
         APPLY("UPDATE work_attempts SET ended_at=datetime('now') WHERE item_id=? AND ended_at IS NULL",id);
         APPLY("INSERT INTO work_attempts(attempt,item_id,person,provider,session,device,run_id,folder)"
             " VALUES(?,?,?,?,?,?,?,COALESCE((SELECT path FROM projects WHERE slug=?),''))",key,id,person(),provider,session,device,run?s(run,"id"):NULL,s(i,"project"));
-        APPLY("UPDATE resume_requests SET state='claimed',attempt=? WHERE item_id=? AND state='pending'",key,id);
         PUT(board.body,"_attempt",STR(key));
     } else PUT(board.body,"_attempt",REF(GET(a,"attempt")));
     APPLY("UPDATE items SET session_provider=?,session_device=?,alive_at=datetime('now') WHERE id=?",provider,device,id);

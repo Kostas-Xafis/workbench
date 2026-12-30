@@ -371,8 +371,7 @@ export async function landingNightly(db: Db, last: { get(): number; set(ms: numb
 	if (now - last.get() < NIGHT_MS) return null;
 	last.set(now);
 	const from = sqlTime(now - READY_DAYS * 86400e3);
-	const ids = db.query(`SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND branch != '' AND done_at >= ?
-		AND NOT (kind = 'decision' AND answer != '' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id = items.id AND revoked_at IS NULL))`).all(from) as { id: number }[];
+	const ids = db.query(`SELECT id FROM items WHERE owner = 'agent' AND status = 'done' AND branch != '' AND done_at >= ?`).all(from) as { id: number }[];
 	const items = ids.map((r) => getItem(db, r.id)!).filter(Boolean);
 	const list = projects(db).filter((p) => !p.archived_at && items.some((i) => i.project === p.slug));
 	const before = items.filter((i) => landedNote(i.notes)).length;

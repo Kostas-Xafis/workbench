@@ -210,12 +210,12 @@ static int overview(void) {
     } else {
         gboolean next=TOOL("next");
         AUT goal=one_sql("SELECT id,title,due FROM goals WHERE project=? AND status='open' ORDER BY active DESC,sort,id LIMIT 1",slug);
-        AUT list=rows_sql("SELECT i.*,(SELECT count(*) FROM item_links l JOIN items w ON w.id=l.item_id WHERE l.blocker_id=i.id AND w.status='waiting') unblocks"
+        AUT list=rows_sql("SELECT i.*"
             " FROM items i WHERE (?1='' OR project=?1) AND (?2='0' OR owner='agent') AND (status IN " OPEN " OR (?3='1' AND done_at>=coalesce(nullif(?4,''),datetime('now','-1 day'))))"
-            " ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,rank IS NULL,rank,goal_id=?5 DESC,priority,unblocks DESC,id",slug,next?"1":"0",today?"1":"0",ARG("since"),field(goal,"id"));
+            " ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,rank IS NULL,rank,goal_id=?5 DESC,priority,id",slug,next?"1":"0",today?"1":"0",ARG("since"),field(goal,"id"));
         if(next) g_string_append_printf(t,"Pick the next open agent task in %s, in order. Read it with get_item before starting.\n",slug);
         else if(today) g_string_append(t,"Here is today's brief. Summarize what needs attention and what agents finished.\n");
-        else if(m.prompt) g_string_append_printf(t,"Write a short status of %s. Include decisions that unblock the most work, stalled work and git loose ends.\n",slug);
+        else if(m.prompt) g_string_append_printf(t,"Write a short status of %s. Include open decisions, stalled work and git loose ends.\n",slug);
         if(p) g_string_append_printf(t,"# %s (%s) · %s",field(p,"name"),slug,field(p,"path"));
         if(goal) g_string_append_printf(t,"\nActive goal: #%s %s %s",field(goal,"id"),field(goal,"title"),field(goal,"due"));
         if(!COUNT(list)) g_string_append(t,"\n(nothing open)");

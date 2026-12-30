@@ -39,7 +39,7 @@ add("/manifest.webmanifest","application/manifest+json",Buffer.from(await (await
 const defs=settingDefs();
 defs.name.default="Konstantinos";
 const choices:Record<string,readonly unknown[]>={
-    "agents.kind":AGENT_KINDS,"agents.unblocked":["tell","send"],"agents.autopilot-trackers":["bad","warn","off"],
+    "agents.kind":AGENT_KINDS,"agents.autopilot-trackers":["bad","warn","off"],
     "agents.codex-model":["",...CODEX_MODELS],"agents.codex-effort":["",...AGENT_EFFORTS],
     "agents.model":["",...AGENT_MODELS],"agents.effort":["",...AGENT_EFFORTS],"agents.mode":["",...AGENT_MODES],
     "share.default-hours":SHARE_HOURS,"share.max-hours":SHARE_HOURS,"setup.steps":SETUP_STEPS,

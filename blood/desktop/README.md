@@ -45,7 +45,7 @@ In **Inbox**, switch between Decide, Do and Review. Read a brief, answer a decis
 | Ctrl + / − / 0 | Change or reset zoom |
 | Ctrl M / W / Q | Minimize, close or quit |
 
-**More** on an item provides status changes, handoffs, deferral, pictures and agent operations. Actions depend on the item. Select a linked item to follow a dependency. Decisions accept a single option, several options or written answers. Checks save results step by step.
+**More** on an item provides status changes, handoffs, deferral, pictures and agent operations. Actions depend on the item. Decisions accept a single option, several options or written answers. Checks save results step by step.
 
 Jobs, Catch up, Reports, Links, Trackers, Permissions, Settings, Usage and Analytics open in the main window. The dashboards filter by date range, project and metric. The vault, item editor and detailed operations use native dialogs. The report reader offers version selection, interactive board data and saved state. Sharing is available on a local board.
 

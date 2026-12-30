@@ -13,7 +13,7 @@
  * - **Runs.** startRun runs here, checks and all; only the process starts on the computer. The helper sends each
  *   run's output as it comes and how it ended; dispatch.ts writes them (save, endRun). Stop asks that computer.
  * - **Idle costs nothing.** The helper's pings are answered without waking the board, and it ticks (trackers that
- *   are due, unblocked work) only when the board says something will be due.
+ *   are due, autopilot) only when the board says something will be due.
  * - **What the page polls** (git state, commits and pull requests, GitHub runs, logos, Usage) is kept in
  *   `helper_cache` and asked again in the background when it's old, so the page never waits on a computer twice.
  */
@@ -38,7 +38,6 @@ import {
 	runsInfo,
 	save,
 	startRefusal,
-	sendUnblocked,
 	startRun,
 	type From,
 	type Launch,
@@ -94,7 +93,7 @@ type ToHelper =
 	| { t: "job"; id: number; kind: string; payload: unknown }
 	| { t: "stop"; id: number; tag?: string }
 	| { t: "ack"; id: number }
-	/** When to tick next: when the next tracker is due (a minute at most while unblocked work is sent by itself). */
+	/** When to tick next: when the next tracker is due (a minute at most while autopilot is on). */
 	| { t: "next"; ms: number };
 
 type RunRef = { id: number; tag: string; pid: number; unit: string; status: string; started_at: string };
@@ -894,13 +893,12 @@ export class Helpers {
 		return [{ t: "welcome", device, name: hello.name, runs, orphans }, ...runs.filter((r) => r.status === "stopped" && r.pid).map((r) => ({ t: "stop" as const, id: r.id, tag: r.tag }))];
 	}
 
-	/** Every 15 s from a helper: the trackers that are due, unblocked work Settings says to send, and autopilot. */
+	/** Every 15 s from a helper: the trackers that are due, and autopilot. */
 	private async tick() {
 		if (this.ticking) return;
 		this.ticking = true;
 		try {
 			for (const t of await runDue(this.db)) if (t.error) console.log(`tracker ${t.ref}: ${t.error}`);
-			for (const r of await sendUnblocked(this.db)) console.log(`agents: run #${r.id} on wb-${r.ref} started by itself`);
 			for (const r of await runAutopilot(this.db)) console.log(`agents: run #${r.id} on wb-${r.ref} started by autopilot`);
 			// The landing desk's daily pass, with a computer that can do it; not waited for (it asks the computer).
 			if (this.lander())
@@ -923,7 +921,7 @@ export class Helpers {
 			)
 			.get() as { s: number | null } | null;
 		let ms = row?.s == null ? 600e3 : row.s * 1000;
-		if (getSetting<boolean>(this.db, "agents.on") && (getSetting<string>(this.db, "agents.unblocked") === "send" || autopilotAny(this.db))) ms = Math.min(ms, 60e3);
+		if (getSetting<boolean>(this.db, "agents.on") && autopilotAny(this.db)) ms = Math.min(ms, 60e3);
 		return Math.max(15e3, Math.min(600e3, ms));
 	}
 

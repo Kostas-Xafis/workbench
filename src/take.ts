@@ -72,7 +72,7 @@ function takeLocked(db: Db, id: number, person: string, by: string, o: { over?: 
 	if (attempt && o.over) {
 		if (person !== OWNER_ID && person !== attempt.person) throw new Error("Only the owner can release another person's agent.");
 		releaseAttempt(db, id);
-		updateItem(db, id, { status: i.waiting_on ? "waiting" : "todo", session: "" }, by);
+		updateItem(db, id, { status: "todo", session: "" }, by);
 		db.query("UPDATE items SET session_provider = '', session_device = '', alive_at = NULL WHERE id = ?").run(id);
 		addNote(db, id, "The previous assignment was released for handoff.", by);
 	} else if (attempt && attempt.person !== person) throw new Error("An agent holds this task. Request a handoff first.");

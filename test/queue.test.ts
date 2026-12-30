@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { addItem, getItem, updateItem } from "../src/db";
 import { needsKostas, sqlTime } from "../src/asks";
 import { addGoal } from "../src/goals";
-import { waitOn } from "../src/links";
 import { briefOpening, buildQueue, checkSteps, deferItem, GIVE_BACK, giveBack, MAX_GROUP, parseDeferUntil } from "../src/queue";
 import { freshDb } from "./helpers";
 
@@ -18,15 +17,13 @@ const titles = (db: Db, project = "") => buildQueue(db, { project }).items.map((
 const notes = (db: Db, id: number) => getItem(db, id)!.notes.map((n) => n.text);
 
 describe("the order", () => {
-	test("what unblocks most, priority, deadlines soon, active goal, then the oldest", () => {
+	test("priority, deadlines soon, active goal, then the oldest", () => {
 		const db = freshDb();
 		const old = ask(db, "Name the release");
 		age(db, old, 9);
 		const newer = ask(db, "Word the welcome screen");
 		age(db, newer, 2);
 		const p1 = ask(db, "Launch blocker", { priority: 1 });
-		const blocker = ask(db, "Holds up two tasks");
-		for (const t of ["Build A", "Build B"]) waitOn(db, addItem(db, { title: t, project: "demo", kind: "task", owner: "agent" }, "agent"), [blocker], "agent");
 		const g = addGoal(db, { project: "demo", title: "First release", active: true });
 		const goal = ask(db, "Serves the goal", { goal_id: g.id });
 		const soon = ask(db, "Goes ahead tomorrow", { default_answer: "Yes", decide_by: "in 1 day" });
@@ -35,7 +32,6 @@ describe("the order", () => {
 		const p3 = ask(db, "Some day", { priority: 3 });
 		age(db, p3, 20);
 		expect(titles(db)).toEqual([
-			"Holds up two tasks",
 			"Launch blocker",
 			"Goes ahead tomorrow",
 			"Serves the goal",
@@ -44,7 +40,6 @@ describe("the order", () => {
 			"Choose the icon set",
 			"Some day",
 		]);
-		expect(buildQueue(db).items.find((i) => i.id === blocker)!.unblocks).toBe(2);
 		expect(buildQueue(db).items.find((i) => i.id === goal)!.goal).toMatchObject({ goal: "First release", rank: 1, active: true });
 		void [p1, soon];
 	});

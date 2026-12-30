@@ -357,9 +357,7 @@ static void pj_wait(const char *key,json_object *item) {
     GtkWidget *meta = g_object_get_data(G_OBJECT(list),key);
     if (!meta) return;
     GString *info = g_string_new("");
-    json_object *blockers=PJ(item,"waits_on"), *notes=PJ(item,"notes");
-    for (size_t i=0;i<ed_count(blockers);i++)
-        g_string_append_printf(info,"%s%s",i ? ", " : "Waiting on ",strfield(ed_at(blockers,i),"title"));
+    json_object *notes=PJ(item,"notes");
     for (size_t n=ed_count(notes);n;n--) {
         const char *text = strfield(ed_at(notes,n-1),"text");
         if (!*text || !strcmp(text,"created") || strstr(text," → ") || g_str_has_prefix(text,"Waits on ") || g_str_has_prefix(text,"Unblocked:")) continue;

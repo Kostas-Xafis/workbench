@@ -506,7 +506,7 @@ export function startHelper(cfg: SyncConfig, o: HelperOptions = {}) {
 		}
 	}
 
-	// Ticks: the cloud board reads due trackers and sends unblocked work then. It says when the next one is worth
+	// Ticks: the cloud board reads due trackers and checks autopilot then. It says when the next one is worth
 	// it ("next"), so an idle board isn't woken every few seconds; a minute when it doesn't say.
 	let tickTimer: ReturnType<typeof setTimeout> | undefined;
 	function schedule(ms: number) {

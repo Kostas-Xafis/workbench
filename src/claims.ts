@@ -60,9 +60,6 @@ export function guardWrite(db: Db, id: number, who: Identity, status?: string) {
 		throw new Error("That assignment has ended. Claim the task again before changing its status.");
 	const no = takenRefusal(db, i, run?.person ?? who.person ?? OWNER_ID);
 	if (no) throw new Error(no);
-	if (i.needs_review && status && status !== "waiting" && status !== "dropped") throw new Error("An answer was withdrawn. Review the decision before continuing.");
-	if (i.waiting_on && status && status !== "waiting" && status !== "dropped")
-		throw new Error(`wb-${i.ref} still waits on ${i.waits_on.map((b) => "wb-" + b.ref).join(", ")}. Resolve the blockers first.`);
 	if (status && ["done", "dropped"].includes(i.status) && status !== i.status)
 		throw new Error(`wb-${i.ref} is ${i.status}. Reopen it explicitly on the board.`);
 	return i;
@@ -71,8 +68,6 @@ export function guardWrite(db: Db, id: number, who: Identity, status?: string) {
 /** Common eligibility for suggested work, automatic dispatch and external agents. */
 export function unavailable(db: Db, i: Item, person = OWNER_ID): string | undefined {
 	if (i.status !== "todo" || i.owner !== "agent" || i.kind === "idea") return "Choose an agent task in to-do.";
-	if (i.needs_review) return "An answer was withdrawn. Review the task first.";
-	if (i.waiting_on) return "Resolve the blockers first.";
 	if (getProject(db, i.project)?.archived_at) return "Reopen the project first.";
 	if (running(db, i.id)) return "An agent is already working on it.";
 	const a = active(db, i.id);
@@ -86,8 +81,7 @@ export function nextTask(db: Db, project: string, who: Identity = {}) {
 
 export function heldForRetry(db: Db, id: number) {
 	const last = db.query("SELECT status, incomplete FROM runs WHERE item_id = ? AND kind = 'run' ORDER BY id DESC LIMIT 1").get(id) as { status: string; incomplete: number } | null;
-	return !!last && (last.status === "stopped" || last.status === "failed" || !!last.incomplete)
-		&& !db.query("SELECT 1 FROM resume_requests WHERE item_id = ? AND state = 'pending'").get(id);
+	return !!last && (last.status === "stopped" || last.status === "failed" || !!last.incomplete);
 }
 
 function record(db: Db, id: number, who: Identity) {
@@ -96,20 +90,15 @@ function record(db: Db, id: number, who: Identity) {
 	const folder = who.folder || (db.query("SELECT p.path FROM projects p JOIN items i ON p.slug = i.project WHERE i.id = ?").get(id) as {path:string} | null)?.path || "";
 	db.query("INSERT INTO work_attempts(attempt, item_id, person, provider, session, device, run_id, folder) VALUES (?,?,?,?,?,?,?,?)")
 		.run(attempt, id, who.person || OWNER_ID, who.board ? "board" : providerName(who.provider), who.session ?? "", who.device ?? "", who.run ?? null, folder);
-	db.query("UPDATE resume_requests SET state = 'claimed', attempt = ? WHERE item_id = ? AND state = 'pending'").run(attempt, id);
 	return attempt;
 }
 
 /** Run check, INSERT and bind share one immediate transaction, with no external process call inside. */
-export function reserveRun(db: Db, id: number, kind: string, continues?: number, request?: number) {
+export function reserveRun(db: Db, id: number, kind: string, continues?: number) {
 	const i = getItem(db, id);
 	if (!i || running(db, id)) throw new Error("Another run already reserved this task.");
 	if (kind !== "run") return;
 	if (getProject(db, i.project)?.archived_at) throw new Error("Reopen the project first.");
-	if (i.needs_review) throw new Error("An answer was withdrawn. Review the task first.");
-	if (i.waiting_on) throw new Error("The task is blocked. Resolve its dependencies first.");
-	if (request !== undefined && !db.query("SELECT 1 FROM resume_requests WHERE id = ? AND item_id = ? AND state = 'pending'").get(request, id))
-		throw new Error("This handoff was already claimed or withdrawn.");
 	if (!continues && (i.owner !== "agent" || i.kind === "idea" || i.status === "done" || i.status === "dropped"))
 		throw new Error("The task is no longer available.");
 	const a = active(db, id);
@@ -130,7 +119,7 @@ export function claim(db: Db, target: number | string, who: Identity, patch: Ite
 				WHERE i.project = ? AND a.ended_at IS NULL ORDER BY a.rowid DESC`).all(target) as (Attempt & {item_id: number})[])
 				.find(a => mine(a, who)) : undefined;
 		const id = typeof target === "number" ? target : existing?.item_id ?? nextTask(db, target, who)?.id;
-		if (id == null) throw new Error("No eligible task. Check blockers or held attempts.");
+		if (id == null) throw new Error("No eligible task. Check held attempts.");
 		const run = running(db, id);
 		const a = active(db, id);
 		const current = getItem(db, id);
@@ -159,15 +148,13 @@ export function handoff(db: Db, id: number) {
 	const notes = i.notes.filter((n) => n.text !== "created" && !/^(status|branch|session):|^body edited/.test(n.text));
 	const goal = i.goal_id ? db.query("SELECT title,substr(body,1,640) AS body FROM goals WHERE id = ?").get(i.goal_id) : null;
 	const rulings = listRulings(db, { project: i.project }).filter((r) => !r.drafted);
-	const decisions = db.query(`SELECT answer FROM item_resolutions WHERE item_id = ? AND revoked_at IS NULL
-		AND outcome = 'answered' ORDER BY id DESC LIMIT 3`).all(id) as {answer:string}[];
 	return {
 		ref: "wb-" + i.ref, version: i.version, objective: i.title, brief: i.body.slice(0, 1800),
-		goal, decisions: decisions.map(d => d.answer), answer: i.answer || undefined, answer_source: i.answer_source || undefined, acceptance: i.acceptance || "See the brief. Report what you checked and any remaining risk.",
+		goal, answer: i.answer || undefined, answer_source: i.answer_source || undefined, acceptance: i.acceptance || "See the brief. Report what you checked and any remaining risk.",
 		rulings: rulings.slice(0, 6).map((r) => r.text.slice(0, 300)), more_rulings: Math.max(0, rulings.length - 6),
-		blockers: i.waits_on.map((b) => "wb-" + b.ref), branch: i.branch, revision: i.revision, merge_target: i.merge_target, verification: i.verification, remaining: i.remaining,
+		branch: i.branch, revision: i.revision, merge_target: i.merge_target, verification: i.verification, remaining: i.remaining,
 		latest: notes.slice(-3).map((n) => ({ by: n.author, text: n.text.slice(0, 480) })),
 		evidence: i.images.slice(-4).map(({ id, caption }) => ({ id, caption })),
-		next: i.waiting_on ? "Resolve blockers" : i.remaining || (i.status === "done" ? "Check delivery" : "Work through the acceptance checks"),
+		next: i.remaining || (i.status === "done" ? "Check delivery" : "Work through the acceptance checks"),
 	};
 }

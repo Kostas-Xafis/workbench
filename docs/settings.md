@@ -57,7 +57,7 @@ Boards made before organizations had one name for the whole board (Settings → 
 - **Apply defaults after:** how many days an ask with a default waits when the agent gives no date (default 3; 0: only on a date the agent gives).
 - **Agents may ask for secrets** (on by default): through the vault's password window. Off, every request is refused.
 - **Default assignments**: for each kind, whether a new item goes to you or to an agent when nobody says (on New, from `add_item`, from `wb add` and `wb import`). By default decisions, setup, checks, reviews and notices go to you; bugs, tasks and ideas to agents. Items already on the board stay with whoever has them.
-- **Starting agents** lets you choose Claude Code or DeepSeek Harness, enable runs, allow phone access and decide whether to restart unblocked work automatically.
+- **Starting agents** lets you choose Claude Code or DeepSeek Harness, enable runs and allow phone access.
 - **Model and effort** sets the defaults for Claude Code. DeepSeek Harness uses its own settings.
 - **Permissions** controls how Claude Code handles actions that need approval. You can override the mode for one item. See [Model, effort and mode](agents.md#model-effort-and-mode).
 - **Run limits** caps simultaneous runs, daily starts and daily usage. The defaults are one run at a time, five per day and no spending cap.

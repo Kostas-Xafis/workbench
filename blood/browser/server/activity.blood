@@ -16,7 +16,6 @@ extern service Activity {
     fn init() = "activity_init"
     fn follow() = "activity_follow"
     fn expire() = "activity_expire"
-    fn unblocked() = "activity_unblocked"
     fn schedule() = "activity_schedule"
     fn close() = "activity_shutdown"
 }
@@ -81,7 +80,6 @@ fn activity_tick() needs { Activity } {
     Activity.init()
     Activity.follow()
     Activity.expire()
-    Activity.unblocked()
     Activity.schedule()
 }
 

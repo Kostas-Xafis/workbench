@@ -60,8 +60,7 @@ if (app?.core) {
 const NOTIFY_KINDS = [
 	["needs", "New requests", "Someone assigns you a decision, check, review or setup step."],
 	["done", "Completed work", "An agent marks an item as done."],
-	["stuck", "Blocked work", "An agent needs an answer or another task to finish first."],
-	["resumed", "Work ready to resume", "An answer arrives or a blocking task is complete."],
+	["stuck", "Work on hold", "An agent pauses a task."],
 	["reports", "Reports", "Someone publishes or updates a report."],
 	["trackers", "Status trackers", "A tracker reports a warning or error, or stops updating."],
 ];
@@ -146,7 +145,6 @@ function summarise(held) {
 		n("needs") && (n("needs") === 1 ? "1 item needs your attention" : `${n("needs")} items need your attention`),
 		n("done") && (n("done") === 1 ? "1 item completed" : `${n("done")} items completed`),
 		n("stuck") && (n("stuck") === 1 ? "1 agent is waiting" : `${n("stuck")} agents are waiting`),
-		n("resumed") && (n("resumed") === 1 ? "1 agent can resume work" : `${n("resumed")} agents can resume work`),
 		n("reports") && `${n("reports")} report${s(n("reports"))} added or updated`,
 		n("trackers") && `${n("trackers")} tracker${s(n("trackers"))} to check`,
 	].filter(Boolean);
@@ -171,7 +169,6 @@ async function notifyCheck() {
 			if (mine(i) && !mine(was)) ev("needs", `Needs you · ${where}`, `${i.kind}: ${i.title}`, `wb-${i.ref}`, { item: i.id });
 			else if (i.owner === "agent" && i.status === "done" && was && was.status !== "done") ev("done", `Done · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 			// Back to todo from waiting on another item: the answer or the finished work it waited for came in (links.ts).
-			else if (i.owner === "agent" && i.status === "todo" && was && was.status === "waiting" && was.waiting_on > 0) ev("resumed", `Ready to resume · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 			else if (i.owner === "agent" && i.status === "waiting" && was && was.status !== "waiting") ev("stuck", `Agent waiting · ${where}`, i.title, `wb-${i.ref}`, { item: i.id });
 		}
 		// A tracker that starts to warn, turns bad, or stops reading.

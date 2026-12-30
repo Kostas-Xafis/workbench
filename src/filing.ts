@@ -6,12 +6,11 @@
  * Only agents are checked: their brief (brief.ts), the cap on open asks, a way out for every ask (wayOut, asks.ts),
  * and rulings their ask may repeat. What Kostas files for himself always goes on as he wrote it.
  */
-import { guardWrite, claim, type Identity } from "./claims";
+import { claim, type Identity } from "./claims";
 import { addItem, getItem, type Db, type Item, type ItemPatch } from "./db";
 import { capRefusal, DEFAULT_KINDS, deadlineText, wayOut } from "./asks";
-import { checkBrief, runAccessFailure, RUN_ACCESS_MESSAGE } from "./brief";
+import { checkBrief } from "./brief";
 import { addImage, type Prepared } from "./images";
-import { linkRefusal, waitOn } from "./links";
 import { ASKING_KINDS, similarRulings } from "./rulings";
 import { ownerFor, yourName } from "./settings";
 
@@ -27,10 +26,6 @@ export type Filing = {
 	attach?: string;
 	/** Pictures to put on it: how many, and a reader run only once the checks pass (a wrong path files nothing). */
 	images?: { count: number; read: () => Promise<{ image: Prepared; caption: string }[]> };
-	/** Items it waits on. */
-	waitsOn?: number[];
-	/** An item that waits on this new one. */
-	blocks?: number;
 	who?: Identity;
 };
 
@@ -52,8 +47,6 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 	let warnings: string[] = [];
 	let gave = false;
 	if (f.byAgent) {
-		if (f.blocks !== undefined && kind === "setup" && (runAccessFailure.test(item.title) || runAccessFailure.test(item.body ?? "")))
-			throw new Refusal(RUN_ACCESS_MESSAGE);
 		const brief = checkBrief(
 			{ title: item.title, body: item.body ?? "", kind, owner },
 			{ name: yourName(db), images: f.images?.count ?? 0, attach: f.attach ?? "attach a screenshot" },
@@ -68,26 +61,13 @@ export async function fileItem(db: Db, f: Filing): Promise<Filed> {
 			throw new Refusal((e as Error).message);
 		}
 	}
-	const waitsOn = f.waitsOn ?? [];
-	if (f.blocks !== undefined) {
-		const b = getItem(db, f.blocks);
-		if (!b) throw new Refusal(`no item #${f.blocks}`);
-		if (b.status === "done" || b.status === "dropped") throw new Refusal(`wb-${b.ref} is ${b.status}: it can't wait on anything`);
-		if (waitsOn.includes(f.blocks)) throw new Refusal(`the new item can't both wait on wb-${b.ref} and block it`);
-	}
-	// What it would wait on, checked before it's filed: a refused link files nothing.
-	const no = linkRefusal(db, 0, waitsOn, f.author) || (f.blocks !== undefined ? linkRefusal(db, f.blocks, [], f.author) : "");
-	if (no) throw new Refusal(no);
 	const images = f.images ? await f.images.read() : [];
 	let attempt: string | undefined;
 	const id = db.transaction(() => {
-		if (f.blocks !== undefined && f.who) guardWrite(db, f.blocks, f.who, "waiting");
 		const doing = item.status === "doing" && owner === "agent" && !!f.who;
 		const id = addItem(db, { ...item, kind, ...(doing ? { status: "todo" } : {}) }, f.author);
 		for (const m of images) addImage(db, id, m.image, m.caption, f.author);
-		if (doing && !waitsOn.length) attempt = claim(db, id, { ...f.who, version: undefined, attempt: undefined }, {}, f.author).attempt;
-		if (waitsOn.length) waitOn(db, id, waitsOn, f.author);
-		if (f.blocks !== undefined) waitOn(db, f.blocks, [id], f.author);
+		if (doing) attempt = claim(db, id, { ...f.who, version: undefined, attempt: undefined }, {}, f.author).attempt;
 		return id;
 	}).immediate();
 	const i = getItem(db, id)!;

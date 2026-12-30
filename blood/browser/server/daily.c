@@ -8,8 +8,7 @@ extern void access_notify(void);
 
 #define SAME(a,b) (!g_strcmp0((a),(b)))
 #define PATH_SELECT "coalesce((SELECT f.path FROM project_folders f WHERE f.device='' AND f.project=p.slug ORDER BY f.how='set' DESC LIMIT 1),p.path) path"
-#define RECENT_DONE "owner='agent' AND branch<>'' AND status='done' AND done_at>=datetime('now','-60 days') " \
-    "AND NOT (kind='decision' AND answer<>'' AND EXISTS(SELECT 1 FROM item_resolutions WHERE blocker_id=items.id AND revoked_at IS NULL))"
+#define RECENT_DONE "owner='agent' AND branch<>'' AND status='done' AND done_at>=datetime('now','-60 days')"
 #define NOT_LANDED "NOT EXISTS(SELECT 1 FROM notes WHERE item_id=items.id AND author='workbench' AND text LIKE 'Landed: found in %')"
 
 static gint64 last_landing;

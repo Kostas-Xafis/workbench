@@ -9,7 +9,6 @@ import { runCli, type CliCtx } from "../src/cli";
 import { addItem, addNote, getItem, updateItem, type Db } from "../src/db";
 import { addImage } from "../src/images";
 import { agentTask } from "../src/integrate";
-import { waitOn } from "../src/links";
 import { deferItem, giveBack } from "../src/queue";
 import { takeFor } from "../src/take";
 import { freshDb } from "./helpers";
@@ -39,7 +38,8 @@ describe("wb tidy --authors", () => {
 			addImage(db, a, PNG, "The list, sorted by date", ME);
 			updateItem(db, a, { title: "Sort the list by date", body: "More." }, ME);
 			const b = add(db, "Pick an order", { kind: "decision" });
-			waitOn(db, a, [b], ME);
+			updateItem(db, a, { status: "waiting" }, ME);
+			addNote(db, a, `Waits on wb-${getItem(db, b)!.ref} (Pick an order)`, ME);
 			addNote(db, a, "needs the order first", ME);
 			updateItem(db, a, { status: "done" }, ME, "sort-list: sorted");
 		});

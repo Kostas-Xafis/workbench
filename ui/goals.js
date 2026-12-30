@@ -2,20 +2,17 @@
 
 // A project's active goal shows in its page's header (project.js), with its progress; a click there shows only its
 // work (#project/<slug>/goal/<id>). A goal is added, changed, moved, and closed from a small dialog here; the reader
-// has a Goal picker. The server side is goals.ts; what blocks a goal (blocksGoal there) is worked out here from the
+// has a Goal picker. As in goals.ts, progress comes from the
 // items the board already has, so the numbers move the moment an item does.
 
 let goals = [];
 let goalsLoaded = false;
 const goalById = (id) => goals.find((g) => g.id === Number(id));
-// Items that hold their goal back: open and waiting on you, or an agent's item in "waiting" (goals.ts blocksGoal).
-const goalBlocks = (i) => OPEN.includes(i.status) && ((i.owner === "kostas" && i.kind !== "notice") || i.status === "waiting");
 
 function goalNumbers(g) {
 	const mine = state.items.filter((i) => i.goal_id === g.id && i.status !== "dropped");
 	const open = mine.filter((i) => OPEN.includes(i.status));
-	const blockers = open.filter(goalBlocks).sort((a, b) => a.priority - b.priority || (a.owner === "kostas" ? 0 : 1) - (b.owner === "kostas" ? 0 : 1) || a.id - b.id);
-	return { total: mine.length, done: mine.length - open.length, open: open.length, mine: open.filter(needsYou).length, blockers };
+	return { total: mine.length, done: mine.length - open.length, open: open.length, mine: open.filter(needsYou).length };
 }
 
 const GOAL_IC = {

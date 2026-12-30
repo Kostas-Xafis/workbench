@@ -7,7 +7,7 @@ import { staleOf, type Stale } from "./stale";
 import { createClaims, releaseAttempt } from "./claims";
 import { holderOf } from "./take";
 import { liveRunItems, recent } from "./alive";
-import { blockersOf, clearLinks, createLinkTable, LINK_COUNTS, resumeWaiting, waitersOf, type LinkRef } from "./links";
+import { createLegacyLinkTables, RETIRE_DEPENDENCIES } from "./links";
 import { idBatches } from "./batches";
 import { checkItemGoal, createGoalTables, goalTitle, searchGoals } from "./goals";
 import { createSettingsTable, getSetting, ownerFor } from "./settings";
@@ -95,8 +95,6 @@ export type Item = {
 	alive?: boolean;
 	/** The link that opens its agent session in Claude Desktop (dispatch.ts desktopLink), when `session` is one (listItems and getItem). */
 	desktop?: string;
-	/** How many waiting items this open one holds up, and how many items it waits on (listItems and getItem; see links.ts). */
-	unblocks?: number;
 	/** Who it waits on while a person has it (people.ts): '' the owner, '*' anyone, else a member's id. */
 	for_person: string;
 	/** That person by name, "anyone" or the owner's name (getItem). */
@@ -108,7 +106,6 @@ export type Item = {
 	taken_at?: string | null;
 	/** Who has it now, by name, while it holds (listItems and getItem); absent when nobody does. */
 	taken_name?: string;
-	waiting_on?: number;
 	created_at: string;
 	updated_at: string;
 	done_at: string | null;
@@ -358,8 +355,7 @@ export function createSchema(db: Db) {
 		revenue REAL, currency TEXT,
 		PRIMARY KEY (project, date)
 	)`);
-	// Items waiting on other items (see links.ts).
-	createLinkTable(db);
+	createLegacyLinkTables(db);
 	createClaims(db);
 	for (const column of ["session_provider", "session_device", "acceptance", "revision", "merge_target", "verification", "remaining"])
 		if (!itemCols.includes(column)) db.run(`ALTER TABLE items ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
@@ -409,6 +405,7 @@ export function createSchema(db: Db) {
 		html TEXT NOT NULL,
 		PRIMARY KEY (version_id, i)
 	)`);
+	for (const sql of RETIRE_DEPENDENCIES) db.run(sql);
 	// Older boards stored generated Day reports alongside manually published pages.
 	for (const sql of REMOVE_GENERATED_DAYS) db.run(sql);
 }
@@ -676,17 +673,16 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	}
 	if (f.q) {
 		where.push(
-			"(title LIKE $q OR body LIKE $q OR area LIKE $q OR ref = $ref OR id IN (SELECT item_id FROM notes WHERE text LIKE $q))",
+			"(title LIKE $q OR body LIKE $q OR area LIKE $q OR ref = $ref OR id IN (SELECT item_id FROM visible_notes WHERE text LIKE $q))",
 		);
 		args.q = `%${f.q}%`;
 		args.ref = f.q.trim().toLowerCase().replace(/^wb-/, "");
 	}
 	// Agent work Kostas has put in order (order.ts) comes first within its status, by that order; the rest as before.
-	// Within a priority, what holds up the most waiting work comes first (for what waits on Kostas).
-	const sql = `SELECT *, (SELECT COUNT(*) FROM images WHERE images.item_id = items.id) AS image_count, ${LINK_COUNTS} FROM items ${where.length ? "WHERE " + where.join(" AND ") : ""}
+	const sql = `SELECT *, (SELECT COUNT(*) FROM images WHERE images.item_id = items.id) AS image_count FROM items ${where.length ? "WHERE " + where.join(" AND ") : ""}
 		ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
 		CASE WHEN owner = 'agent' AND rank IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN owner = 'agent' THEN rank END,
-		priority, CASE WHEN owner = 'kostas' THEN -unblocks ELSE 0 END, COALESCE(done_at, '') DESC, id`;
+		priority, COALESCE(done_at, '') DESC, id`;
 	const items = db.query(sql).all(args) as Item[];
 	// One grouped query for every item's newest note, not one per item.
 	const last = new Map(
@@ -705,31 +701,30 @@ export function listItems(db: Db, f: ItemFilter = {}): Item[] {
 	return items;
 }
 
-/** `waits_on`: what it waits on. `blocks`: what waits on it (see links.ts). */
 export function getItem(
 	db: Db,
 	id: number,
-): (Item & { notes: Note[]; images: ImageInfo[]; waits_on: LinkRef[]; blocks: LinkRef[] }) | undefined {
-	const item = db.query(`SELECT items.*, ${LINK_COUNTS}, EXISTS(SELECT 1 FROM work_attempts
+): (Item & { notes: Note[]; images: ImageInfo[] }) | undefined {
+	const item = db.query(`SELECT items.*, EXISTS(SELECT 1 FROM work_attempts
 		WHERE item_id = items.id AND ended_at IS NULL AND run_id IS NULL) AS assigned FROM items WHERE id = ?`).get(id) as Item | null;
 	if (!item) return undefined;
-	const notes = db.query("SELECT * FROM notes WHERE item_id = ? ORDER BY at, id").all(id) as Note[];
+	const notes = db.query("SELECT * FROM visible_notes WHERE item_id = ? ORDER BY at, id").all(id) as Note[];
 	const images = itemImages(db, id);
 	const desktop = item.session && (!item.session_provider || item.session_provider === "claude") ? desktopLink(item.session) : "";
 	lifeOf(item, notes.at(-1)?.at, liveRunItems(db).has(id));
 	takenOf(db, item);
-	return { ...item, ...(desktop ? { desktop } : {}), for_name: forName(db, item.for_person), notes, images, image_count: images.length, waits_on: blockersOf(db, id), blocks: waitersOf(db, id) };
+	return { ...item, ...(desktop ? { desktop } : {}), for_name: forName(db, item.for_person), notes, images, image_count: images.length };
 }
 
 /**
- * Items as getItem has them, with their notes but without pictures and links, in the order of `ids`: a few queries for
+ * Items as getItem has them, with their notes but without pictures, in the order of `ids`: a few queries for
  * all of them rather than several per item (the Agents place reads hundreds of finished items on every poll).
  */
 export function itemsWithNotes(db: Db, ids: number[]): (Item & { notes: Note[] })[] {
 	const rows = new Map<number, Item & { notes: Note[] }>();
 	const runs = liveRunItems(db);
 	for (const { chunk, marks } of idBatches(ids)) {
-		for (const item of db.query(`SELECT items.*, ${LINK_COUNTS} FROM items WHERE id IN (${marks})`).all(...chunk) as Item[]) rows.set(item.id, { ...item, notes: [] });
+		for (const item of db.query(`SELECT items.* FROM items WHERE id IN (${marks})`).all(...chunk) as Item[]) rows.set(item.id, { ...item, notes: [] });
 	}
 	const notes = notesByItem(db, ids);
 	const out: (Item & { notes: Note[] })[] = [];
@@ -747,7 +742,7 @@ export function itemsWithNotes(db: Db, ids: number[]): (Item & { notes: Note[] }
 export function notesByItem(db: Db, ids: number[]) {
 	const by = new Map<number, Note[]>();
 	for (const { chunk, marks } of idBatches(ids)) {
-		const notes = db.query(`SELECT * FROM notes WHERE item_id IN (${marks}) ORDER BY at, id`).all(...chunk) as Note[];
+		const notes = db.query(`SELECT * FROM visible_notes WHERE item_id IN (${marks}) ORDER BY at, id`).all(...chunk) as Note[];
 		for (const note of notes) (by.get(note.item_id) ?? by.set(note.item_id, []).get(note.item_id)!).push(note);
 	}
 	return by;
@@ -850,17 +845,11 @@ function writeItem(db: Db, id: number, patch: ItemPatch, author: string, note: s
 	addNote(db, id, changes.join(" · "), author);
 	if (note.trim()) addNote(db, id, note.trim(), author);
 	if ((fields.includes("status") && patch.status !== "doing") || fields.includes("owner") || moved) releaseAttempt(db, id);
-	if ((fields.includes("status") && patch.status !== "todo") || fields.includes("owner") || moved)
-		db.query("UPDATE resume_requests SET state = 'cancelled' WHERE item_id = ? AND state = 'pending'").run(id);
-	// An item that stops waiting waits on nothing; one that is answered, finished or dropped frees what waited on it.
-	if (patch.status && patch.status !== before.status && before.status === "waiting") clearLinks(db, id);
 	// Closed, handed to Kostas or moved away: out of the project's order.
 	if (before.rank != null && (["done", "dropped"].includes(patch.status ?? "") || patch.owner === "kostas" || fields.includes("project")))
 		db.query("UPDATE items SET rank = NULL WHERE id = ?").run(id);
 	// Made priority 1: where a new priority-1 item goes in the order (order.ts).
 	else if (fields.includes("priority") && Number(patch.priority) === 1) placeInOrder(db, id, "p1");
-	if (fields.includes("answer") && patch.answer?.trim()) resumeWaiting(db, id, "answered");
-	else if (fields.includes("status") && (patch.status === "done" || patch.status === "dropped")) resumeWaiting(db, id);
 }
 
 // Changes said in words rather than as "field: old → new" (the ask fields: askChanges in asks.ts).
@@ -894,7 +883,7 @@ export function memberAuthor(db: Db, author: string): string {
 export function markItem(db: Db, id: number, member: string) {
 	if (member) db.query("UPDATE items SET member_touched = ? WHERE id = ?").run(member, id);
 }
-/** Text from item `from` copied into item `to` (an unblocked note, a bug a check files): `to` is marked as `from` is. */
+/** Text from item `from` copied into item `to` (a bug a check files): `to` is marked as `from` is. */
 export function inheritMark(db: Db, from: number, to: number) {
 	const m = db.query("SELECT member_touched AS m FROM items WHERE id = ?").get(from) as { m: string } | null;
 	if (m?.m) db.query("UPDATE items SET member_touched = ? WHERE id = ? AND member_touched = ''").run(m.m, to);

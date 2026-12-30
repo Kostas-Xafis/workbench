@@ -70,9 +70,7 @@ void helper_send(Json *input) {
                 ok=run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'agent',substr(?,1,12000))",
                     item_id,field(live,"result"))==1;
         } else if (ok && !moved) {
-            int reset=run_sql("UPDATE items SET status='todo',version=version+1,updated_at=datetime('now') WHERE id=? AND (status='doing' OR "
-                "(status='waiting' AND NOT EXISTS(SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id"
-                " WHERE l.item_id=items.id AND b.status NOT IN ('done','dropped') AND b.answer='')))",item_id);
+            int reset=run_sql("UPDATE items SET status='todo',version=version+1,updated_at=datetime('now') WHERE id=? AND status IN ('doing','waiting')",item_id);
             ok=reset==0 || (reset==1 && run_sql("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench',"
                 "'Run #'||?||' left this unfinished. Returned to to-do.')",item_id,id)==1);
             if (ok && EQ(status,"done") && EQ(field(run,"kind"),"run"))
@@ -125,27 +123,24 @@ void activity_agents(void) {
     if (!start) BAD("Invalid time for since.");
     const char *scope=*param("project")?param("project"):"*";
     g_autoptr(Json) rows=rows_sql("SELECT i.id,i.ref,i.project,i.title,i.kind,i.owner,i.status,i.priority,i.branch,"
-        "i.session,i.session_device,i.session_provider,i.revision,i.merge_target,i.verification,i.remaining,i.needs_review,"
+        "i.session,i.session_device,i.session_provider,i.revision,i.merge_target,i.verification,i.remaining,"
         "i.alive_at,i.updated_at,i.done_at,i.member_touched,"
         "coalesce(i.alive_at>datetime('now','-5 minutes'),0) recent,"
         "max(i.updated_at,coalesce(i.alive_at,'')) last_seen,"
         "max(i.updated_at,coalesce(i.alive_at,''))<=datetime('now','-1 day') quiet_day,"
         "i.updated_at<=datetime('now','-7 days') waiting_week,"
-        "EXISTS(SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id WHERE l.item_id=i.id "
-        "AND b.owner='kostas' AND b.status NOT IN ('done','dropped')) waits,"
-        "(SELECT text FROM notes WHERE item_id=i.id AND text<>'created' AND author!='workbench' AND text NOT LIKE 'status: %' ORDER BY id DESC LIMIT 1) note,"
+        "(SELECT text FROM visible_notes WHERE item_id=i.id AND text<>'created' AND author!='workbench' AND text NOT LIKE 'status: %' ORDER BY id DESC LIMIT 1) note,"
         "(SELECT id FROM runs WHERE item_id=i.id AND (kind!='explain' OR ended_at IS NULL) ORDER BY ended_at IS NULL DESC,id DESC LIMIT 1) last_run "
         "FROM items i JOIN projects p ON p.slug=i.project WHERE i.owner='agent' AND "
         "((?1='*' AND p.archived_at IS NULL) OR i.project=?1) AND (i.status IN ('doing','waiting','todo') "
-        "OR (i.status='done' AND NOT (i.kind='decision' AND i.answer<>'' AND EXISTS(SELECT 1 FROM item_resolutions "
-        "WHERE blocker_id=i.id AND revoked_at IS NULL)) AND (i.done_at>=?2 OR (i.branch<>'' AND i.done_at>=datetime('now','-60 days')))))"
+        "OR (i.status='done' AND (i.done_at>=?2 OR (i.branch<>'' AND i.done_at>=datetime('now','-60 days')))))"
         " ORDER BY coalesce(i.done_at,i.updated_at) DESC,i.id DESC",scope,start);
     if (!rows) FAIL("Cannot read agent work.");
     g_autoptr(Json) states=OBJ(),branches=OBJ(),prefs=catalog_preferences(),today=usage_today();
     g_autoptr(Json) running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
     const char *why=(local_read() || phone_controls())?refusal(prefs,today,NUM(GET(running,"n"))):inactive;
     Json *out=OBJ(),*counts=OBJ();
-    const char *groups[]={"running","ready","lost","stuck","finished","waits_on_you","quiet","blocked",NULL};
+    const char *groups[]={"running","ready","lost","stuck","finished","quiet","blocked",NULL};
     for (int k=0;groups[k];k++) SET(out,groups[k],ARR());
     EACH(rows,k) {
         Json *i=AT(rows,k);
@@ -154,8 +149,7 @@ void activity_agents(void) {
         gboolean active=r && !GET(r,"ended_at");
         gboolean incomplete=r && NUM(GET(r,"incomplete"));
         gboolean stalled=r && !NUM(GET(r,"moved")) && (incomplete || EQ(field(r,"status"),"failed") || EQ(field(r,"status"),"stopped"));
-        gboolean review=NUM(GET(i,"needs_review"))!=0;
-        if (EQ(status,"todo") && !active && !stalled && !review) continue;
+        if (EQ(status,"todo") && !active && !stalled) continue;
         gboolean recent=EQ(status,"doing") && NUM(GET(i,"recent"));
         SET(i,"alive",BOOL(active || recent));
         Json *entry=OBJ();
@@ -174,28 +168,19 @@ void activity_agents(void) {
             PUSH(GET(out,"running"),entry);
         } else {
             const char *lane="stuck",*reason="waiting",*message="Waiting at least a week";
-            Json *blocker=EQ(status,"waiting")?one_sql("SELECT b.id,b.project,b.title,b.kind,b.owner FROM item_links l "
-                "JOIN items b ON b.id=l.blocker_id WHERE l.item_id=? AND b.answer='' AND b.status NOT IN ('done','dropped') "
-                "ORDER BY b.owner='kostas' DESC,l.created_at,b.id LIMIT 1",field(i,"id")):NULL;
-            if (review) {
-                reason="review"; message="An answer was withdrawn";
-            } else if (blocker && EQ(field(blocker,"owner"),"kostas")) {
-                lane="waits_on_you"; reason="waits-on-you"; message="Waiting on your answer.";
-            } else if (blocker) {
-                lane=reason="blocked"; message="Waiting for another item";
-            } else if (stalled) {
+            if (stalled) {
                 reason=incomplete?"incomplete":field(r,"status");
-                message=incomplete?"Run ended without a result or blocker":"The last run ended early.";
+                message=incomplete?"Run ended without a result":"The last run ended early.";
             } else if (EQ(status,"doing")) {
                 if (NUM(GET(i,"quiet_day"))) { reason="no-sign-of-life"; message="No activity for at least a day"; }
                 else { lane=reason="quiet"; message="Activity unconfirmed"; }
             } else if (!NUM(GET(i,"waiting_week"))) {
                 lane=reason="blocked"; message="Waiting for an update";
             }
-            SET(entry,"blocker",blocker); SET(entry,"run",REF(r));
+            SET(entry,"run",REF(r));
             SET(entry,"reason",STR(reason)); SET(entry,"why",STR(message));
             SET(entry,"since",REF(GET(i,"last_seen")));
-            Json *again=permitted(!EQ(lane,"stuck") || review?message:*why?why:check_target(i,RUN));
+            Json *again=permitted(!EQ(lane,"stuck")?message:*why?why:check_target(i,RUN));
             SET(again,"kind",STR("run"));
             SET(entry,"again",again);
             PUSH(GET(out,lane),entry);

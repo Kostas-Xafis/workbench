@@ -1,4 +1,0 @@
-/* Waiting on another item: in the reader's properties, and "unblocks N" on a card. */
-.rd-reflist .lk-answered, .rd-reflist .lk-done { color: var(--check); }
-.rd-reflist .lk-waiting { color: var(--review); }
-.unblocks { color: var(--decision); font-weight: 600; white-space: nowrap; }

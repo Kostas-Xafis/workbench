@@ -39,7 +39,7 @@ async function fixture() {
     return {home,path,api,close};
 }
 
-native("queue, goal, decision, undo, failed check with photo and automatic unblocking",async()=>{
+native("queue, goal, decision, undo, failed check with photo and independent bugs",async()=>{
     const {api,path,close}=await fixture();
     try {
         const project="notes";
@@ -73,12 +73,13 @@ native("queue, goal, decision, undo, failed check with photo and automatic unblo
         await api(run+"/steps/2/photos",{data},"POST",201);
         await api(run+"/steps/2",{result:"fail"},"PUT");
         const done=await api(run+"/finish",{});
-        expect(done.item.status).toBe("waiting");
+        expect(done.item.status).toBe("done");
         expect(done.bugs).toHaveLength(1);
         const bug="items/"+done.bugs[0].id;
         expect((await api(bug)).image_count).toBe(1);
         await api(bug,{status:"done"},"PATCH");
-        expect((await api("items/"+check.id)).status).toBe("todo");
+        expect((await api("items/"+check.id)).status).toBe("done");
+        await api("items/"+check.id,{status:"todo"},"PATCH");
         expect((await api(run)).started).toBeFalse();
         const db=new Database(path,{readonly:true});
         try { expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]); }
@@ -86,7 +87,7 @@ native("queue, goal, decision, undo, failed check with photo and automatic unblo
     } finally { await close(); }
 },12000);
 
-native("explicit decisions reject shortcuts, close once and restore the same dependency on undo",async()=>{
+native("explicit decisions reject shortcuts, leave other tasks unchanged on undo",async()=>{
     const {api,path,close}=await fixture();
     const db=new Database(path);
     try {
@@ -100,22 +101,17 @@ native("explicit decisions reject shortcuts, close once and restore the same dep
         await api(item,{answer:"Yes",answer_source:"human"},"PATCH",400);
         await api(item,{status:"done"},"PATCH",400);
         expect((await api("items/"+task.id)).status).toBe("waiting");
-        expect(await api(item+"/answer",{answer:"No"})).toMatchObject({status:"done",answer_source:"human"});
+        expect(await api(item+"/answer",{answer:"No"})).toMatchObject({status:"todo",answer_source:"human"});
         await api(item+"/answer",{answer:"Yes"},"POST",400);
-        expect((await api("items/"+task.id)).status).toBe("todo");
-        const requests=()=>db.query("SELECT state,auto FROM resume_requests WHERE item_id=? ORDER BY id").all(task.id);
-        expect(requests()).toEqual([{state:"pending",auto:0}]);
+        expect((await api("items/"+task.id)).status).toBe("waiting");
+        await api("items/"+task.id,{status:"todo"},"PATCH");
+        await api("items/"+task.id,{status:"doing"},"PATCH");
         expect(await api(item+"/reopen",{})).toMatchObject({answer:"",answer_source:""});
-        expect((await api("items/"+task.id)).waits_on[0].id).toBe(id);
-        expect(requests()).toEqual([{state:"cancelled",auto:0}]);
-        await api(item+"/answer",{answer:"Yes"});
-        db.run("UPDATE items SET status='doing' WHERE id=?",[task.id]);
-        await api(item+"/reopen",{});
-        expect(await api("items/"+task.id)).toMatchObject({needs_review:1,status:"doing",waiting_on:1});
-        await api("items/"+task.id,{status:"done"},"PATCH",400);
-        expect((await api(item+"/answer",{answer:"No"})).status).toBe("done");
-        expect(await api("items/"+task.id)).toMatchObject({needs_review:0,status:"doing",waiting_on:0});
-        expect(requests()).toHaveLength(2);
+        expect(await api("items/"+task.id)).toMatchObject({needs_review:0,status:"doing"});
+        await api("items/"+task.id,{status:"done"},"PATCH");
+        expect((await api(item+"/answer",{answer:"Yes"})).status).toBe("todo");
+        expect((await api("items/"+task.id)).status).toBe("done");
+        expect(db.query("SELECT * FROM resume_requests").all()).toEqual([]);
     } finally {db.close(); await close();}
 },8000);
 

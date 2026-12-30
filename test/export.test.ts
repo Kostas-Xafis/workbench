@@ -12,7 +12,6 @@ import {
 	type Db,
 } from "../src/db";
 import { addImage } from "../src/images";
-import { waitOn } from "../src/links";
 import { addTracker, recordReading } from "../src/trackers";
 import { addRuling } from "../src/rulings";
 import { addGoal } from "../src/goals";
@@ -48,12 +47,11 @@ function emptyBoard(): Db {
 function fullBoard(): Db {
 	const db = freshDb();
 	db.query("INSERT INTO projects (slug, name, path) VALUES ('two', 'Two', '/tmp/two')").run();
-	const a = addItem(db, { project: "demo", title: "First", body: "Ελληνικά ✓" });
+	const a = addItem(db, { project: "demo", title: "First", status: "waiting", body: "Ελληνικά ✓" });
 	const b = addItem(db, { project: "demo", title: "Second", kind: "decision", options: "Red\nBlue" } as never);
 	addItem(db, { project: "two", title: "Elsewhere" });
 	addNote(db, a, "a note", "kostas");
 	addImage(db, a, { type: "image/png", data: new Uint8Array(png), width: 1, height: 1 } as never, "one pixel", "agent");
-	waitOn(db, a, [b]);
 	const link = addLink(db, { label: "Docs", url: "https://example.com", project: "demo" });
 	db.query("UPDATE links SET icon = ?, icon_type = 'image/png' WHERE id = ?").run(new Uint8Array(png), link);
 	publishReport(db, { project: "demo", name: "plan", html: "<h1>v1</h1>" });

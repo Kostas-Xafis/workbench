@@ -5,7 +5,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { join } from "node:path";
 import { addItem, addProject, getItem, listItems, updateItem } from "../src/db";
 import { resolveAsk } from "../src/asks";
-import { waitOn } from "../src/links";
 import {
 	AGENT_COMMAND,
 	helperContinues,
@@ -45,7 +44,6 @@ import {
 	runLine,
 	runPrompt,
 	runsInfo,
-	sendUnblocked,
 	startRefusal,
 	startRun,
 	stopRun,
@@ -356,46 +354,6 @@ describe("dispatch", () => {
 		expect(gone.error).toContain("without an exit code");
 	});
 
-	test("unblocked work: told by default, sent when Settings says so, within the limits", async () => {
-		await clear();
-		set({ "agents.command": cmd() });
-		const d1 = addItem(db, { title: "First?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		const t1 = task("Carry on 1");
-		updateItem(db, t1, { status: "doing" });
-		waitOn(db, t1, [d1]);
-		resolveAsk(db, d1, { answer: "A" });
-		expect(getItem(db, t1)!.status).toBe("todo");
-		expect(await sendUnblocked(db)).toEqual([]); // "tell me"
-		await Bun.sleep(1100); // settings keep the second they changed; what was unblocked before doesn't go
-		set({ "agents.unblocked": "send" });
-		expect(await sendUnblocked(db)).toEqual([]);
-		const d2 = addItem(db, { title: "Second?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		const t2 = task("Carry on 2");
-		updateItem(db, t2, { status: "doing" });
-		waitOn(db, t2, [d2]);
-		resolveAsk(db, d2, { answer: "B" });
-		const sent = await sendUnblocked(db);
-		expect(sent.map((r) => r.item_id)).toEqual([t2]);
-		expect(sent[0].started_from).toBe("unblocked");
-		expect(sent[0].started_by).toBe("board");
-		// Once sent, not again.
-		await ended(sent[0].id);
-		expect(await sendUnblocked(db)).toEqual([]);
-		// Held back by a limit, it goes once the limit allows.
-		set({ "agents.per-day": 1 });
-		const d3 = addItem(db, { title: "Third?", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		const t3 = task("Carry on 3");
-		updateItem(db, t3, { status: "doing" });
-		waitOn(db, t3, [d3]);
-		resolveAsk(db, d3, { answer: "A" });
-		expect(await sendUnblocked(db)).toEqual([]);
-		set({ "agents.per-day": 50 });
-		const later = await sendUnblocked(db);
-		expect(later.map((r) => r.item_id)).toEqual([t3]);
-		await ended(later[0].id);
-		set({ "agents.unblocked": null });
-	});
-
 	test("stream-json made readable; other output as it is", () => {
 		const l = newLive();
 		readLine(l, '{"type":"system","subtype":"init","session_id":"s-1","model":"m"}');
@@ -475,7 +433,7 @@ describe("what a run couldn't do, and where it shows", () => {
 		expect(refusedText(l.refused)).toBe("Edit ×3, Write");
 	});
 
-	test("an item a run leaves doing, or waiting on nothing, is back in to-do; one waiting on an item stays", async () => {
+	test("an item a run leaves doing, or waiting on nothing, is back in to-do", async () => {
 		set({ "agents.command": cmd("FAKE_SLEEP=0.5") });
 		const a = task("Left doing");
 		const ra = await startRun(db, a, here);
@@ -490,12 +448,7 @@ describe("what a run couldn't do, and where it shows", () => {
 		await ended(rb.id);
 		expect(getItem(db, b)!.status).toBe("todo");
 
-		const c = task("Waits on an ask");
-		const rc = await startRun(db, c, here);
-		const ask = addItem(db, { title: "Try it on the tablet", project: "repo", kind: "check", owner: "kostas" });
-		waitOn(db, c, [ask], "agent");
-		await ended(rc.id);
-		expect(getItem(db, c)!.status).toBe("waiting");
+
 	});
 
 	test("Open in Claude Desktop: the resume link, once the run has ended, on this computer only", async () => {
@@ -536,7 +489,8 @@ describe("the command", () => {
 		expect(runPrompt(db, i, AGENT_COMMAND)).toContain("git worktree of your own");
 		expect(runPrompt(db, i, cmd())).not.toContain("worktree");
 		const prompt = runPrompt(db, i, cmd());
-		expect(prompt).toContain("add_item with blocks");
+		expect(prompt).not.toContain("add_item with blocks");
+		expect(prompt).toContain("Never make one item depend on another");
 		for (const text of [prompt, continuePrompt(db, i, "Try again"), landPrompt(db, { ...i, branch: "feature", project: "repo" })]) {
 			expect(text).toContain("add_note");
 			expect(text).toContain("do not create a blocker item");
@@ -924,10 +878,7 @@ describe("restarting an item", () => {
 		expect(stopped.status).toBe("stopped");
 		updateItem(db, t, { status: "waiting" }, "agent");
 		expect(itemRefusal(db, getItem(db, t)!)).toBeUndefined();
-		// Waiting on an item: it stays waiting for that.
-		const ask = addItem(db, { title: "Look at it", project: "repo", kind: "check", owner: "kostas" });
-		waitOn(db, t, [ask], "agent");
-		expect(itemRefusal(db, getItem(db, t)!)).toContain("is on hold");
+
 	});
 
 	test("doing after a run that finished, or by hand: refused, unless it has stalled", async () => {

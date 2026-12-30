@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { freshDb } from "./helpers";
-import { addItem, addNote, getItem, open, updateItem, type Db } from "../src/db";
+import { addItem, addNote, getItem, updateItem, type Db } from "../src/db";
 import { claim, guardWrite, nextTask } from "../src/claims";
 import { resolveAsk, reopenAsk } from "../src/asks";
-import { waitOn, removeLinks } from "../src/links";
-import { launcher, sendUnblocked, startRun, type Launch } from "../src/dispatch";
+import { launcher, startRun, type Launch } from "../src/dispatch";
 import { updateSettings } from "../src/settings";
 import { sessionIdentity } from "../src/session";
 import { takeFor } from "../src/take";
@@ -25,10 +24,9 @@ afterEach(() => {
 function board() {
 	const db = freshDb();
 	db.query("UPDATE projects SET path = ? WHERE slug = 'demo'").run(process.env.WB_TEST_DIR!);
-	updateSettings(db, { "agents.on": true, "agents.unblocked": "send", "agents.command": 'fake -p "$WB_PROMPT"', "agents.at-once": 4 });
+	updateSettings(db, { "agents.on": true, "agents.command": 'fake -p "$WB_PROMPT"', "agents.at-once": 4 });
 	launcher.launch = async spec => { calls.push(spec); return { pid: 0, unit: "" }; };
 	const id = task(db), question = ask(db);
-	waitOn(db, id, [question]);
 	return { db, id, question };
 }
 
@@ -77,101 +75,34 @@ describe("one agent per assignment", () => {
 		expect(sessionIdentity({ CODEX_THREAD_ID:"123" })).toMatchObject({provider:"codex",session:"123"});
 		expect(sessionIdentity({ CLAUDE_CODE_SESSION_ID:"123", WB_RUN:"123" })).toEqual({provider:"claude",session:"123",run:123});
 	});
-	test("a linked question cannot be bypassed by claiming or finishing", () => {
+	test("answering a decision leaves the original assignment and its work alone", async () => {
 		const { db, id, question } = board();
-		expect(() => claim(db,id,who)).toThrow("waits");
-		expect(() => guardWrite(db,id,who,"done")).toThrow("waits");
-		expect(nextTask(db, "demo")).toBeUndefined();
-		expect(getItem(db,id)!.waits_on[0].id).toBe(question);
+		const a = claim(db, id, who);
+		const before = getItem(db, id);
+		resolveAsk(db, question, { answer: "Disk" });
+		expect(getItem(db, id)).toEqual(before);
+		reopenAsk(db, question);
+		expect(guardWrite(db, id, { ...who, attempt: a.attempt }, "done").status).toBe("doing");
+		expect(calls).toHaveLength(0);
+	});
+	test("answer and send starts only the decision itself", async () => {
+		const { db, id, question } = board();
+		const sent = await startRun(db, question, here, { answer: "Disk" });
+		expect(sent.item_id).toBe(question);
+		expect(calls).toHaveLength(1);
+		expect(getItem(db, id)!.status).toBe("todo");
+		await expect(startRun(db, question, here, { answer: "Cloud" })).rejects.toThrow();
+		expect(calls).toHaveLength(1);
 	});
 });
 
-describe("a durable return to the original task", () => {
-	test("a double send launches one task and records the decision as evidence", async () => {
-		const {db,id,question} = board();
-		const sends = await Promise.allSettled([1, 2].map(() => startRun(db, question, here, {answer:"Disk"})));
-		expect(sends.filter(s => s.status === "fulfilled")).toHaveLength(1);
-		expect(calls).toHaveLength(1);
-		expect(calls[0].vars.WB_ITEM).toBe("wb-" + getItem(db,id)!.ref);
-		expect(getItem(db,question)).toMatchObject({status:"done",answer:"Disk"});
-		expect(await sendUnblocked(db)).toHaveLength(0);
-		expect(db.query("SELECT state FROM resume_requests").all()).toEqual([{state:"claimed"}]);
-	});
-	test("the final dependency creates one request which survives restart and simultaneous delivery", async () => {
-		const {db,id,question} = board(), second = ask(db);
-		waitOn(db,id,[second]);
-		resolveAsk(db,question,{answer:"Cloud"});
-		expect(getItem(db,id)!.waiting_on).toBe(1);
-		expect(await sendUnblocked(db)).toHaveLength(0);
-		resolveAsk(db,second,{answer:"Disk"});
-		const reopened = open(db.filename);
-		try {
-			await Promise.all([sendUnblocked(db),sendUnblocked(reopened)]);
-			expect(calls).toHaveLength(1);
-			expect(getItem(db,id)!.notes.some(n => n.text.includes("Disk"))).toBe(true);
-		} finally { reopened.close(); }
-	});
-	test("undo before reservation restores the edge and cancels pending delivery", async () => {
-		const { db, id, question } = board();
-		resolveAsk(db, question, {answer:"Cloud"});
-		reopenAsk(db, question);
-		expect(getItem(db, id)).toMatchObject({ status:"waiting", waiting_on:1 });
-		expect(await sendUnblocked(db)).toHaveLength(0);
-		resolveAsk(db, question, {answer:"Disk"});
-		expect(await sendUnblocked(db)).toHaveLength(1);
-	});
-	test("a late launch acknowledgement cannot swallow undo or cause a second launch", async () => {
-		const {db,id,question} = board();
-		const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
-		launcher.launch = async spec => { calls.push(spec); started.resolve(); await gate.promise; return {pid:0,unit:""}; };
-		const pending = startRun(db,question,here,{answer:"Disk"});
-		await started.promise;
-		reopenAsk(db,question);
-		gate.resolve();
-		const run = await pending;
-		expect(getItem(db,id)!.needs_review).toBe(1);
-		expect(() => removeLinks(db,id,[question])).toThrow("replacement answer");
-		expect(() => guardWrite(db,id,{run:run.id},"done")).toThrow("withdrawn");
-		resolveAsk(db,question,{answer:"Cloud"});
-		expect(getItem(db,question)!.status).toBe("done");
-		expect(getItem(db,id)!.needs_review).toBe(0);
-		guardWrite(db,id,{run:run.id},"done");
-		expect(await sendUnblocked(db)).toHaveLength(0);
-		expect(calls).toHaveLength(1);
-	});
-	test("a failed launch preserves the answer and waits for manual retry", async () => {
-		const {db,id,question} = board();
-		const success = launcher.launch;
-		launcher.launch = async () => { throw Error("offline"); };
-		await expect(startRun(db,question,here,{answer:"Disk"})).rejects.toThrow("Answer saved");
-		expect(getItem(db,question)!.answer).toBe("Disk");
-		expect(await sendUnblocked(db)).toHaveLength(0);
-		launcher.launch = success;
-		expect((await startRun(db,id,here)).item_id).toBe(id);
-	});
-	test("a replacement session still receives the decision after a busy handoff", () => {
-		const { db, id, question } = board();
-		resolveAsk(db,question,{answer:"Disk"});
-		for (let n = 0; n < 6; n++) addNote(db, id, "Build progress " + n);
-		const result = claim(db, id, who);
-		expect(result.brief.decisions[0]).toContain("Disk");
-		expect(result.brief.latest).toHaveLength(3);
-	});
-	test("note text alone cannot schedule work", async () => {
-		const {db} = board();
-		addNote(db,task(db), "Unblocked: an ordinary note", "workbench");
-		expect(await sendUnblocked(db)).toHaveLength(0);
-	});
-});
 test("the release check outranks a decision, thirteen notices do not count as actions", () => {
 	const db = freshDb();
 	const d = ask(db);
 	const check = addItem(db,{project:"demo",kind:"check",title:"Check offline changes",priority:1});
-	waitOn(db,task(db),[check]);
 	for (let n=0;n<13;n++) addItem(db,{project:"demo",kind:"notice",title:"Update "+n});
 	const q = buildQueue(db);
 	expect(q.asks).toBe(2);
-	expect(q.items[0].unblocks_title).toBe("Publish offline mode");
 	expect(q.notices).toBe(13);
 	expect(q.items.slice(0,2).map(i=>i.id)).toEqual([check,d]);
 });

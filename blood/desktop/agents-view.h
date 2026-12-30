@@ -4,7 +4,7 @@
 #include "preview.h"
 #define AV_GET(o,k) json_object_object_get((o),(k))
 enum { AV_RUNNING, AV_READY, AV_STUCK, AV_LOST, AV_FINISHED, AV_WAITS, AV_N };
-static const char *av_keys[] = {"running","ready","stuck","lost","finished","waits_on_you"};
+static const char *av_keys[] = {"running","ready","stuck","lost","finished","blocked"};
 static struct {
     GtkWidget *root, *body, *summary, *project, *lanes, *info, *refresh;
     json_object *data, *projects;
@@ -320,7 +320,7 @@ static gint av_order(gconstpointer a, gconstpointer b) {
     return av_priority(*(json_object *const *)a) - av_priority(*(json_object *const *)b);
 }
 static void av_lane(GtkWidget *box, int lane, GPtrArray *rows, int clean) {
-    const char *names[] = {"Running now","Waiting to be merged","Stuck","Lost","Finished","Waiting for your answer"};
+    const char *names[] = {"Running now","Waiting to be merged","Stuck","Lost","Finished","On hold"};
     const char *empty[] = {"No agent is running","Nothing waits to be merged","Nothing is stuck","","Nothing finished in this period"};
     GtkWidget *header = group(box,"av-header",GTK_ORIENTATION_HORIZONTAL,7,FALSE);
     if (lane == AV_RUNNING) av_text(header,rows->len ? "av-running" : "av-meta","●",1,FALSE);

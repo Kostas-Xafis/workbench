@@ -58,18 +58,6 @@ static gboolean image_arg(Json *image) {
     TMP *base=g_base64_encode(buf,offset);
     SET(image,"data",STR(base)); DEL(image,"path"); return TRUE;
 }
-static gboolean links_arg(const char *key) {
-    Json *refs=GET(m.args,key);
-    if(!refs) return TRUE;
-    AUT ids=ARR();
-    for(size_t i=0;i<(IS(refs,array)?COUNT(refs):1);i++) {
-        const char *key_ref=IS(refs,array)?str(AT(refs,i)):str(refs);
-        AUT item=resolve(key_ref);
-        if(!item) { fail("no item \"%s\"",key_ref); return FALSE; }
-        ADD(ids,REF(GET(item,"id")));
-    }
-    SET(m.args,key,REF(ids)); return TRUE;
-}
 static const char *after(const char *key) { return HAS(m.args,key)?ARG(key):field(m.entry,key); }
 static gboolean brief(void) {
     const char *kind=after("kind");
@@ -79,10 +67,6 @@ static gboolean brief(void) {
     }
     TMP *key=g_strconcat("owner.",kind,NULL);
     const char *who=*after("owner")?after("owner"):OPT(key),*body=after("body"),*title=after("title");
-    if(!m.entry && HAS(m.args,"blocks") && EQ(kind,"setup") &&
-        (g_regex_match_simple(RUN_ACCESS_FAILURE,title,G_REGEX_CASELESS,0) || g_regex_match_simple(RUN_ACCESS_FAILURE,body,G_REGEX_CASELESS,0))) {
-        fail("%s",RUN_ACCESS_MESSAGE); return FALSE;
-    }
     gboolean mine=EQ(who,"kostas"),urgent=EQ(after("priority"),"1");
     gboolean changed=!m.entry || !EQ(kind,field(m.entry,"kind")) || !EQ(who,field(m.entry,"owner"));
     if(mine && !m.entry && !g_regex_match_simple("\\S",body,0,0)) {
@@ -176,10 +160,10 @@ static int item_prepare(void) {
         DEL(m.args,"project");
     } else if(TOOL("wait_item")) {
         const char *why=ARG("reason");
-        if(!GET(m.args,"on") && (g_regex_match_simple("\\b(merg(e|ed|ing)|pull request|land(s|ed)?|landing(?! page)|rebas(e|ed|ing))\\b",why,G_REGEX_CASELESS,0) ||
+        if((g_regex_match_simple("\\b(merg(e|ed|ing)|pull request|land(s|ed)?|landing(?! page)|rebas(e|ed|ing))\\b",why,G_REGEX_CASELESS,0) ||
             g_regex_match_simple("\\b(PRs?|CI)\\b",why,0,0)) && !g_regex_match_simple("\\b(conflicts?|fail(s|ed|ing|ure)?|broken|red)\\b",why,G_REGEX_CASELESS,0))
             return fail("The work is finished. Use finish_item to finish it and name the branch.");
-        rename_arg("on","waits_on"); rename_arg("reason","note"); SET(m.args,"status",STR("waiting"));
+        rename_arg("reason","note"); SET(m.args,"status",STR("waiting"));
     } else if(TOOL("finish_item")) SET(m.args,"status",STR("done"));
     else if(TOOL("drop_item")) { SET(m.args,"status",STR("dropped")); rename_arg("reason","note"); }
     else {
@@ -196,26 +180,13 @@ static int item_prepare(void) {
     }
     if(TOOL("update_item") && EQ(ARG("status"),"doing") && !*m.session && !*ARG("attempt") && !*m.run)
         return fail("Use start_item to claim work.");
-    if(COUNT(GET(m.args,"waits_on")) && *ARG("status") && !EQ(ARG("status"),"waiting") && !TOOL("add_item"))
-        return fail("Cannot add a blocker and leave waiting together.");
     SET(m.args,"_session",STR(TOOL("start_item") && HAS(m.args,"session")?ARG("session"):m.session));
     SET(m.args,"_provider",STR(TOOL("start_item") && HAS(m.args,"provider")?ARG("provider"):header("x-wb-provider")));
     SET(m.args,"_run",STR(m.run));
-    if(!links_arg("waits_on")||!links_arg("not_waiting_on")||!links_arg("blocks")) return 0;
     if(TOOL("add_item")) return route(1,"POST","/api/items",REF(m.args));
     return route_id(1,"PATCH","/api/items/",id,"");
 }
 
-static Json *linked(Json *list) {
-    Json *out=ARR();
-    EACH(list,i) {
-        Json *row=AT(list,i),*obj=pick(row,"title kind owner status why");
-        SET(obj,"ref",prefix(field(row,"ref")));
-        if(*field(row,"answer")) SET(obj,"answer",REF(GET(row,"answer")));
-        ADD(out,obj);
-    }
-    return out;
-}
 static Json *ruling_json(Json *r) {
     Json *result=pick(r,"id project text created_at updated_at");
     if(*field(r,"item_ref")) SET(result,"item",prefix(field(r,"item_ref")));
@@ -226,12 +197,10 @@ static Json *ruling_json(Json *r) {
 }
 static Json *item_json(Json *r,gboolean detail) {
     Json *o=pick(r,"project title kind owner status priority stale created_at updated_at version");
-    if(YES(GET(r,"needs_review"))) SET(o,"needs_review",BOOL(TRUE));
     SET(o,"ref",prefix(field(r,"ref")));
     if(EQ(field(r,"kind"),"decision")) SET(o,"approval",REF(GET(r,"approval")));
     const char *keys[]={"area","branch","session","session_provider","session_device","answer","answer_source","decide_by","done_at","goal_id","rank","acceptance","revision","merge_target","verification","remaining"};
     for(size_t n=0;n<G_N_ELEMENTS(keys);n++) if(*field(r,keys[n])) SET(o,keys[n],REF(GET(r,keys[n])));
-    if(NUM(GET(r,"unblocks"))) SET(o,"unblocks",REF(GET(r,"unblocks")));
     if(EQ(field(r,"pick"),"many")) SET(o,"pick",STR("many"));
     const char *arrays[]={"options","recommended","picks"};
     for(size_t n=0;n<G_N_ELEMENTS(arrays);n++) {
@@ -260,8 +229,6 @@ static Json *item_json(Json *r,gboolean detail) {
         EACH(GET(r,"images"),i) ADD(pics,pick(AT(GET(r,"images"),i),"id caption width height"));
         SET(o,"images",pics);
     }
-    if(COUNT(GET(r,"blocks"))) SET(o,"blocks",linked(GET(r,"blocks")));
-    if(COUNT(GET(r,"waits_on"))) SET(o,"waits_on",linked(GET(r,"waits_on")));
     Json *run=one_sql("SELECT id,status,started_at,ended_at,error FROM runs WHERE item_id=? ORDER BY id DESC LIMIT 1",field(r,"id"));
     if(run) SET(o,"run",run);
     return o;
@@ -269,12 +236,11 @@ static Json *item_json(Json *r,gboolean detail) {
 static void item_line(GString *t,Json *i) {
     g_string_append_printf(t,"wb-%s P%s %s %s [%s] %s: %s",field(i,"ref"),field(i,"priority"),EQ(field(i,"owner"),"agent")?"agent":owner(),field(i,"kind"),field(i,"status"),field(i,"project"),field(i,"title"));
     if(*field(i,"branch")) g_string_append_printf(t," · branch %s",field(i,"branch"));
-    if(NUM(GET(i,"unblocks"))) g_string_append_printf(t," · unblocks %s",field(i,"unblocks"));
 }
 static void item_text(GString *t,Json *i) {
     item_line(t,i);
     g_string_append_printf(t,"\n\n%s",field(i,"body"));
-    const char *keys[]={"sources","options","recommended","answer","answer_source","approval","decide_by","default_answer","waits_on","blocks","images"};
+    const char *keys[]={"sources","options","recommended","answer","answer_source","approval","decide_by","default_answer","images"};
     for(size_t n=0;n<G_N_ELEMENTS(keys);n++) {
         const char *k=keys[n],*s=field(i,k);
         if(*s&&!EQ(s,"[]")&&!EQ(s,"[ ]")) g_string_append_printf(t,"\n%s: %s",k,s);
@@ -299,18 +265,12 @@ static Json *handoff(Json *i) {
     EACH(rules,j) if(j<6) ADD(lines,REF(GET(AT(rules,j),"text")));
     SET(brief,"rulings",lines);
     SET(brief,"more_rulings",INT(COUNT(rules)>6?COUNT(rules)-6:0));
-    SET(brief,"blockers",ARR());
     if(*field(i,"answer")) {
         SET(brief,"answer",REF(GET(i,"answer")));
         if(*field(i,"answer_source")) SET(brief,"answer_source",REF(GET(i,"answer_source")));
     }
-    AUT resolved=rows_sql("SELECT answer FROM item_resolutions WHERE item_id=? AND revoked_at IS NULL"
-        " AND outcome='answered' ORDER BY id DESC LIMIT 3",id);
-    Json *decisions=ARR();
-    EACH(resolved,k) ADD(decisions,REF(GET(AT(resolved,k),"answer")));
-    SET(brief,"decisions",decisions);
     SET(brief,"latest",rows_sql("SELECT author AS 'by',substr(text,1,480) AS text FROM"
-        " (SELECT * FROM notes WHERE item_id=? AND text<>'created' AND text NOT LIKE 'status:%' AND text NOT LIKE 'branch:%'"
+        " (SELECT * FROM visible_notes WHERE item_id=? AND text<>'created' AND text NOT LIKE 'status:%' AND text NOT LIKE 'branch:%'"
         " AND text NOT LIKE 'session:%' AND text NOT LIKE 'body edited%' ORDER BY id DESC LIMIT 3) ORDER BY id",id));
     SET(brief,"evidence",rows_sql("SELECT id,caption FROM (SELECT * FROM images WHERE item_id=? ORDER BY id DESC LIMIT 4) ORDER BY id",id));
     SET(brief,"next",STR(*field(i,"remaining")?field(i,"remaining"):"Work through the acceptance checks"));

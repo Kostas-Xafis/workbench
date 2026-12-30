@@ -4,7 +4,6 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { addItem, addProject, getItem, getProject, open } from "../src/db";
-import { waitOn } from "../src/links";
 import { setOrder } from "../src/order";
 import { costs, endRun, getRun, launcher, newLive, setItemChoice, startRun, type Launch, type Run } from "../src/dispatch";
 import { addTracker, recordReading } from "../src/trackers";
@@ -65,8 +64,7 @@ describe("autopilot", () => {
 	test("on: the first item of Next up an agent can run, with the item's own choices, said in its history", async () => {
 		const idea = task("An idea", "alpha", { kind: "idea" });
 		const mine = addItem(db, { title: "Yours", project: "alpha", kind: "decision", owner: "kostas" });
-		const blocked = task("Blocked");
-		waitOn(db, blocked, [mine]);
+		const blocked = task("On hold", "alpha", { status: "waiting" });
 		const a = task("A");
 		const b = task("B");
 		setItemChoice(db, b, { model: "opus" });

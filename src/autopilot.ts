@@ -5,7 +5,7 @@
  * and its own guard rails there: the hours it may start agents in, and a tracker of the project (or a board-wide one)
  * at warn or bad pauses it.
  *
- * It's looked at where unblocked work is sent (dispatch.ts sendUnblocked): the local board's 2 s watch and the cloud
+ * Autopilot runs on the local board's 2 s watch and the cloud
  * board's helper tick. startRun makes every check again with nothing awaited before its insert, so two looks at once
  * can't start two runs. A stopped, failed or unfinished run needs an explicit retry or a new handoff.
  */

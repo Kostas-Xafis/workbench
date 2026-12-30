@@ -15,7 +15,7 @@ import { setItemChoice } from "./dispatch";
 import { yourName } from "./settings";
 
 /** Bump when RULES changes in a way projects should pick up. */
-export const RULES_VERSION = 9;
+export const RULES_VERSION = 10;
 const START = (v: number) => `<!-- workbench rules v${v}: kept by \`wb integrate\`; run it again to update. Project notes go outside these markers. -->`;
 const END = "<!-- /workbench rules -->";
 const MARKER = /<!-- workbench rules v(\d+)\b[^>]*-->/;
@@ -29,7 +29,7 @@ const RULES = `## Open work lives on the workbench
 
 - **Read the brief.** When a prompt names an item, first use \`wb show <ref>\` (get_item). Read the body, notes and pictures. Record any answer or result from {{name}} word for word with \`wb note\` (add_note) before acting on it.
 - **Claim the task.** Use \`wb start <ref> --branch <branch>\` (start_item). File new work first with \`wb add "…"\` (add_item). When asked to pick the next task, use \`wb next --claim\` (start_item with ref "next"). Read the returned brief. Keep the attempt for writes, especially without a linked session (\`--attempt\` or MCP \`attempt\`). If another agent holds it, arrange a handoff. Never reopen or take over work implicitly.
-- **Keep the original task.** Record run, sandbox and permission failures with \`wb note <ref> "what passed, what failed, next step"\` (add_note). Never file a separate blocker for these. For an existing dependency use \`wb wait <ref> "why" --on <blocker>\` (wait_item with on). For a decision or check use \`--blocks <ref>\` (add_item with blocks). Follow the answer on the original task.
+- **Keep the original task.** Record run, sandbox and permission failures with \`wb note <ref> "what passed, what failed, next step"\` (add_note). Every item is independent. Never use one item to block another. File decisions and checks separately and keep the original task available.
 - **Finish and verify.** Use \`wb done <ref> "what changed"\` (finish_item). Include the branch, revision, merge target, verification and remaining risks where known. Finished work on an unmerged branch is done too. Name the branch so the board can check delivery. Never leave completed work in doing or waiting for a merge, a pull request or CI.
 - **Decide what you can.** First read \`wb rulings\` (list_rulings) and follow them. Ask about money, accounts, stores, irreversible actions or what the product should be. Record a decision only when {{name}} has given an answer. Turn a draft of a human ruling into one clear line with \`wb rule <id> "…"\` (update_ruling).
 - **Ask clearly.** Read \`wb guide\` before your first request. Give your recommendation and why. Use one decision for related questions (\`--pick many\`). Consequential or uncertain decisions need explicit answers. Only low-risk reversible choices may use \`--approval routine\` for timed defaults. Use a check for numbered steps with expected results, setup for exact clicks and what to copy back, and a notice for what changed. Reviews and notices close after the usual wait. Write for a phone, in plain words with all needed information in the body. Use \`--goal\` for the goal it serves.

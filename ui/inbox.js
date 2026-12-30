@@ -20,8 +20,7 @@ const IB_TABS = [
 	["look", "Review", "Reviews and notices"],
 ];
 
-// The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1 or holds up
-// agents.
+// The Do tab's groups, in order. What waits longer than IB_OLD goes in the last one, unless it's priority 1.
 const IB_WHERE = [["phone", "On your phone"], ["computer", "At the computer"], ["people", "With someone else"]];
 const IB_OLD = 30 * 86400e3;
 const IB_ARROW = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -83,13 +82,11 @@ const ibPane = createReader(ibPaneEl, {
 const ibInProject = (i) => (ib.project ? i.project === ib.project : inGroup(i.project));
 const ibAll = () => (ib.q?.items ?? []).filter(ibInProject);
 const ibMatches = (i, tab) => tab === "all" ? i.kind !== "notice" : ibTabOf(i) === tab;
-const ibHolds = (i) => (i.unblocks ?? 0) > 0;
-// A tab's items in order: what holds up agents first, then the queue's order.
 function ibTabItems(tab = ib.tab) {
 	const list = ibAll().filter((i) => ibMatches(i, tab) && (!ib.sweep || ibOld(i)));
-	return [...list.filter(ibHolds), ...list.filter((i) => !ibHolds(i))];
+	return list;
 }
-const ibOld = (i) => i.priority !== 1 && !ibHolds(i) && Date.now() - parseTime(i.created_at) > IB_OLD;
+const ibOld = (i) => i.priority !== 1 && Date.now() - parseTime(i.created_at) > IB_OLD;
 const ibCount = (tab) => ibAll().filter((i) => ibMatches(i, tab)).length;
 // Deferred ones of the project picked, in this tab (soonest back first).
 const ibDeferred = (tab = ib.tab) => (ib.q?.deferred ?? []).filter((d) => ibInProject(d) && ibMatches(d, tab));
@@ -230,7 +227,7 @@ function ibDay(t) {
 	const n = dayDiff(toDate(t));
 	return n <= 0 ? "today" : n === 1 ? "tomorrow" : n < 7 ? `on ${toDate(t).toLocaleDateString([], { weekday: "short" })}` : `on ${day(t)}`;
 }
-// The meta line: project · recommends X (or how many choices) · goes ahead on Thu · unblocks N.
+// The meta line: project · recommends X (or how many choices) · goes ahead on Thu.
 function ibMeta(i) {
 	const rec = i.kind === "decision" ? askRecommends(i) : "";
 	const n = i.kind === "decision" ? optionsOf(i).length : 0;
@@ -247,11 +244,10 @@ function ibMeta(i) {
 		i.minutes ? `<span title="Estimated time">${ibTook(i.minutes)}</span>` : "",
 		due ? `<span class="${due.soon ? "ib-soon" : ""}" title="${esc(due.text)}">${esc(`${i.kind === "decision" ? "default applies" : "closes"} ${ibDay(due.at)}`)}</span>`
 			: ibTabOf(i) === "look" ? (forYou(i) ? `<span title="No deadline. This stays open until you review it.">needs your review</span>` : `<span title="No deadline. This stays open until the assignee reviews it.">awaiting review</span>`) : "",
-		i.unblocks > 0 && !i.unblocks_title ? `unblocks ${i.unblocks}` : "",
 	].filter(Boolean).join(" · ");
 }
 const ibTook = (min) => (min < 90 ? `${min} min` : `${Math.round(min / 60)} h`);
-// The Do tab's groups after what holds up agents: by where it's done, then what's old, folded unless you opened it.
+// The Do tab's groups by where it's done, then what's old, folded unless you opened it.
 const ibFolded = (key) => folds[`ib:${key}`] ?? key === "old";
 function ibErrandGroups(rest) {
 	const old = ib.sweep ? [] : rest.filter(ibOld), now = rest.filter((i) => !old.includes(i));
@@ -259,19 +255,15 @@ function ibErrandGroups(rest) {
 }
 function ibLines() {
 	const items = ibTabItems();
-	const holds = items.filter(ibHolds), rest = items.filter((i) => !ibHolds(i));
 	const lines = [];
-	const head = (key, text) => lines.push({ key: `h:${key}`, html: `<div class="ib-grp" role="presentation">${esc(text)}</div>` });
 	const rows = (list) => list.forEach((i) => lines.push({ key: `i:${i.id}`, item: i }));
-	if (holds.length) { head("holds", "Blocking work"); rows(holds); }
-	if (ib.tab === "errands") {		for (const g of ibErrandGroups(rest)) {
+	if (ib.tab === "errands") {		for (const g of ibErrandGroups(items)) {
 			const folded = !ib.focus && ibFolded(g.key);
 			lines.push({ key: `h:${g.key}`, html: `<div class="ib-grp ib-grp-fold" role="presentation"><button type="button" data-ib-fold="${g.key}" aria-expanded="${!folded}">${IB_ARROW}${esc(g.label)}<i>${g.items.length}</i></button>${g.key === "old" ? '<button type="button" class="ib-sweep" data-ib-sweep title="Review these items one at a time">Review items</button>' : ""}</div>` });
 			if (!folded) rows(g.items);
 		}
 	} else {
-		if (rest.length && holds.length) head("rest", ib.tab === "all" ? "Other actions" : IB_TABS.find(([key]) => key === ib.tab)[1]);
-		rows(rest);
+		rows(items);
 	}
 	const def = ibDeferred();
 	if (!items.length) lines.push({ key: "empty", html: ibEmptyHtml() });
@@ -313,8 +305,7 @@ function ibRowHtml(line) {
 	const images = count ? `<span class="ib-images" aria-label="${count} pictures">${glyph("image")} ${count}</span>` : "";
 	const action = { decision: askMany(i) ? "Pick any" : "Decide", review: "Review", check: "Check", setup: "Set up", notice: "For info" }[i.kind] || "To do";
 	const fresh = parseTime(i.created_at) >= ib.since ? '<b class="ib-new" title="Added since your last visit">new</b>' : "";
-	const resumes = i.unblocks_title ? `<span class="ib-resume">Unblocks ${esc(i.unblocks_title)}${i.unblocks > 1 ? ` and ${i.unblocks - 1} more` : ""}</span>` : "";
-	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · ") + resumes, right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
+	return row(i, { meta: [`<strong>${action}</strong>`, ibMeta(i)].filter(Boolean).join(" · "), right: `${images}${fresh}<span title="Waiting since ${esc(when(i.created_at))}">${esc(ago(i.created_at, { short: true }))}</span>`, selected: i.id === ib.sel });
 }
 
 function inboxRender() {

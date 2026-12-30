@@ -1,5 +1,5 @@
 // Running a check on a device (checkruns.ts): cutting a brief into steps, saving and resuming a run, finishing
-// with everything passed, and finishing with failures (bugs with the photos, the check waiting on them).
+// with everything passed, and finishing with failures (bugs with the photos, the check complete).
 import { describe, expect, test } from "bun:test";
 import { addItem, getItem, updateItem } from "../src/db";
 import { addStepPhoto, finishRun, parseCheck, removeStepPhoto, runState, runText, saveStep, startOver } from "../src/checkruns";
@@ -136,7 +136,7 @@ describe("finishing", () => {
 		expect(it.notes.some((n) => n.text === "All 3 steps passed on Chrome on Android")).toBe(true);
 		expect(() => saveStep(db, id, 0, { result: "fail", words: "x" })).toThrow(/done/);
 	});
-	test("failed steps become bugs with the words and photos, and the check waits on them; resuming starts a new run", () => {
+	test("failed steps become bugs with the words and photos, and the check finishes; reopening starts a new run", () => {
 		const id = check();
 		saveStep(db, id, 0, { result: "pass" }, "Safari on iPhone");
 		addStepPhoto(db, id, 1, photo, "Safari on iPhone");
@@ -158,18 +158,18 @@ describe("finishing", () => {
 		expect(b2.body).toContain("Try 1900 too.");
 		// The photo is a copy: it is on the check too.
 		expect(getItem(db, id)!.images).toHaveLength(1);
-		// The check waits on both.
+		// The check is complete and the failed steps are recorded.
 		const c = getItem(db, id)!;
-		expect(c.status).toBe("waiting");
-		expect(c.waits_on.map((w) => w.id).sort()).toEqual(s.bugs.map((b) => b.id).sort());
+		expect(c.status).toBe("done");
 		// The run stays as it ended, and can't be changed.
 		expect(runState(db, id).finished).toBe(true);
-		expect(() => saveStep(db, id, 0, { result: "pass" })).toThrow(/finished/);
-		// One bug done: still waiting. Both: back to todo, and a fresh run.
+		expect(() => saveStep(db, id, 0, { result: "pass" })).toThrow(/done/);
+		// Closing either bug leaves the check alone. Only reopening the check starts another run.
 		updateItem(db, s.bugs[0].id, { status: "done" }, "agent");
-		expect(getItem(db, id)!.status).toBe("waiting");
+		expect(getItem(db, id)!.status).toBe("done");
 		updateItem(db, s.bugs[1].id, { status: "done" }, "agent");
-		expect(getItem(db, id)!.status).toBe("todo");
+		expect(getItem(db, id)!.status).toBe("done");
+		updateItem(db, id, { status: "todo" });
 		const again = runState(db, id);
 		expect(again.finished).toBe(false);
 		expect(again.started).toBe(false);

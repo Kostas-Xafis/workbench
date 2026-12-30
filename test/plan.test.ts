@@ -2,7 +2,6 @@
 import { describe, expect, test } from "bun:test";
 import { addItem, addProject, getItem, updateItem } from "../src/db";
 import { setOrder } from "../src/order";
-import { waitOn } from "../src/links";
 import { nextUp } from "../src/plan";
 import { freshDb } from "./helpers";
 
@@ -35,12 +34,8 @@ describe("start next", () => {
 		updateItem(db, doing, { status: "doing" });
 		const busy = task(db, "A run is on it");
 		db.query("INSERT INTO runs (item_id, project, pid, tag) VALUES (?, 'demo', 1, 'wb-run-plan')").run(busy);
-		const blocked = task(db, "Waits on an ask");
-		const ask = addItem(db, { title: "Unblocks it", project: "demo", kind: "decision", owner: "kostas" }, "agent");
-		waitOn(db, blocked, [ask]);
-		// A to-do that still has an open item it waits on (a link added as it was filed): not startable either.
-		const linked = task(db, "Linked to-do");
-		db.query("INSERT INTO item_links (item_id, blocker_id) VALUES (?, ?)").run(linked, ask);
+		task(db, "On hold", { status: "waiting" });
+		addItem(db, { title: "Open decision", project: "demo", kind: "decision", owner: "kostas" });
 		task(db, "This one");
 		expect(titles(db)).toEqual(["This one"]);
 		// The run ends: that item comes first again.

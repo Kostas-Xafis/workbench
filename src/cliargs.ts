@@ -117,6 +117,11 @@ export const OPTION_SPEC = {
 export const parseWb = (argv: string[]) => parseArgs({ args: argv, allowPositionals: true, options: OPTION_SPEC });
 export type Opts = ReturnType<typeof parseWb>["values"];
 
+// Reject retired flags both before forwarding to an older cloud board and on requests from older clients.
+export function checkIndependentItems(o: Opts) {
+	if (o.on || o.blocks !== undefined || o["not-on"]) throw new Error("Items are independent. Use wb note to record context on the original task.");
+}
+
 /**
  * `wb job run "Title" [options] -- <command…>`: what comes before `--` is wb's, everything after it the command's,
  * options and all. Null when there's no `--` or no command after it.

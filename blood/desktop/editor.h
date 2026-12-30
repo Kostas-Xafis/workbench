@@ -200,7 +200,7 @@ static gboolean ed_form(json_object *item) {
     GtkWidget *owner = ed_choice(p,"Who acts",strfield(item,"owner"), (const char *[]){
         "","Board default","agent","Agent","kostas","Person",NULL} + (id ? 2 : 0));
     GtkWidget *priority = ed_choice(p,"Priority",strfield(item,"priority"), (const char *[]){
-        "1","P1 · Launch blocker","2","P2 · Before launch","3","P3 · Later",NULL});
+        "1","P1 · Urgent","2","P2 · Before launch","3","P3 · Later",NULL});
     gtk_combo_box_set_active(GTK_COMBO_BOX(priority), intfield(item,"priority") ? intfield(item,"priority")-1 : 1);
     ed_line(p, "Brief", "reference");
     GtkWidget *body = ed_text(p, strfield(item,"body"), 126);
@@ -702,8 +702,6 @@ static void ed_render(void) {
             gtk_label_set_selectable(GTK_LABEL(ed_line(ed_box,s,"reference")),TRUE);
         }
     }
-    ed_related("waits_on","Waiting on",FALSE);
-    ed_related("blocks","Blocks",FALSE);
     ed_related("images","Pictures",TRUE);
     if (run) {
         g_autofree char *s = g_strdup_printf("Agent · %s · %s UTC",strfield(run,"status"),strfield(run,"started_at"));

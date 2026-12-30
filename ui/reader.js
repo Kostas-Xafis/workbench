@@ -11,7 +11,7 @@
 // A new item is the same reader in compose mode (r.compose, fields in r.draft): title, brief, pictures and a few
 // properties, and Create.
 
-const RD_PRIORITY = [["1", "P1 · launch blocker"], ["2", "P2 · before launch"], ["3", "P3 · later"]];
+const RD_PRIORITY = [["1", "P1 · urgent"], ["2", "P2 · before launch"], ["3", "P3 · later"]];
 // Lines the board writes when a field changes ("status: todo → doing", "body edited"…): small and grey in the thread.
 const RD_CHANGE = /^(created|body edited|image (added|removed)\b.*|options: .*|pick: (one|several)|recommended: .*|default: .*|deadline: .*|Deferred until .*|Back in the queue|[a-z_]+: .* → .*)$/;
 const RD_SYSTEM = new Set(["workbench", "board"]);
@@ -340,8 +340,7 @@ function createReader(host, opts = {}) {
 		part("title", `<textarea class="rd-title" data-rd-title rows="1" placeholder="What needs to be done?" aria-label="Title">${esc(item.title)}</textarea>`);
 		slot("lead", r.compose ? [] : hooks.readerDoc.filter((s) => s.slot === "lead"));
 		const focus = !r.compose && !r.briefEdit && rdFocus(item);
-		const hold = item.needs_review ? '<p class="rd-err" role="alert">An answer was withdrawn. Pause work until the decision is answered again.</p>' : "";
-		part("focus", hold + (focus ? `<section class="rd-focus"><h2>${focus.label}</h2>${focus.text ? `<div class="rd-md">${md(focus.text)}</div>` : ""}</section>` : ""));
+		part("focus", focus ? `<section class="rd-focus"><h2>${focus.label}</h2>${focus.text ? `<div class="rd-md">${md(focus.text)}</div>` : ""}</section>` : "");
 		part("gallery", !r.compose && !r.manage ? galleryHtml(item) : "");
 		part("brief", briefHtml(item, focus));
 		part("images", imagesHtml(item));
@@ -422,14 +421,14 @@ function createReader(host, opts = {}) {
 	}
 	function quietHtml(i) {
 		if (r.compose) return `<div class="rd-quiet rd-create"><button type="button" class="primary" data-rd-create>Create</button><button type="button" class="rd-link" data-rd-cancel>Cancel</button><span class="rd-muted rd-keyhint">${rdKey("Ctrl")} ${rdKey("Enter")} creates it</span></div>`;
-		if (!i.id || !OPEN.includes(i.status) || (i.assigned && i.session_provider !== "board") || i.needs_review || (typeof runActive === "function" && runActive(i.id))) return "";
+		if (!i.id || !OPEN.includes(i.status) || (i.assigned && i.session_provider !== "board") || (typeof runActive === "function" && runActive(i.id))) return "";
 		const b = (what, label, key, title) => `<button type="button" class="rd-q" data-rd-act="${what}" title="${esc(title)}">${label} ${rdKey(key)}</button>`;
 		if (r.later) return `<div class="rd-quiet rd-later"><span class="rd-muted">Snooze until</span>
 			<button type="button" class="rd-q" data-rd-later="tomorrow">Tomorrow ${rdKey("D")}</button><button type="button" class="rd-q" data-rd-later="in 3 days">In 3 days ${rdKey("3")}</button>
 			<button type="button" class="rd-q" data-rd-later="next week">Next week ${rdKey("W")}</button><label class="rd-q">Another day <input type="date" data-rd-later-date min="${rdLocalDate(new Date(Date.now() + 86400e3))}"></label>
 			<button type="button" class="rd-link" data-rd-later-off>Cancel</button></div>`;
 		const yours = i.owner === "kostas";
-		return `<div class="rd-quiet">${i.waiting_on || (yours && ASK_KINDS.includes(i.kind)) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Close this item without completing it")}${yours ? b("later", "Later", "D", "Hide this from your Inbox until the date you choose") : ""}${yours && !askExplicit(i) ? b("giveback", "Give back", "G", "Let the agent decide") : ""}</div>`;
+		return `<div class="rd-quiet">${yours && ASK_KINDS.includes(i.kind) ? "" : b("done", "Done", "M", "Mark it done")}${b("drop", "Drop", "X", "Close this item without completing it")}${yours ? b("later", "Later", "D", "Hide this from your Inbox until the date you choose") : ""}${yours && !askExplicit(i) ? b("giveback", "Give back", "G", "Let the agent decide") : ""}</div>`;
 	}
 	function threadHtml(i) {
 		if (!i.id) return "";
@@ -475,8 +474,7 @@ function createReader(host, opts = {}) {
 	function resumeHtml(i) {
 		if (!canResumeIt(i)) return "";
 		const folder = state.allProjects.find((p) => p.slug === i.project)?.path ?? "its folder";
-		const linked = i.kind === "decision" && i.unblocks > 0;
-		return `<label class="rd-resume" title="${esc(`After you answer, start an agent in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> ${linked ? "start the unblocked task" : "start an agent"}</label>`;
+		return `<label class="rd-resume" title="${esc(`After you answer, start an agent in ${folder}`)}"><input type="checkbox" data-rd-resume${r.resume.has(i.id) ? " checked" : ""}> start an agent</label>`;
 	}
 	const sending = (i) => r.resume.has(i.id) && canResumeIt(i);
 	r.resumeHtml = resumeHtml;

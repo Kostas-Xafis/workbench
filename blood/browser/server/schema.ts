@@ -2,6 +2,7 @@
 // table exposes upgrades for earlier boards, even for columns included in
 // today's CREATE statement. The desktop checks each column at open time.
 import { Database } from "bun:sqlite";
+import { RETIRE_DEPENDENCIES } from "../../../src/links";
 import { createSchema, REMOVE_GENERATED_DAYS, type Db } from "../../../src/db";
 import { NOT_MOVED } from "../../../src/sync";
 import { KEEP_DAYS } from "../../../src/jobs";
@@ -11,7 +12,7 @@ const ddl: {sql:string, table:string, column:string}[] = [];
 const replay = new Database(":memory:");
 function run(sql:string) {
 	const alter = /^ALTER TABLE (\w+) ADD COLUMN (\w+) /.exec(sql);
-	if (!alter && !REMOVE_GENERATED_DAYS.includes(sql) && !/^CREATE (UNIQUE )?(INDEX|TABLE) IF NOT EXISTS |^INSERT OR IGNORE INTO people |^DELETE FROM settings WHERE key = 'agents\.command'/.test(sql))
+	if (!alter && !RETIRE_DEPENDENCIES.includes(sql) && !REMOVE_GENERATED_DAYS.includes(sql) && !/^CREATE (UNIQUE )?(INDEX|TABLE|VIEW) IF NOT EXISTS |^INSERT OR IGNORE INTO people |^DELETE FROM settings WHERE key = 'agents\.command'/.test(sql))
 		throw Error("Unhandled schema action "+sql);
 	const [,table="",column=""] = alter ?? [];
 	ddl.push({sql,table,column});

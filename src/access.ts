@@ -418,13 +418,7 @@ export class MemberView {
 			if ("item_ref" in r) r.item_ref = "";
 			if ("question" in r) r.question = "";
 		}
-		if (typeof r.id === "number" && typeof r.ref === "string" && ("unblocks" in r || "waiting_on" in r)) {
-			const seen = (rows: { project: string }[]) => rows.filter((x) => this.a.sees(x.project)).length;
-			if ("unblocks" in r && typeof r.unblocks === "number" && r.unblocks > 0)
-				r.unblocks = seen(this.db.query(`SELECT w.project FROM item_links l JOIN items w ON w.id = l.item_id WHERE l.blocker_id = ? AND w.status = 'waiting'`).all(r.id) as { project: string }[]);
-			if ("waiting_on" in r && typeof r.waiting_on === "number" && r.waiting_on > 0)
-				r.waiting_on = seen(this.db.query("SELECT b.project FROM item_links l JOIN items b ON b.id = l.blocker_id WHERE l.item_id = ?").all(r.id) as { project: string }[]);
-		}
+
 	}
 
 	/** Counts beside the lists they count, counted again from the lists as sifted. */
@@ -477,7 +471,7 @@ export class MemberView {
 		const row = this.db.query("SELECT ref, title, body, area FROM items WHERE id = ?").get(id) as { ref: string; title: string; body: string; area: string } | null;
 		if (!row) return false;
 		if (row.ref === want.replace(/^wb-/, "") || `${row.title}\n${row.body}\n${row.area}`.toLowerCase().includes(want)) return true;
-		const notes = this.db.query("SELECT text FROM notes WHERE item_id = ?").all(id) as { text: string }[];
+		const notes = this.db.query("SELECT text FROM visible_notes WHERE item_id = ?").all(id) as { text: string }[];
 		return notes.some((n) => n.text.toLowerCase().includes(want) && this.text(n.text) !== HIDDEN_LINE);
 	}
 	/** What of a report's text they're shown: a line naming a hidden item is gone. */

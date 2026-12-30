@@ -46,19 +46,18 @@ static void complete_check(Json *i,const char *run,Json *state) {
         APPLY("UPDATE items SET member_touched=coalesce(nullif((SELECT member_touched FROM items WHERE id=?),''),member_touched) WHERE id=?",id,bid);
         APPLY("INSERT INTO images(item_id,caption,type,size,width,height,data,author) SELECT ?,caption,type,size,width,height,data,? FROM images WHERE item_id=? AND id IN(SELECT value FROM json_each(?))",
             bid,req.author,id,s(r,"images"));
-        APPLY("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)",id,bid);
         Json *brief=one_sql("SELECT id,ref,title FROM items WHERE id=?",bid);
         if(!brief) { db_fail(); return; }
         PUT(brief,"step",NUM(n+1)); ADD(bugs,brief);
         g_autofree char *message=g_strdup_printf("Step %zu failed: wb-%s filed",n+1,s(brief,"ref"));
         note(id,req.author,message);
     }
-    PUT(patch,"status",STR(LEN(bugs)?"waiting":"done")); update(i,patch);
+    PUT(patch,"status",STR("done")); update(i,patch);
     APPLY("UPDATE check_run_log SET finished_at=datetime('now'),outcome=?,bugs=? WHERE item_id=? AND run=?",LEN(bugs)?"failed":"passed",encoded(bugs),id,run);
     if(!LEN(bugs)) {
         g_autofree char *text=run_summary(id,run,LEN(steps),0);
         note(id,req.author,text);
-    } else waits_note(id);
+    }
 }
 static void write_step(Json *i,const char *run,Json *state,const char *action) {
     const char *id=s(i,"id");

@@ -1,11 +1,7 @@
 /**
  * Goals: what a project's work is for. A goal has a title, a short description (markdown), an optional target date
- * and a status (open, done, dropped); a project can have several open ones, in an order Kostas sets, and one of them
- * is the active goal (marked, else the first in order). Items point at a goal through `items.goal_id`; a goal's
- * progress, what waits on Kostas and what blocks it are worked out from its items, never stored.
- *
- * What blocks a goal is decided in one place, `blocksGoal`: an open item that waits on Kostas, or an agent's item in
- * `waiting`. (The board's page repeats the rule in ui/goals.js, from the items it already has.)
+ * and a status (open, done, dropped). Items point at a goal through items.goal_id. Progress and the number
+ * of items that need attention are calculated from the items on the board.
  */
 import type { Db } from "./db";
 
@@ -30,39 +26,19 @@ export type Goal = {
 	done_at: string | null;
 };
 
-export type Blocker = {
-	ref: string;
-	title: string;
-	kind: string;
-	owner: string;
-	status: string;
-	priority: number;
-	/** kostas: it waits on him. waiting: an agent's item that is stuck. */
-	why: "kostas" | "waiting";
-};
-
 export type GoalStats = {
 	/** Items on the goal, not counting dropped ones. */
 	total: number;
 	done: number;
 	/** todo, doing and waiting. */
 	open: number;
-	/** Open items that wait on Kostas. */
+	/** Open items that need the owner. */
 	mine: number;
-	blockers: Blocker[];
 };
 
 export type GoalInfo = Goal & { is_active: boolean; stats: GoalStats };
 
 const OPEN_STATUSES = ["todo", "doing", "waiting"];
-
-/** Does an item hold its goal back? An open item that waits on Kostas, or an agent's item in `waiting`. */
-export function blocksGoal(i: { owner: string; status: string; kind?: string }): "kostas" | "waiting" | null {
-	if (!OPEN_STATUSES.includes(i.status)) return null;
-	// A notice is for Kostas to see, and never holds anything up (asks.ts).
-	if (i.owner === "kostas") return i.kind === "notice" ? null : "kostas";
-	return i.status === "waiting" ? "waiting" : null;
-}
 
 export function createGoalTables(db: Db) {
 	db.run(`CREATE TABLE IF NOT EXISTS goals (
@@ -237,18 +213,15 @@ export function activeGoal(db: Db, project: string): Goal | undefined {
 	return open.find((g) => g.active) ?? open[0];
 }
 
-/** A goal's items, counted: progress, what waits on Kostas, what blocks it. */
+/** A goal's items, counted: progress and attention. */
 export function goalStats(db: Db, ids?: number[]): Map<number, GoalStats> {
 	const rows = db
-		.query(
-			`SELECT ref, title, kind, owner, status, priority, goal_id FROM items WHERE goal_id IS NOT NULL
-			ORDER BY priority, CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END, id`,
-		)
-		.all() as (Blocker & { goal_id: number })[];
+		.query("SELECT kind, owner, status, goal_id FROM items WHERE goal_id IS NOT NULL")
+		.all() as { kind: string; owner: string; status: string; goal_id: number }[];
 	const out = new Map<number, GoalStats>();
 	for (const r of rows) {
 		if (ids && !ids.includes(r.goal_id)) continue;
-		const s = out.get(r.goal_id) ?? { total: 0, done: 0, open: 0, mine: 0, blockers: [] };
+		const s = out.get(r.goal_id) ?? { total: 0, done: 0, open: 0, mine: 0 };
 		out.set(r.goal_id, s);
 		if (r.status === "dropped") continue;
 		s.total++;
@@ -257,13 +230,11 @@ export function goalStats(db: Db, ids?: number[]): Map<number, GoalStats> {
 			s.open++;
 			if (r.owner === "kostas" && r.kind !== "notice") s.mine++;
 		}
-		const why = blocksGoal(r);
-		if (why) s.blockers.push({ ref: r.ref, title: r.title, kind: r.kind, owner: r.owner, status: r.status, priority: r.priority, why });
 	}
 	return out;
 }
 
-const EMPTY: GoalStats = { total: 0, done: 0, open: 0, mine: 0, blockers: [] };
+const EMPTY: GoalStats = { total: 0, done: 0, open: 0, mine: 0 };
 
 /** Goals with their numbers, in the board's order (by project, then their order). */
 export function goalsWithStats(db: Db, f: GoalFilter = {}): GoalInfo[] {

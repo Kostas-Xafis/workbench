@@ -190,7 +190,6 @@ static const char *st_options(const char *key) {
     if (!strcmp(key,"agents.mode")) return "|auto|acceptEdits|plan|dontAsk|bypassPermissions";
     if (!strcmp(key,"agents.model")) return "|fable|opus|sonnet|haiku";
     if (!strcmp(key,"agents.codex-effort") || !strcmp(key,"agents.effort")) return "|low|medium|high|xhigh|max";
-    if (!strcmp(key,"agents.unblocked")) return "tell|send";
     if (!strcmp(key,"agents.autopilot-trackers")) return "bad|warn|off";
     return NULL;
 }

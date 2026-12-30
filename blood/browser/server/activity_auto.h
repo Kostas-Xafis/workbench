@@ -36,14 +36,9 @@ static const char *auto_hold(const char *slug,Json *state,gboolean start) {
     // A command which exits without moving its item must not run again every tick.
     g_autoptr(Json) pick=one_sql("SELECT * FROM items i WHERE project=? AND status='todo' AND owner='agent'"
         " AND kind<>'idea' AND member_touched='' AND (taken_by IN ('','kostas') OR max(updated_at,coalesce(taken_at,''),coalesce(alive_at,''))<=datetime('now','-3 days'))"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id WHERE l.item_id=i.id"
-        " AND ((b.status NOT IN ('done','dropped') AND b.answer='') OR b.member_touched<>''))"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.item_id WHERE l.blocker_id=i.id"
-        " AND b.member_touched<>'')"
-        " AND needs_review=0 AND NOT EXISTS (SELECT 1 FROM work_attempts a WHERE a.item_id=i.id AND a.ended_at IS NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM work_attempts a WHERE a.item_id=i.id AND a.ended_at IS NULL)"
         " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=(SELECT max(id) FROM runs WHERE item_id=i.id AND kind='run')"
-        " AND (r.status IN ('failed','stopped') OR r.incomplete<>0) AND NOT EXISTS"
-        " (SELECT 1 FROM resume_requests WHERE item_id=i.id AND state='pending'))"
+        " AND (r.status IN ('failed','stopped') OR r.incomplete<>0))"
         " ORDER BY rank IS NULL,rank,priority,id LIMIT 1",slug);
     if (!pick) return "Nothing in Next up an agent can run.";
     g_autoptr(Json) today=usage_today(),running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
@@ -61,17 +56,6 @@ static Json *auto_state(const char *slug,gboolean enabled,gboolean start) {
 static Json *autopilots(void) {
     return rows_sql("SELECT slug FROM projects WHERE autopilot=1 AND archived_at IS NULL ORDER BY "
         "coalesce((SELECT max(id) FROM runs WHERE project=slug AND started_from='autopilot'),0),slug");
-}
-// Only an outstanding request authorized at the time of resolution can resume work.
-// The run reservation consumes it inside the same transaction.
-void activity_unblocked(void) {
-    if (!started) return;
-    g_autoptr(Json) enabled=one_sql("SELECT 1 yes FROM settings WHERE key='agents.unblocked' AND json_extract(value,'$')='send'");
-    if (!enabled) return;
-    g_autoptr(Json) rows=rows_sql("SELECT i.*,q.id AS request FROM resume_requests q JOIN items i ON i.id=q.item_id"
-        " WHERE q.state='pending' AND q.auto=1 AND i.owner='agent' AND i.status='todo'"
-        " AND i.member_touched='' AND i.needs_review=0 ORDER BY q.id");
-    EACH(rows,k) start_agent(AT(rows,k),(Launch){.automatic="unblocked",.request=field(AT(rows,k),"request")});
 }
 void activity_schedule(void) {
     if (!started) return;

@@ -15,7 +15,6 @@ import { addRuling } from "../src/rulings";
 import { addTracker } from "../src/trackers";
 import { startJob } from "../src/jobs";
 import { askPermission } from "../src/live";
-import { waitOn } from "../src/links";
 import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
 import { freshDb } from "./helpers";
@@ -115,24 +114,21 @@ function seeded() {
 		const check = getItem(db, addItem(db, { title: `Check ${mark}`, project: slug, kind: "check", body: "1. open it\n2. look" }, "agent"))!.ref;
 		ids[slug] = { check, item: getItem(db, item)!.ref, image, report, link, run, permission: perm, job, tracker, goal, ruling, project: slug };
 	}
-	// Their item waits on one they can't see, and one of those waits on theirs; agents finished work in each.
-	const idOf = (slug: string) => (db.query("SELECT id FROM items WHERE ref = ?").get(ids[slug].item) as { id: number }).id;
-	waitOn(db, idOf("site"), [idOf("zz-globex-proj")], "kostas");
-	waitOn(db, idOf("zz-home-proj"), [idOf("site")], "kostas");
 	for (const slug of Object.keys(ids)) addItem(db, { title: `Done by an agent ${slug === "site" ? "SITEOK" : slug === "zz-home-proj" ? "HOMEX" : "OPSX"}`, project: slug, status: "done", owner: "agent" }, "agent");
-	// What a hidden item says when it's dealt with is copied into the history of what waited on it: an answer, last words.
+	// Old boards could contain copies of a private answer and the agent's last words.
 	const a = addItem(db, { title: "Site waits A SITEOK", project: "site" }, "kostas");
 	const g2 = addItem(db, { title: "Globex blocker OPSX", project: "zz-globex-proj" }, "agent");
-	waitOn(db, a, [g2], "kostas");
 	addNote(db, g2, "LASTWORDS OPSX secret plan", "kostas");
 	updateItem(db, g2, { status: "done" }, "kostas");
 	const bItem = addItem(db, { title: "Site waits B SITEOK", project: "site" }, "kostas");
 	const h2 = addItem(db, { title: "Home question HOMEX", project: "zz-home-proj", kind: "decision", options: ["Yes"] }, "agent");
-	waitOn(db, bItem, [h2], "kostas");
 	answerItem(db, h2, "HOMEANSWER", "kostas");
 	// Notes written before a cross-project note stopped copying the other item's words: still on boards.
 	addNote(db, bItem, `Unblocked: wb-${getItem(db, h2)!.ref} was answered: HOMEANSWER`, "workbench");
 	addNote(db, a, `Unblocked: wb-${getItem(db, g2)!.ref} was finished: LASTWORDS OPSX secret plan`, "workbench");
+	// Ordinary notes referring to another project still need to be redacted.
+	addNote(db, bItem, `See wb-${getItem(db, h2)!.ref} for HOMEANSWER`, "agent");
+	addNote(db, a, `See wb-${getItem(db, g2)!.ref} for LASTWORDS OPSX secret plan`, "agent");
 	// A ruling of their project drawn from a hidden item; and more of everything in the hidden projects, so a count
 	// of the whole board shows: running jobs and runs, items waiting on theirs, asks.
 	addRuling(db, { project: "site", text: "Ruling from elsewhere SITEOK", item: g2 }, "kostas");
@@ -140,7 +136,6 @@ function seeded() {
 		for (let n = 0; n < 3; n++) {
 			startJob(db, { title: `Running ${slug}`, device: "laptop", project: slug });
 			const w = addItem(db, { title: `Waiter ${slug}`, project: slug }, "kostas");
-			waitOn(db, w, [idOf("site")], "kostas");
 			db.query("INSERT INTO runs (item_id, project, status, started_at) VALUES (?, ?, 'running', datetime('now'))").run(w, slug);
 			addItem(db, { title: `Ask ${slug}`, project: slug, kind: "decision", options: ["Yes"] }, "agent");
 		}
@@ -487,14 +482,13 @@ describe("a member, as the review probed", () => {
 		for (const k of Object.keys(agents.counts)) expect([k, agents.counts[k]]).toEqual([k, agents[k].length]);
 		const queue = await get("/api/queue");
 		expect(queue.asks).toBe(queue.items.filter((e: { notice: boolean }) => !e.notice).length);
-		// Their item is waited on by six hidden ones: none of them counts.
 		const mine = await get("/api/items/:id", { id: String(b.ids.site.item) });
-		expect(mine.unblocks).toBe(0);
+		expect(mine.unblocks).toBeUndefined();
 		const listed = (await get("/api/items")).find((i: { ref: string }) => i.ref === b.ids.site.item);
-		expect(listed.unblocks).toBe(0);
+		expect(listed.unblocks).toBeUndefined();
 		// The owner's count is the board's.
 		b.as(b.laptop);
-		expect((await get("/api/items/:id", { id: String(b.ids.site.item) })).unblocks).toBeGreaterThan(5);
+		expect((await get("/api/items/:id", { id: String(b.ids.site.item) })).unblocks).toBeUndefined();
 		expect((await get("/api/jobs")).counts.running).toBeGreaterThan(5);
 	});
 
@@ -530,13 +524,12 @@ describe("a member, as the re-probe found", () => {
 		expect(marked(b, ref)).toBe("Maria");
 		expect(autopilotPick(b.db, "site").item?.id).not.toBe(filed.id);
 		await expect(startRun(b.db, filed.id, { where: "auto", label: "autopilot" })).rejects.toThrow("Maria wrote or changed it");
-		// Her answer on a decision an agent's task waits on: the task carries on, but nothing starts it by itself.
+		// Her answer stays on the decision.
 		const ask = addItem(b.db, { title: "Which colour SITEOK", project: "site", kind: "decision", options: ["Red", "Blue"] }, "agent");
 		const task = addItem(b.db, { title: "Paint it SITEOK", project: "site", owner: "agent", kind: "task" }, "agent");
-		waitOn(b.db, task, [ask], "agent");
 		expect((await b.call("POST", "/api/items/:id/answer", { id: getItem(b.db, ask)!.ref }, { answer: "Blue" })).status).toBe(200);
 		expect(getItem(b.db, task)!.status).toBe("todo");
-		expect(memberWrote(b.db, task)).toBe("Maria");
+		expect(memberWrote(b.db, task)).toBe("");
 		// A note, a picture, a check step that fails and files a bug: all hers.
 		const plain = addItem(b.db, { title: "Plain SITEOK", project: "site", owner: "agent", kind: "task" }, "agent");
 		expect(memberWrote(b.db, plain)).toBe("");
@@ -580,17 +573,15 @@ describe("a member, as the re-probe found", () => {
 		// From now on: across projects, only that it was dealt with.
 		const ask = addItem(b.db, { title: "Secret question OPSX", project: "zz-globex-proj", kind: "decision", options: ["Yes"] }, "agent");
 		const waiter = addItem(b.db, { title: "Waits across SITEOK", project: "site" }, "kostas");
-		waitOn(b.db, waiter, [ask], "kostas");
 		answerItem(b.db, ask, "NEWANSWER", "kostas");
 		const notes = getItem(b.db, waiter)!.notes.map((n) => n.text);
-		expect(notes.some((t) => t === `Unblocked: wb-${getItem(b.db, ask)!.ref} was answered`)).toBe(true);
+		expect(notes.some((t) => t === `Unblocked: wb-${getItem(b.db, ask)!.ref} was answered`)).toBe(false);
 		expect(notes.join("\n")).not.toMatch(/NEWANSWER|Secret question/);
-		// Within one project it's copied as before.
+		// Even within one project the answer stays on its own item.
 		const ask2 = addItem(b.db, { title: "Same project SITEOK", project: "site", kind: "decision", options: ["Yes"] }, "agent");
 		const waiter2 = addItem(b.db, { title: "Waits within SITEOK", project: "site" }, "kostas");
-		waitOn(b.db, waiter2, [ask2], "kostas");
 		answerItem(b.db, ask2, "Yes", "kostas");
-		expect(getItem(b.db, waiter2)!.notes.some((n) => /was answered: Yes/.test(n.text))).toBe(true);
+		expect(getItem(b.db, waiter2)!.notes.some((n) => /was answered: Yes/.test(n.text))).toBe(false);
 		// Old notes that copied a hidden answer (the seed's): no search finds them by it.
 		for (const q of ["HOMEANSWER", "HOMEAN", "LASTWORDS", "secret plan"]) {
 			expect(JSON.parse((await b.call("GET", "/api/items", {}, undefined, `?q=${q}`)).text)).toEqual([]);
@@ -693,7 +684,6 @@ describe("a member, as the third probe found", () => {
 			(id: number) => updateItem(b.db, id, { body: "changed" }, "Maria"),
 			(id: number) => addNote(b.db, id, "a note", "Maria"),
 			(id: number) => addImage(b.db, id, { data: png, type: "image/png", width: 1, height: 1 }, "pic", "Maria"),
-			(id: number) => waitOn(b.db, id, [addItem(b.db, { title: "Other SITEOK", project: "site", owner: "kostas" }, "kostas")], "Maria"),
 		]) {
 			const id = addItem(b.db, { title: "Clean SITEOK", project: "site", owner: "kostas" }, "kostas");
 			expect(mark(b, id)).toBe("");
@@ -705,19 +695,17 @@ describe("a member, as the third probe found", () => {
 		expect(mark(b, idOf(b, String(b.ids.site.check)))).toBe("Maria");
 	});
 
-	test("2: the mark follows the text: an unblocked item takes it from what it waited on; defaults are the owner's", async () => {
+	test("2: marks stay on the edited item; defaults are the owner's", async () => {
 		const b = seeded();
-		const { memberWrote, sendUnblocked } = await import("../src/dispatch");
+		const { memberWrote } = await import("../src/dispatch");
 		const task = addItem(b.db, { title: "Owner agent task SITEOK", project: "site", owner: "agent", kind: "task" }, "kostas");
 		const ask = addItem(b.db, { title: "Owner check SITEOK", project: "site", owner: "kostas", kind: "check" }, "agent");
-		waitOn(b.db, task, [ask], "agent");
 		expect((await b.call("POST", "/api/items/:id/notes", { id: getItem(b.db, ask)!.ref }, { text: "do something else entirely" })).status).toBe(200);
 		updateItem(b.db, ask, { status: "done" }, "kostas");
 		expect(getItem(b.db, task)!.status).toBe("todo");
-		expect(getItem(b.db, task)!.notes.some((n) => n.text.includes("do something else entirely"))).toBe(true);
-		expect(memberWrote(b.db, task)).toBe("Maria");
+		expect(getItem(b.db, task)!.notes.some((n) => n.text.includes("do something else entirely"))).toBe(false);
+		expect(memberWrote(b.db, task)).toBe("");
 		b.db.query("UPDATE settings SET value = ? WHERE key = ?").run(JSON.stringify(true), "agents.on");
-		expect((await sendUnblocked(b.db)).length).toBe(0);
 		// A default answer, a recommendation or a deadline would go ahead by itself: hers to read, not to set.
 		const q = getItem(b.db, addItem(b.db, { title: "Question SITEOK", project: "site", kind: "decision", options: ["A", "B"] }, "agent"))!.ref;
 		for (const body of [{ approval: "routine" }, { default_answer: "B" }, { recommended: ["B"] }, { decide_by: "2030-01-01" }])
@@ -816,17 +804,7 @@ describe("a member, as the fourth probe found", () => {
 		expect((await wbAs(b, ["edit", `wb-${hers}`, "--on", `wb-${ref}`])).code).toBe(1);
 		expect(getItem(b.db, owners)!.status).toBe("todo");
 		expect(mark(b, owners)).toBe("");
-		// A link that existed and is taken away carries no mark either way; only text copied across does.
-		const ownersDecision = addItem(b.db, { title: "Owner decision SITEOK", project: "site", owner: "kostas", kind: "decision", options: ["Yes"] }, "agent");
-		expect((await wbAs(b, ["wait", `wb-${hers}`, "x", "--on", `wb-${getItem(b.db, ownersDecision)!.ref}`])).code).toBe(0);
-		expect((await wbAs(b, ["edit", `wb-${hers}`, "--not-on", `wb-${getItem(b.db, ownersDecision)!.ref}`])).code).toBe(0);
-		expect(mark(b, ownersDecision)).toBe("");
-		const { removeLinks } = await import("../src/links");
-		const t = addItem(b.db, { title: "T SITEOK", project: "site", owner: "agent" }, "kostas");
-		const herTask = JSON.parse((await b.call("POST", "/api/items", {}, { project: "site", title: "Her ask SITEOK", kind: "decision", options: ["Yes"] })).text).id as number;
-		waitOn(b.db, t, [herTask], "kostas");
-		removeLinks(b.db, t, [herTask], "kostas");
-		expect(mark(b, t)).toBe("");
+
 	});
 
 	test("2: a member's job is filed as theirs, on their device, and only theirs can be changed", async () => {

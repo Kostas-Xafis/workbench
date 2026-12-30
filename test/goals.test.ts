@@ -7,7 +7,6 @@ import { addItem, addProject, getItem, listItems, removeProject, search, updateI
 import {
 	activeGoal,
 	addGoal,
-	blocksGoal,
 	checkItemGoal,
 	cleanDue,
 	dueText,
@@ -168,8 +167,8 @@ describe("items on a goal", () => {
 	});
 });
 
-describe("progress and blockers", () => {
-	test("counts done of all, what waits on Kostas, and what blocks the goal", () => {
+describe("progress", () => {
+	test("counts completed items and items that need attention", () => {
 		const db = freshDb();
 		const g = addGoal(db, { project: "demo", title: "Release" });
 		const on = (title: string, more: Record<string, string> = {}) => addItem(db, { title, project: "demo", goal_id: g.id, ...more });
@@ -184,26 +183,13 @@ describe("progress and blockers", () => {
 		const s = goalsWithStats(db)[0].stats;
 		// The dropped one doesn't count at all; 1 of 6 is done.
 		expect(s).toMatchObject({ total: 6, done: 1, open: 5, mine: 2 });
-		expect(s.blockers.map((b) => [b.title, b.why]).sort()).toEqual([
-			["agent stuck", "waiting"],
-			["his check, started", "kostas"],
-			["pick a store", "kostas"],
-		]);
-	});
-
-	test("the rule: open and for Kostas, or an agent's item that waits", () => {
-		expect(blocksGoal({ owner: "kostas", status: "todo" })).toBe("kostas");
-		expect(blocksGoal({ owner: "kostas", status: "waiting" })).toBe("kostas");
-		expect(blocksGoal({ owner: "kostas", status: "done" })).toBeNull();
-		expect(blocksGoal({ owner: "agent", status: "waiting" })).toBe("waiting");
-		expect(blocksGoal({ owner: "agent", status: "doing" })).toBeNull();
-		expect(blocksGoal({ owner: "agent", status: "dropped" })).toBeNull();
+		expect(s).not.toHaveProperty("blockers");
 	});
 
 	test("a goal with no items has zeros", () => {
 		const db = freshDb();
 		addGoal(db, { project: "demo", title: "Empty" });
-		expect(goalsWithStats(db)[0].stats).toEqual({ total: 0, done: 0, open: 0, mine: 0, blockers: [] });
+		expect(goalsWithStats(db)[0].stats).toEqual({ total: 0, done: 0, open: 0, mine: 0 });
 	});
 });
 
@@ -292,13 +278,13 @@ describe("MCP", () => {
 		expect(got.text).toContain(`goal: #${goal.id} First release`);
 	});
 
-	test("project_overview lists goals with progress and blockers, and search finds them", async () => {
+	test("project_overview lists goals with progress, and search finds them", async () => {
 		await call("add_item", { title: "Pick the store", kind: "decision", options: ["Apple", "Google"], recommended: "Apple", body: "Which store first? Apple reaches more people here, Google is cheaper to join. I'd say Apple.", goal: "First release" });
 		const o = await call("project_overview");
 		expect(o.text).toContain("## Goals");
 		expect(o.text).toContain("First release");
 		expect(o.text).toMatch(/waiting on Konstantinos/);
-		expect(o.text).toContain("blocked by:");
+		expect(o.text).not.toContain("blocked by:");
 		expect(o.text).toContain("Pick the store");
 		expect((await call("search", { q: "First release" })).text).toContain("goals (1)");
 	});
@@ -354,7 +340,7 @@ describe("wb", () => {
 		expect(goals.out).toContain("#1 First release (active)");
 		expect(goals.out).toContain("0 of 2 done");
 		expect(goals.out).toContain("1 waiting on Konstantinos");
-		expect(goals.out).toContain("blocked by");
+		expect(goals.out).not.toContain("blocked by");
 		expect((await wb("ls", "--project", "demo", "--goal", "1")).out.split("\n")).toHaveLength(2);
 		expect((await wb("edit", ref, "--goal", "none")).out).not.toContain("goal: #");
 		expect((await wb("ls", "--project", "demo", "--goal", "1")).out.split("\n")).toHaveLength(1);

@@ -50,7 +50,7 @@ hooks.refresh.push(runsLoad);
 const runActive = (id) => { const r = runs.byItem.get(Number(id)); return r && !r.ended_at ? r : null; };
 /** How an item would be sent: "run" (an agent's to-do), "answer" (an ask of yours, answered first), or "". */
 function sendKind(i) {
-	if (!i || i.needs_review || i.waiting_on || i.assigned || !OPEN.includes(i.status)) return "";
+	if (!i || i.assigned || !OPEN.includes(i.status)) return "";
 	if (i.owner === "kostas") return RUN_ASKS.includes(i.kind) ? "answer" : "";
 	return i.status === "todo" && i.kind !== "idea" ? "run" : "";
 }
@@ -212,7 +212,6 @@ function continueWhy(item) {
 	if (!item?.id || !info) return "Loading…";
 	const r = runsOf(item)[0];
 	// While it runs, it gets it at once, or when it ends if it can't take it now (live.ts tellRun).
-	if (item.needs_review) return "Wait for a new answer before continuing.";
 	if (item.assigned) return "Arrange a handoff with the current agent first.";
 	if (runsOf(item).some(stoppingRun)) return "Wait for the computer to confirm the stop.";
 	if (runsOf(item).some((x) => !x.ended_at)) return "";
@@ -250,7 +249,7 @@ const workRuns = (i) => runsOf(i).filter((r) => r.kind !== "explain");
 /** Run again: an agent's to-do, or one whose last run failed or was stopped, or that stalled while doing. "take":
  * one of yours (or an idea) that Run with an agent hands over first. */
 function restartKind(i) {
-	if (!i?.id || i.needs_review || i.waiting_on || i.assigned || !OPEN.includes(i.status) || runLive(i)) return "";
+	if (!i?.id || i.assigned || !OPEN.includes(i.status) || runLive(i)) return "";
 	if (takesItem(i)) return i.owner === "kostas" || i.status === "todo" ? "take" : "";
 	if (i.owner !== "agent") return "";
 	if (i.status === "todo") return "run";
@@ -258,7 +257,7 @@ function restartKind(i) {
 	// A run moved to Claude Desktop goes on there: nothing to restart.
 	const broke = !!last?.ended_at && !last.moved && ["failed", "stopped"].includes(last.status);
 	if (i.status === "doing" && (broke || i.stale?.why === "stalled")) return "restart";
-	if (i.status === "waiting" && broke && !(i.waits_on?.length ?? i.waiting_on)) return "restart";
+	if (i.status === "waiting" && broke) return "restart";
 	return "";
 }
 function restartWhy(i) {
@@ -718,7 +717,6 @@ function runsSettings() {
 		optRow({ label: "Default agent", hint: intro, bind: { setting: "agents.kind" }, control: ctlRadios({ setting: "agents.kind" }, [["codex", "Codex"], ["claude", "Claude Code"], ["dsh", "DeepSeek Harness"]], { label: "Default agent" }) }),
 		optRow({ label: "Let the board start agents", hint: "Enables Run, Answer &amp; send and automatic starts.", bind: { setting: "agents.on" }, control: ctlToggle({ setting: "agents.on" }, { label: "Let the board start agents" }) }),
 		optRow({ label: "Control agents from paired phones", hint: "Allow paired phones to start, stop and message agents. You can always answer from a phone.", bind: { setting: "agents.phone" }, control: ctlToggle({ setting: "agents.phone" }, { label: "A paired phone may start agents" }), off }),
-		optRow({ label: "When an agent can resume", hint: "Get a notification and start the agent yourself, or let the board start it within the run limits you set.", bind: { setting: "agents.unblocked" }, control: ctlRadios({ setting: "agents.unblocked" }, [["tell", "Notify me"], ["send", "Resume automatically"]], { label: "When an agent can resume" }), off }),
 	]);
 	const limits = optionList([
 		optRow({ label: "Maximum simultaneous runs", hint: `${info.running} running now.`, bind: { setting: "agents.at-once" }, control: ctlNumber({ setting: "agents.at-once" }, { min: 1, max: 10, unit: "agents", label: "Agents running at once, at most" }), off }),

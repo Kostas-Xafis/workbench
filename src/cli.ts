@@ -74,7 +74,6 @@ import { noteAlive } from "./alive";
 import { deadlineText, defaultText, itemRecommended, resolveAsk } from "./asks";
 import { staleLabel } from "./stale";
 import { authorPlan, authorsText, relabelAuthors } from "./authorfix";
-import { linkRefusal, removeLinks, waitOn } from "./links";
 import { addImage, imageData, imageInfo, imageSummary, prepareImage, removeImage } from "./images";
 import { askCap, askDays, ownerDefaultsText, yourName } from "./settings";
 import {
@@ -95,7 +94,7 @@ import {
 	type Tracker,
 	type TrackerPatch,
 } from "./trackers";
-import type { Opts } from "./cliargs";
+import { checkIndependentItems, type Opts } from "./cliargs";
 import type { Asker } from "./people";
 import { guestRefusal, MemberView } from "./access";
 import { forName, OWNER_ID, ownerOnly, visibleProjects } from "./people";
@@ -126,7 +125,7 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
                                    move an agent's to-do in its project's order: agents pick work in it, and
                                    wb ls lists it that way (with no option, prints the order)
   wb show <ref>                     an item with its history
-  wb goals [--project P] [--all]    a project's goals: target date, progress, what waits on ${name}, what blocks them
+  wb goals [--project P] [--all]    a project's goals: target date, progress, what waits on ${name}
   wb goal add "Title" [--due YYYY-MM-DD] [--body "markdown"] [--active]   a goal items can serve
   wb goal <id> [--done | --drop | --reopen] [--title T] [--due YYYY-MM-DD | --due none] [--body "…"]
                [--active] [--position N]   change one: close it, retitle it, mark it the active goal, move it
@@ -137,16 +136,13 @@ Items are named wb-xxxx (e.g. wb-k3f9); commands take that, the bare k3f9, or an
   wb take <ref> [--over | --let-go]   put your name on it, so nobody else starts it; --over takes it from
                                    whoever has it, --let-go lets go (it also lets go when done, or after
                                    3 quiet days)
-  wb wait <ref> "why" [--on wb-xxxx ...]   blocked on something; --on names the item it waits on (repeat for
-                                   more): the board puts this one back to todo when that one is answered,
-                                   finished or dropped. When it's ${name}'s to answer, file it first:
-                                   wb add "..." --kind decision --blocks <this item> does both in one go
+  wb wait <ref> "why"              put this item on hold and record the reason
   wb done <ref> ["note"] [--revision SHA] [--merge-target BRANCH] [--verification TEXT] [--remaining TEXT]
   --attempt ID --version N          attempt for sessionless writes, optional version to reject a stale edit
   wb done <ref> ["note"]            finished (the note says what changed / where)
   wb drop <ref> ["why"]             won't do
   wb note <ref> "text"              add to the history
-  wb answer <ref> "choice"          record an answer. Linked work returns to the queue when ready.
+  wb answer <ref> "choice"          record an answer. The decision itself goes to the agent.
                                    A pick-many decision takes several: wb answer <ref> 1 3, or "A" "B", or none
   wb seen <ref>                     a notice: got it (a review: no objections); closes it
   wb object <ref> "why"             object to a notice or review: it goes back to the agent with your words
@@ -283,9 +279,6 @@ Options for add/edit:
                              repeat for pick many (--default none: none of them). It goes ahead by itself
   --decide-by DATE           when: 2026-11-14, "in 3 days" or none (default: ${askDaysText(db)})
   --status todo|doing|waiting|done|dropped
-  --on wb-xxxx               the item waits on this one (repeat for more; it becomes waiting). On edit too
-  --blocks wb-xxxx           add only: that item waits on the new one (it becomes waiting)
-  --not-on wb-xxxx           edit only: it no longer waits on this one
 
 Kinds: task = code work · check = try it on a device · review = something only ${name} can judge ·
 decision = a question only ${name} can answer · setup = accounts, consoles, stores · bug · idea = later/maybe ·
@@ -331,7 +324,6 @@ export type CliCtx = {
 export function cliHelpers(ctx: CliCtx): {
 	die: (msg: string) => never;
 	currentProject: (required?: boolean) => string | undefined;
-	refIds: (refs: string[] | undefined) => number[];
 	idArg: () => number;
 	sees: (project: string | undefined) => boolean;
 	itemSeen: (id: number | undefined) => number | undefined;
@@ -356,17 +348,12 @@ export function cliHelpers(ctx: CliCtx): {
 		return p?.slug;
 	}
 
-	/** The ids of items named on the command line (--on, --not-on, --blocks). */
-	function refIds(refs: string[] | undefined) {
-		return (refs ?? []).map((r) => itemSeen(resolveItem(db, r)) ?? die(`no item "${r}"`));
-	}
-
 	function idArg() {
 		const id = itemSeen(resolveItem(db, args[1]));
 		if (id === undefined) die(`no item "${args[1] ?? ""}"`);
 		return id;
 	}
-	return { die, currentProject, refIds, idArg, sees, itemSeen };
+	return { die, currentProject, idArg, sees, itemSeen };
 }
 
 /** What a member's computer may run (cli.ts on the cloud board, scoped to the projects they see). */
@@ -380,7 +367,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 	const view = given.who && !given.who.owner ? new MemberView(given.db, given.who) : null;
 	const ctx: CliCtx = view ? { ...given, out: (l) => given.out(view.text(l)), err: (l) => given.err(view.error(l, JSON.stringify([given.args, given.o]))) } : given;
 	const { db, args, o, author, out, err } = ctx;
-	const { currentProject, refIds, idArg, sees, itemSeen } = cliHelpers(ctx);
+	const { currentProject, idArg, sees, itemSeen } = cliHelpers(ctx);
 	const die: (msg: string) => never = cliHelpers(ctx).die;
 	const cmd = args[0];
 	const who = { person: given.who?.person.id, folder: ctx.cwd, run: ctx.run, device: ctx.device, provider: o.provider ?? ctx.provider,
@@ -472,7 +459,7 @@ export async function runCli(given: CliCtx): Promise<number> {
 			who,
 			KIND_MARK[i.kind].padEnd(6),
 			showProject ? i.project.padEnd(12) : "",
-			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.taken_name ? `  (${i.taken_name} has it)` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}${i.unblocks ? `  (unblocks ${i.unblocks})` : ""}`,
+			`${status}${i.title}${i.owner === "kostas" && i.for_person ? `  (for ${i.for_name ?? forName(db, i.for_person)})` : ""}${i.member_touched ? `  (${memberLine(i.member_touched)})` : ""}${i.taken_name ? `  (${i.taken_name} has it)` : ""}${i.answer ? `  → ${i.answer}` : ""}${i.owner === "kostas" && deadlineText(i) && ["todo", "doing", "waiting"].includes(i.status) ? `  (${deadlineText(i)})` : ""}`,
 			where ? ` ${where}` : "",
 			i.stale ? ` ⚠ ${staleLabel(i.stale)}` : "",
 		]
@@ -498,13 +485,12 @@ export async function runCli(given: CliCtx): Promise<number> {
 		out(
 			`${i.project} · ${i.kind} · for ${i.owner === "kostas" ? forName(db, i.for_person) : "an agent"} · ${i.status} · P${i.priority}${i.area ? ` · ${i.area}` : ""}`,
 		);
-		// A member wrote or changed it, or what it waits on: an agent reads it as their request (people.ts).
+		// A member wrote or changed it. An agent reads it as their request (people.ts).
 		const member = memberWrote(db, id);
 		if (member) out(`(${memberLine(member)})`);
 		if (i.stale) out(`stale: ${staleLabel(i.stale)} (since ${i.stale.since})`);
 		out(`version ${i.version}${i.session_provider ? " · " + i.session_provider : ""}`);
 		for (const k of ["acceptance", "revision", "merge_target", "verification", "remaining"] as const) if (i[k]) out(`${k}: ${i[k]}`);
-		if (i.needs_review) out("Answer withdrawn. Review this task before continuing.");
 		if (i.branch || i.session)
 			out([i.branch && `branch ${i.branch}`, i.session && `session ${i.session}`].filter(Boolean).join(" · "));
 		if (i.goal_id != null) out(`goal: #${i.goal_id} ${goalTitle(db, i.goal_id)}`);
@@ -526,13 +512,6 @@ export async function runCli(given: CliCtx): Promise<number> {
 		if (i.answer) out(`\nanswer: ${i.answer} (${i.answer_source || "source unknown"})`);
 		const checkRun = runText(db, i.id);
 		if (checkRun) out(`\n${checkRun}`);
-		const linkLine = (l: { ref: string; title: string; status: string; answer: string }) =>
-			`  wb-${l.ref} ${l.answer ? "answered" : l.status}: ${l.title}`;
-		// Items of a project the reader can't see aren't named.
-		const waits = i.waits_on.filter((l) => itemSeen(l.id) !== undefined);
-		const blocks = i.blocks.filter((l) => itemSeen(l.id) !== undefined);
-		if (waits.length) out(`\nwaits on:\n${waits.map(linkLine).join("\n")}`);
-		if (blocks.length) out(`\nblocks (waiting on this):\n${blocks.map(linkLine).join("\n")}`);
 		const rulings = itemRulings(db, i.id);
 		if (rulings.length) out(`\nrulings from it:\n${rulings.map((r) => `  ${rulingRow(r, false)}`).join("\n")}`);
 		const run = latestRun(db, i.id);
@@ -632,12 +611,11 @@ export async function runCli(given: CliCtx): Promise<number> {
 	}
 
 	try {
+		checkIndependentItems(o);
 		// A member's computer (people.ts, access.ts): the commands on items of the projects they see, and no others.
 		if (view) {
 			if (given.who!.guest && !GUEST_COMMANDS.has(cmd)) die(`${guestRefusal(db)} Here: ${[...GUEST_COMMANDS].join(", ")}`);
 			if (!MEMBER_COMMANDS.has(cmd)) die(`wb ${cmd} is for the board's owner (${yourName(db)}); here: ${[...MEMBER_COMMANDS].join(", ")}`);
-			// Every option that names something: a project, a goal by number, an item (--on, --not-on and --blocks are
-			// looked up through refIds, which does the same).
 			if (o.project && !sees(o.project)) die(`unknown project "${o.project}" (wb projects)`);
 			const goal = o.goal?.trim().replace(/^#/, "");
 			if (goal && /^\d+$/.test(goal) && !sees((db.query("SELECT project FROM goals WHERE id = ?").get(Number(goal)) as { project: string } | null)?.project))
@@ -745,8 +723,6 @@ export async function runCli(given: CliCtx): Promise<number> {
 									}),
 								),
 						},
-						waitsOn: refIds(o.on),
-						blocks: o.blocks ? refIds([o.blocks])[0] : undefined,
 					});
 				} catch (e) {
 					if (e instanceof Refusal) die(e.message);
@@ -769,11 +745,6 @@ export async function runCli(given: CliCtx): Promise<number> {
 					out(project ? `no goals in ${project} (wb goal add "Title")` : 'no goals (wb goal add "Title")');
 				for (const g of list) {
 					out(`${project ? "" : `${g.project.padEnd(14)} `}${goalLine(g, yourName(db))}`);
-					for (const b of g.stats.blockers.slice(0, 6))
-						out(
-							`    blocked by wb-${b.ref} ${b.kind} ${b.why === "kostas" ? `for ${yourName(db)}` : "(agent, waiting)"}: ${b.title}`,
-						);
-					if (g.stats.blockers.length > 6) out(`    …and ${g.stats.blockers.length - 6} more`);
 				}
 				break;
 			}
@@ -874,21 +845,12 @@ export async function runCli(given: CliCtx): Promise<number> {
 				const id = idArg();
 				const status = ({ wait: "waiting", done: "done", drop: "dropped" } as const)[cmd];
 				const note = args.slice(2).join(" ");
-				if (cmd === "wait" && !note) die('usage: wb wait <ref> "what it waits on" [--on wb-xxxx]');
-				const on = cmd === "wait" ? refIds(o.on) : [];
+				if (cmd === "wait" && !note) die('usage: wb wait <ref> "what it waits on"');
 				// An agent waiting on nothing but a merge: its work is finished, and it's told to say so.
-				if (cmd === "wait" && !on.length && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
+				if (cmd === "wait" && author === "agent" && waitsForMerge(note)) die(MERGE_WAIT);
 				db.transaction(() => {
 					guardWrite(db, id, who, status);
-					if (on.length) {
-						// Checked before anything changes, so a refused link leaves the item as it was.
-						const no = linkRefusal(db, id, on, author);
-						if (no) die(no);
-						const { status: _, ...rest } = patchFromOptions();
-						if (Object.keys(rest).length) updateItem(db, id, rest, author);
-						waitOn(db, id, on, author);
-						addNote(db, id, note, author);
-					} else if (cmd === "wait") {
+					if (cmd === "wait") {
 						updateItem(db, id, { ...patchFromOptions(), status }, author);
 						addNote(db, id, note, author);
 					} else updateItem(db, id, { ...patchFromOptions(), status }, author, note);
@@ -947,12 +909,8 @@ export async function runCli(given: CliCtx): Promise<number> {
 					if (e instanceof Refusal) die(e.message);
 					throw e;
 				}
-				const on = refIds(o.on);
 				db.transaction(() => {
 					guardWrite(db, id, who, patch.status);
-					if (on.length && patch.status && patch.status !== "waiting") throw new Error("Cannot add a blocker and leave waiting together.");
-					if (on.length) waitOn(db, id, on, author);
-					removeLinks(db, id, refIds(o["not-on"]), author);
 					if (patch.status === "doing") {
 						if (!who.session && !who.attempt && !who.run) die("Use wb start to claim work.");
 						claim(db, id, who, patch, author);

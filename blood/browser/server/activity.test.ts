@@ -256,14 +256,14 @@ native("safe choices, atomic handoffs, spending caps, live and queued chat, and 
     }
 },40000);
 
-native("answer and send starts the released task exactly once and undo flags a running task for review",async()=>{
+native("answer and send runs only the decision after a legacy board upgrade",async()=>{
     const home=mkdtempSync(join(tmpdir(),"board-send-"));
     const path=join(home,"workbench.db");
     const mock=join(home,"mock-agent");
     writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "$WB_TITLE" >> "$HOME/start-log"\nsleep 1\n',{mode:0o700});
     const db=open(path);
     addProject(db,{slug:"demo",name:"Demo",path:home});
-    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock});
     const allowed=[createHash("sha256").update(mock).digest("hex")];
     writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
     try {
@@ -275,29 +275,23 @@ native("answer and send starts the released task exactly once and undo flags a r
             expect((await api("items/"+question)).answer).toBe("");
             const sent=await api("runs",201,{item:question,answer:"PNG"});
             expect(sent.item.id).toBe(question);
-            expect(sent.run.item_id).toBe(waiting);
-            expect((await api("items/"+question)).status).toBe("done");
-            expect(await api("runs?item="+question)).toHaveLength(0);
-            expect(db.query("SELECT state FROM resume_requests WHERE item_id=?").get(waiting)).toEqual({state:"claimed"});
-            await api("items/"+question+"/reopen",200,{});
-            expect(await api("items/"+waiting)).toMatchObject({needs_review:1,waiting_on:1});
-            expect((await api("items/"+question+"/answer",200,{answer:"PDF"})).status).toBe("done");
-            expect(await api("items/"+waiting)).toMatchObject({needs_review:0,waiting_on:0});
+            expect(sent.run.item_id).toBe(question);
             await until(async()=> !!(await api("runs/"+sent.run.id)).ended_at);
-            expect(await api("runs?item="+waiting)).toHaveLength(1);
-            expect(await Bun.file(join(home,"start-log")).text()).toBe("Build the export\n");
+            expect(await api("runs?item="+waiting)).toHaveLength(0);
+            expect((await api("items/"+waiting)).status).toBe("todo");
+            expect(await Bun.file(join(home,"start-log")).text()).toBe("Which format?\n");
         });
     } finally {db.close(); rmSync(home,{recursive:true,force:true});}
 },15000);
 
-native("autopilot consent stays with the approved board and unblocked work is sent once",async()=>{
+native("autopilot consent stays with the approved board and a decision never launches other work",async()=>{
     const home=mkdtempSync(join(tmpdir(),"board-automatic-"));
     const path=join(home,"workbench.db");
     const mock=join(home,"mock-agent");
     writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "$WB_TITLE" >> "$HOME/start-log"\n',{mode:0o700});
     const db=open(path);
     addProject(db,{slug:"demo",name:"Demo",path:home});
-    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock,"agents.unblocked":"send"});
+    updateSettings(db,{"agents.kind":"claude","agents.on":true,"agents.command":mock});
     db.run("UPDATE projects SET autopilot=1 WHERE slug='demo'");
     const allowed=[createHash("sha256").update(mock).digest("hex")];
     writeFileSync(path+".helper.json",JSON.stringify({asked:{},allowed,denied:[]}),{mode:0o600});
@@ -321,16 +315,14 @@ native("autopilot consent stays with the approved board and unblocked work is se
             db.run("INSERT INTO notes(item_id,author,text) VALUES(?,'workbench','Unblocked: test')",[noteOnly]);
             for(const id of [waiting,changed])
                 db.run("INSERT INTO item_links(item_id,blocker_id) VALUES(?,?)",[id,question]);
-            expect((await api("items/"+question+"/answer",200,{answer:"Blue"})).status).toBe("done");
-            await until(async()=> !!(await api("runs?item="+waiting))[0]?.ended_at);
-            const runs=await api("runs?item="+waiting);
-            expect(runs).toHaveLength(1);
-            expect(runs[0]?.started_from).toBe("unblocked");
+            expect((await api("items/"+question+"/answer",200,{answer:"Blue"})).status).toBe("todo");
+            expect((await api("items/"+waiting)).status).toBe("waiting");
+            expect(await api("runs?item="+waiting)).toHaveLength(0);
             expect(await api("runs?item="+changed)).toHaveLength(0);
             expect(await api("runs?item="+question)).toHaveLength(0);
             expect(await api("runs?item="+noteOnly)).toHaveLength(0);
-            expect(db.query("SELECT state,auto FROM resume_requests WHERE item_id=?").get(waiting)).toEqual({state:"claimed",auto:1});
-            expect(await Bun.file(join(home,"start-log")).text()).toBe("Autopilot after restart\nUnblocked\n");
+            expect(db.query("SELECT state,auto FROM resume_requests WHERE item_id=?").get(waiting)).toBeNull();
+            expect(await Bun.file(join(home,"start-log")).text()).toBe("Autopilot after restart\n");
         });
     } finally {
         db.close();
@@ -338,7 +330,7 @@ native("autopilot consent stays with the approved board and unblocked work is se
     }
 },30000);
 
-native("quiet assignments, live runs, interrupted work and blockers stay distinct",async()=>{
+native("quiet assignments, live runs, interrupted work and manual holds stay distinct",async()=>{
     const home=mkdtempSync(join(tmpdir(),"board-quiet-"));
     const path=join(home,"workbench.db");
     const db=open(path);
@@ -357,11 +349,11 @@ native("quiet assignments, live runs, interrupted work and blockers stay distinc
         db.query("INSERT INTO runs (item_id,project,status,ended_at,incomplete) VALUES (?,'demo','done',datetime('now'),1)").run(unfinished);
         await fixture(home,path,async(api)=>{
             const data=await api("agents");
-            expect(data.counts).toMatchObject({running:1,quiet:2,stuck:2,waits_on_you:1,blocked:1});
+            expect(data.counts).toMatchObject({running:1,quiet:2,stuck:2,blocked:1});
             expect(data.running[0].item.title).toBe("-1 minute");
             expect(data.quiet.map((x:any)=>x.item.title).sort()).toEqual(["-23 hours","-6 minutes"]);
             expect(data.stuck.map((x:any)=>x.reason).sort()).toEqual(["incomplete","no-sign-of-life"]);
-            expect(data.waits_on_you[0].blocker.id).toBe(ask);
+            expect((await api("items/"+blocked)).status).toBe("todo");
         });
     } finally {
         db.close();

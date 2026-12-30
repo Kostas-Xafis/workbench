@@ -182,10 +182,9 @@ static void proj_show(json_object *item) {
         if (proj.goal) {
             if (item) {
                 json_object *stats = json_object_object_get(item, "stats");
-                size_t blockers = ed_count(json_object_object_get(stats, "blockers"));
-                g_autofree char *summary = g_strdup_printf("%s%s   ·   %d of %d done   ·   %zu %s",
+                g_autofree char *summary = g_strdup_printf("%s%s   ·   %d of %d done   ·   %d open",
                     strfield(item, "project"), intfield(item, "is_active") ? "   ·   Active" : "",
-                    intfield(stats, "done"), intfield(stats, "total"), blockers, blockers == 1 ? "blocker" : "blockers");
+                    intfield(stats, "done"), intfield(stats, "total"), intfield(stats, "open"));
                 ed_line(box, summary, "status");
                 const char *states[] = { "open", "Open", "done", "Done", "dropped", "Dropped", NULL };
                 proj_field("status", ed_choice(box, "Status", strfield(item, "status"), states));

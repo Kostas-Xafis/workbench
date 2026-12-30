@@ -27,10 +27,10 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 - Choose **All projects** or a project in the dropdown (`#inbox/<slug>`).
 - **All** opens first and shows every action. Use **Decide**, **Do** or **Review** to narrow the list.
   - **Decide** lists decisions.
-  - **Do** lists checks, setup and other tasks for you, by where you do them: **On your phone**, **At the computer**, **With someone else**. A brief says it in its first lines (`**Where:** phone`, `**Takes:** 10 minutes`); without that, its words decide. Each group folds. What has waited over a month (not priority 1, and nobody waits on it) is one folded group at the end, and **Go through them** takes you through just those in focus mode: do it, put it off, give it back or drop it.
+  - **Do** lists checks, setup and other tasks for you, by where you do them: **On your phone**, **At the computer**, **With someone else**. A brief says it in its first lines (`**Where:** phone`, `**Takes:** 10 minutes`); without that, its words decide. Each group folds. What has waited over a month (except priority 1) is one folded group at the end, and **Go through them** takes you through just those in focus mode: do it, put it off, give it back or drop it.
   - **Review** shows work that needs your judgment. It also includes informational notices, which stay out of the All count.
-- The biggest blocker comes first. The list sorts by the number of tasks unblocked, priority, near deadlines, the active goal and age. Deferred items return on their chosen day.
-- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead · unblocks N. The row names the action and shows the age and picture count on the right. **new** marks what was filed since your last visit (an hour away starts a new one). Rows have no buttons: you answer in the item.
+- The list sorts by priority, near deadlines, the active goal and age. Deferred items return on their chosen day.
+- **A row:** the kind's glyph, the title, and one line: project · what the agent recommends · when it goes ahead. The row names the action and shows the age and picture count on the right. **new** marks what was filed since your last visit (an hour away starts a new one). Rows have no buttons: you answer in the item.
 - **The reader beside it:** wider than 1100 px the selected item shows beside the list; narrower, a row opens it as a sheet. Whatever you do there, the selection moves on to the next item.
 - **J/K** or ↓/↑ move through the Inbox. Press 1–9 to choose an option. Enter accepts a routine recommendation, No objections or Got it when you are outside a text box. D defers, G gives back, X drops, E edits, R opens the reader, O opens the reply box and M marks work done. Press `/` to search.
 - **Focus mode** (F or Q; `#queue`): the list goes and one item fills the width, with "12 cleared · 30 to go" and a thin bar. F again, or **Show the list**, brings the list back.
@@ -51,7 +51,7 @@ What's on the board and how to work it. Settings are in [settings.md](settings.m
 Open `#agents` for the board or `#agents/<project>` for one project. Pick a project from the menu. The view refreshes every five seconds while open. If a refresh fails, the last successful view stays on screen with its age and a retry button.
 
 - **Activity** separates runs the board started, recent external activity and quiet assignments. Each card shows the latest evidence, provider and computer when available. Stop requests remain visible while the computer confirms the outcome.
-- **Needs attention** links directly to the decision or check blocking work. It also shows dependencies, withdrawn answers and reasons a run needs recovery. Open a task to review the last update or retry an eligible run.
+- **Needs attention** lists paused tasks and runs that need recovery. Open a task to review the last update or retry an eligible run.
 - **Delivery** groups finished work by project and branch. Open a branch to inspect changes and checks. Mark unfinished items complete only after checking the work. **Merge it** starts a merge run under the project's rules. **Land N clean** asks you to confirm a batch of conflict-free branches. Missing branches without [delivery evidence](agents.md#the-landing-desk) stay separate.
 - **Finished** lists outcomes, checks, outstanding risks, pictures and merge status. It covers the period since the previous visit, starting with the last day. Pictures open in a viewer and the row opens the task.
 
@@ -67,7 +67,7 @@ These sections stack on phones. Use the expansion controls to see more entries a
   - **The composer:** "Write what needs doing…". Enter files it as an agent's task in this project (the first line is the title, Shift+Enter starts the details). Ctrl+Enter files it and starts an agent on it, when the board starts agents (Settings → Agents); when it can't, it only files it and the line under the box says why. Task, Bug or Idea picks the kind; **More…** opens the full form (details, pictures, who acts, priority). On a phone, **File it**.
   - **In progress** shows whether a run is active, an agent checked in recently, the assignment went quiet or work needs review.
   - **Next up:** the open agent to-dos, in your order. Drag one by its handle, or Alt+↑/↓ on a row; it's saved at once. Agents pick work in that order. **Run** starts an agent on it, when the board can.
-  - **Waiting:** agents' items that wait, with why (their newest note), what they wait on, and for how long.
+  - **Waiting:** agents' items that wait, with the latest note and time on hold.
   - **Ideas**, folded, each with **Make it a task**.
   - Your own asks aren't listed here: they're in the Inbox, and one line says how many.
 - **Pages:** the project's reports in their groups ([reports.md](reports.md)), then its links and data sources.
@@ -113,7 +113,7 @@ An item is named `wb-xxxx` (e.g. `wb-k3f9`). Click the ref to copy it into a pro
 - the history as a thread, oldest first: agents' notes, and yours set apart. Field changes are small grey lines, folded together. Long threads show the last few, with "Show N earlier";
 - one reply box: on an ask, Enter answers in your words (a decision) or objects (a review or notice); otherwise it adds a note. Shift+Enter is a new line. When the board starts agents and one can start now, **resume the agent** sends your answer and starts the agent in one go.
 
-**Properties**, beside it (under it on a phone, folded), each changed in place and saved at once: status, who acts, kind, priority, project, area, goal, branch, session, a decision's choices, what happens if you say nothing and when, what it waits on and what waits on it, its code, and the ruling its answer made. While the reader is open the item updates as agents write, never in a box you're typing in.
+**Properties**, beside it (under it on a phone, folded), each changed in place and saved at once: status, who acts, kind, priority, project, area, goal, branch, session, a decision's choices, what happens if you say nothing and when, its code, and the ruling its answer made. While the reader is open the item updates as agents write, never in a box you're typing in.
 
 **A new item** (New): the same page with the title and brief open, and kind, project, who acts (it follows the kind until you pick) and priority beside them. A decision also takes its choices. **Create** (or Ctrl+Enter) files it.
 
@@ -137,18 +137,11 @@ On a board with more than one person, **I'll take it** (under "Taken by" in the 
 - Someone else has it: an agent can't be started on it ("Maria has wb-xxxx: ask them, or take it over first"). **Take it over** (`wb take <ref> --over`) makes it yours after one confirm, and its history says so.
 - **Let go** (`wb take <ref> --let-go`): whoever has it, or the owner. It also lets go by itself when the item is done or dropped, or after 3 days with no change, note or agent call on it.
 
-### Waiting on another item
+### Pausing a task
 
-An item that's blocked says what it waits on, so answering that item lets the work carry on by itself.
+Each item is independent. Use `wb wait <ref> "why"` to pause just that task. Record progress, errors and the next step on the original task. Return it to **To Do** when it is ready. Answering, closing or reopening a different item leaves this task alone.
 
-- `wb wait <ref> "why" --on wb-xxxx` (repeat `--on` for more; `wait_item` takes `on`) marks it waiting and links it. When an agent needs something from you, `wb add "…" --kind decision --blocks <its item>` (or `add_item` with `blocks`) files your item and makes its own wait on it in one go.
-- An answer closes a linked decision and returns the original work to **todo** after all its dependencies are resolved. **Answer and send** can then start an agent on a ready task in the same project. An unlinked decision goes to the agent to act on. **Undo** restores the dependency and cancels pending starts. If work has already started, the board flags it for review until you answer again.
-- The item lists "Waits on" and "Blocks" among its properties. A row for you says "unblocks N", and the biggest blocker comes first.
-- `wb edit <ref> --on wb-xxxx` / `--not-on wb-xxxx` and `update_item`'s `waits_on` / `not_waiting_on` add and remove links. An item can't wait on itself, on something already dealt with, or round a circle.
-
-## Asks that don't block
-
-Agents ask faster than anyone answers, so most of what they leave for you doesn't stop their work.
+## Decisions, reviews and notices
 
 - **Notices** (kind `notice`): "here's what changed, object if you want". They're yours by default but never count as waiting on you: not in the badges, the Inbox's count, the tray count, notifications or `wb ls --mine`. **Got it** closes one; **Request changes…** sends your line back to the agent as a to-do. `wb seen <ref>` and `wb object <ref> "why"` do the same from a terminal; a review has them too.
 - **Decisions require an explicit answer by default.** Use this for money, accounts, store publishing, irreversible changes and anything with unclear risk. Priority only affects urgency. Recommendations remain visible. Deadlines, Enter, swiping and bulk acceptance cannot grant approval. Pending questions from earlier versions wait for review.
@@ -169,7 +162,7 @@ What you already decided, one line each ("Traditional is the default melisma sty
 
 A goal says what a project's work is for (a release, a launch): a title, a description, an optional target date, and the items that serve it. A project's header shows its active goal with progress (done of all) and the target date; a click shows only its work (`#project/<slug>/goal/<id>`), a click again everything. The pencil on a goal, or "+", opens a dialog: title, date, description, "The active goal" (agents pick its work first; with none marked, the first goal is), Earlier/Later to reorder, Mark done, Drop. An item has a Goal picker among its properties.
 
-Agents have the `goal` tool (list, add, update) and a `goal` on `add_item`, `update_item` and `list_items` (its number or exact title). `project_overview` lists goals with progress and blockers, and the `next` prompt prefers work on the active goal. Agents don't create goals for you: they propose one as a decision. From a terminal: `wb goals`, `wb goal add "First release" --due 2026-12-01`, `wb goal 3 --done` (or `--drop`, `--active`, `--title`, `--due`), `wb add "…" --goal 3`, `wb edit <ref> --goal none`, `wb ls --goal 3`.
+Agents have the `goal` tool (list, add, update) and a `goal` on `add_item`, `update_item` and `list_items` (its number or exact title). `project_overview` lists goals with progress, and the `next` prompt prefers work on the active goal. Agents don't create goals for you: they propose one as a decision. From a terminal: `wb goals`, `wb goal add "First release" --due 2026-12-01`, `wb goal 3 --done` (or `--drop`, `--active`, `--title`, `--due`), `wb add "…" --goal 3`, `wb edit <ref> --goal none`, `wb ls --goal 3`.
 
 ## Checks on the phone
 
@@ -178,7 +171,7 @@ A check is something you try on a device, so it runs one step at a time. **Start
 - **Steps:** the brief's numbered list (nested bullets stay with their step; several lists such as "Setup" and "What to check" are all of them, under their headings; no list is one step, the whole brief). "What right looks like" and "What wrong looks like" show above the steps.
 - **Each step** has big **Pass** / **Fail** buttons, a few words (needed on Fail unless there's a photo), and **Add photo** (the phone's camera or gallery; shrunk, captioned with the step and your words, and kept on the item).
 - Every answer is saved as you give it, so you can start on the phone and finish at the desk. **Start over** clears the run and its photos.
-- **Finish** when every step has an answer. All passed: the check is done, with a note ("All 6 steps passed on Safari on iPhone"). Any failed: a **bug** for an agent per failed step in the same project ("<check>: step 2 fails", with the step, what should happen, your words and the photos), and the check **waits on those bugs**. It comes back to your to-do by itself when they're finished, to run again.
+- **Finish** records the results and closes the check. Each failed step creates a separate bug in the same project with the expected result, your notes and photos. Reopen the check whenever you want to run it again.
 - `get_item` and `wb show` give agents the latest run's results per step.
 
 ## Usage
@@ -210,7 +203,7 @@ Costs estimate the API value of the work using list prices, including [OpenAI's 
 `workbench.db` next to the README (gitignored). The board copies it to `backups/` once a day and keeps the newest 14. `wb backup` makes one now, `wb backups` lists them. To restore, Settings → Data → Restore gives the exact commands for this computer. Vault secrets stay encrypted in backups.
 
 - **Export:** `wb export > workbench-export.jsonl` writes everything on the board to one file, however big, a row at a time (Settings → Data → Export downloads the same file). While this computer syncs it's the cloud board's, streamed from it: the cloud board has no backup files, so this is the way to keep a copy of it. `wb` says so, and exits with an error, if the connection drops before the end.
-- **What's in it:** every table a move to the cloud board carries, row for row with its ids: projects, items, notes, pictures, links and their icons, what waits on what, reports with every version, saved report inputs, trackers and their history, goals, rulings, settings, data sources, runs, jobs, checks and the vault (encrypted: only your password opens it). Data sources' header values stay sealed with the key of the board that exported them. The people on the board are in it; their paired devices are not.
+- **What's in it:** every table a move to the cloud board carries, row for row with its ids: projects, items, notes, pictures, links and their icons, reports with every version, saved report inputs, trackers and their history, goals, rulings, settings, data sources, runs, jobs, checks and the vault (encrypted: only your password opens it). Data sources' header values stay sealed with the key of the board that exported them. The people on the board are in it; their paired devices are not.
 - **Import:** `wb import workbench-export.jsonl` puts an export in place of an empty board, the one `wb` talks to (this computer's, or the cloud board while it syncs), reading it line by line. A board with items or reports refuses unless `--replace`, which empties it first. It checks every table's count against the file's last line, so a cut-off file is refused; on this computer nothing changes then. It also reads the old one-JSON export (format 1, what 0.6.0 and earlier wrote) of a board small enough to be one string; that never had the vault, data sources' headers, link icons or runs.
 - **Who wrote the history:** until `wb` knew agents other than Claude Code, it signed what they wrote with your name. `wb tidy --authors` lists those lines and changes nothing; `wb tidy --authors --yes` signs them "agent", on the board `wb` talks to. There is no way back, so take a `wb backup` first (on the cloud board, a `wb export`).
   - **What it takes for an agent's:** lines only `wb` writes (an item created, a status or branch changed, the note with `wb done`, a picture with its caption) on an item an agent had started, or within 30 minutes of one starting; and notes of 80 characters or more that name a commit within 30 minutes of such a line, name a branch or a pull request within 2 minutes of one, or were written within 2 seconds of another on another item.

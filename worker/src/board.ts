@@ -207,7 +207,7 @@ export class Board extends DurableObject<Env> {
 		this.match = compile(boardRoutes(this.host) as Record<string, unknown>);
 		this.helpers = new Helpers(ctx, db);
 		this.push = new Push(db);
-		// What a computer's helper changes (tracker readings, agents that ended, unblocked work sent) is news too.
+		// What a computer's helper changes (tracker readings, agents that ended, autopilot runs) is news too.
 		this.helpers.changed = () => this.pushAfter(null);
 		this.pulse = new Pulse(
 			db,

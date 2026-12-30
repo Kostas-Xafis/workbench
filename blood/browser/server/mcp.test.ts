@@ -11,7 +11,7 @@ const protocol="2025-06-18";
 const modern="2026-07-28";
 const headers={"content-type":"application/json","mcp-protocol-version":protocol};
 
-native("standalone MCP protocol, shared schemas, item dependencies and every tool family",async()=>{
+native("standalone MCP protocol, shared schemas, independent items and every tool family",async()=>{
     const home=mkdtempSync(join(tmpdir(),"board-mcp-"));
     const path=join(home,"demo.db");
     const app=Bun.spawn([join(dist,"local-server"),"--demo"],{
@@ -72,18 +72,17 @@ native("standalone MCP protocol, shared schemas, item dependencies and every too
             expect((await call("start_item",{ref},identity)).structuredContent.attempt).toBe(start.attempt);
             await expect(call("start_item",{ref},{"x-wb-session":"other"})).rejects.toThrow("holds");
             await expect(call("finish_item",{ref,attempt:start.attempt,version:work.item.version})).rejects.toThrow("changed");
-            await expect(call("add_item",{title:"Not authorised",body,blocks:ref})).rejects.toThrow("holds");
-            await expect(call("add_item",{kind:"setup",title:"Restore Git write access",body,blocks:ref,attempt:start.attempt})).rejects.toThrow("add_note");
+            await expect(call("add_item",{title:"Not authorised",body,blocks:ref})).rejects.toThrow("blocks");
+            await expect(call("wait_item",{ref,reason:"Wait",on:[ref],attempt:start.attempt})).rejects.toThrow("on");
             expect((await data("get_item",{ref})).item.waits_on).toBeUndefined();
-            const decision=await data("add_item",{title:"Choose a colour",body,options:["Red","Blue"],recommended:"Blue",blocks:ref,attempt:start.attempt});
-            expect((await data("get_item",{ref})).item.waits_on[0].ref).toBe(decision.item.ref);
+            const decision=await data("add_item",{title:"Choose a colour",body,options:["Red","Blue"],recommended:"Blue"});
             expect(decision.item.approval).toBe("explicit");
             await call("answer_decision",{ref:decision.item.ref,answer:"2"});
-            expect((await data("get_item",{ref:decision.item.ref})).item).toMatchObject({status:"done",answer:"Blue",answer_source:"reported"});
-            expect((await data("get_item",{ref})).item.status).toBe("todo");
+            expect((await data("get_item",{ref:decision.item.ref})).item).toMatchObject({status:"todo",answer:"Blue",answer_source:"reported"});
+            expect((await data("get_item",{ref})).item.status).toBe("doing");
+            await call("update_item",{ref,title:"New title",attempt:start.attempt});
+            await call("wait_item",{ref,reason:"Waiting for a package",attempt:start.attempt});
             await expect(call("finish_item",{ref,attempt:start.attempt})).rejects.toThrow("ended");
-            await call("update_item",{ref,title:"New title"});
-            await call("wait_item",{ref,reason:"Waiting for a package"});
             await call("add_note",{ref,text:"Progress"});
             expect((await data("list_items",{status:["waiting"],limit:1,goal:"MCP parity"})).total).toBe(1);
             expect((await data("search",{q:"New title"})).items[0].ref).toBe(ref);
@@ -136,7 +135,6 @@ native("standalone MCP protocol, shared schemas, item dependencies and every too
             await expect(call("finish_item",{ref,note:"Wrong agent"})).rejects.toThrow("live");
             await call("finish_item",{ref,note:"Done",revision:"abc1234",merge_target:"main",verification:"Passed"},{"x-wb-run":String(run.id)});
             expect((await data("get_item",{ref})).item).toMatchObject({status:"done",revision:"abc1234",merge_target:"main",verification:"Passed"});
-            await expect(call("drop_item",{ref:decision.item.ref,reason:"Replaced"})).rejects.toThrow("Reopen");
             const opened=await data("add_item",{title:"Already started",body,status:"doing"});
             expect(opened.attempt).toBeString();
             await call("drop_item",{ref:opened.item.ref,reason:"Replaced",attempt:opened.attempt});
@@ -148,6 +146,7 @@ native("standalone MCP protocol, shared schemas, item dependencies and every too
             expect((await call("start_item",{ref:"next",version:next.item.version},identity)).structuredContent.attempt).toBe(claimed.attempt);
             await expect(call("start_item",{ref:next.item.ref})).rejects.toThrow("holds");
             await call("finish_item",{ref:next.item.ref,attempt:claimed.attempt});
+            await expect(call("drop_item",{ref:next.item.ref,reason:"Replaced"})).rejects.toThrow("Reopen");
             const release=await data("add_item",{title:"External handoff",body,status:"doing"});
             const target=new URL("/api/items/"+release.item.ref,url);
             expect((await (await fetch(target)).json() as any).assigned).toBe(1);

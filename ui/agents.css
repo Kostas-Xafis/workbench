@@ -55,7 +55,6 @@
 .ag-also-i:hover > span:first-child { color: var(--ink); text-decoration: underline; }
 .ag-also .ag-more { padding: 2px 0; }
 .ag-held { margin-top: var(--sp-2); font-size: var(--fs-12); color: var(--st-stuck); overflow-wrap: anywhere; }
-/* What waits on your answers: in the Inbox, so one quiet line under Stuck's title. */
 .ag-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); background: var(--st-failed-bg); color: var(--st-failed); padding: var(--sp-3); font-size: var(--fs-13); border-radius: var(--r-md); overflow-wrap: anywhere; }
 .ag-lane > :not([hidden]):has(.ag-card) ~ [data-lane]:not([hidden]) { margin-top: var(--sp-2); }
 .ag-status, .ag-git { font-size: var(--fs-12); font-weight: 600; color: var(--muted); margin-bottom: var(--sp-2); }
@@ -63,7 +62,6 @@
 .ag-update { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-13); line-height: 1.45; overflow-wrap: anywhere; }
 .ag-card.is-quiet { border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 4%, var(--card)); }
 .is-quiet .ag-status { color: var(--accent); }
-.is-waits .ag-status { color: var(--st-yours); }
 .is-running .ag-status { color: var(--st-running); }
 .is-stuck .ag-status { color: var(--st-stuck); }
 .is-failed .ag-status { color: var(--st-failed); }

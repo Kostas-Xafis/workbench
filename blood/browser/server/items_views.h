@@ -65,9 +65,6 @@ void items_goals(void) {
         Json *stats=one_sql("SELECT count(*) total,count(*) FILTER(WHERE status='done') done,count(*) FILTER(WHERE status IN " OPEN ") open,"
             "count(*) FILTER(WHERE status IN " OPEN " AND owner='kostas' AND kind<>'notice') mine FROM items WHERE goal_id=? AND status<>'dropped'",s(g,"id"));
         if(!stats) { db_fail(); return; }
-        PUT(stats,"blockers",rows_sql("SELECT ref,title,kind,owner,status,priority,CASE WHEN owner='kostas' THEN owner ELSE 'waiting' END why "
-             "FROM items WHERE goal_id=? AND status IN " OPEN " AND ((owner='kostas' AND kind<>'notice') OR (owner='agent' AND status='waiting')) "
-             "ORDER BY priority,CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END,id",s(g,"id")));
         PUT(g,"stats",stats);
     }
 }
@@ -133,7 +130,7 @@ void items_today(void) {
         "AND (project=?2 OR (?2='' AND project IN(SELECT slug FROM projects WHERE archived_at IS NULL))) ORDER BY done_at DESC,id DESC",since,project);
     for(size_t j=0;j<LEN(done);j++) {
         Json *i=AT(done,j);
-        g_autoptr(Json) line=one_sql("SELECT text FROM notes WHERE item_id=? AND text<>'created' AND text NOT LIKE '% → %' AND author<>'workbench' ORDER BY id DESC LIMIT 1",s(i,"id"));
+        g_autoptr(Json) line=one_sql("SELECT text FROM visible_notes WHERE item_id=? AND text<>'created' AND text NOT LIKE '% → %' AND author<>'workbench' ORDER BY id DESC LIMIT 1",s(i,"id"));
         g_autofree char *text=g_utf8_substring(s(line,"text"),0,MIN(200,g_utf8_strlen(s(line,"text"),-1)));
         text[strcspn(text,"\r\n")]=0;
         PUT(i,"outcome",STR(text)); PUT(i,"note",STR(text));
@@ -151,11 +148,6 @@ void items_today(void) {
 
 static void queue_entry(Json *i,Json *goals) {
     decorate(i,TRUE,FALSE);
-    if(json_object_get_int(GET(i,"unblocks"))>0) {
-        g_autoptr(Json) target=one_sql("SELECT w.title FROM item_links l JOIN items w ON w.id=l.item_id"
-            " WHERE l.blocker_id=? AND w.project=? ORDER BY l.created_at,w.id LIMIT 1",s(i,"id"),s(i,"project"));
-        if(target) PUT(i,"unblocks_title",REF(GET(target,"title")));
-    }
     gboolean notice=EQ(s(i,"kind"),"notice");
     PUT(i,"notice",BOOL(notice)); PUT(i,"goal",REF(GET(goals,s(i,"ref"))));
     PUT(i,"group",NULL); PUT(i,"where",NULL); PUT(i,"minutes",NULL);
@@ -205,7 +197,7 @@ int items_queue_score(int first,int candidate) {
     Json *a=AT(queue.ordered,first),*b=AT(queue.ordered,candidate);
     const char *project=s(a,"project");
     if(GET(b,"group") || !EQ(project,s(b,"project")) ||
-       !EQ(s(a,"priority"),s(b,"priority")) || !EQ(s(a,"unblocks"),s(b,"unblocks")) ||
+       !EQ(s(a,"priority"),s(b,"priority")) ||
        !EQ(s(a,"decide_by"),s(b,"decide_by"))) return 0;
     if(*s(a,"area") && EQ(s(a,"area"),s(b,"area"))) return 2000000;
     Matcher *m=g_hash_table_lookup(queue.matchers,project);
@@ -242,7 +234,7 @@ int items_queue(void) {
         "AND owner='kostas' AND status IN " OPEN " AND (?2='' OR for_person IN ('*',?2) OR (for_person='' AND ?2='kostas')) "
     g_autoptr(Json) list=rows_sql(GOAL_RANK "SELECT " ITEM_COLS ITEM_FROM SCOPE
         "AND (deferred_until IS NULL OR deferred_until<=datetime('now')) "
-        "ORDER BY kind='notice',unblocks DESC,priority,"
+        "ORDER BY kind='notice',priority,"
         "CASE WHEN decide_by<=datetime('now','+3 days') THEN decide_by ELSE '~' END,"
         "coalesce((SELECT pos FROM ranked WHERE id=goal_id),99),created_at,id",project,who);
     if(!list) { db_fail(); return 0; }
@@ -264,7 +256,6 @@ int items_queue(void) {
     PUT(req.result,"next",rows_sql("SELECT i.id,i.ref,i.project,i.title,i.kind,i.owner,i.status,i.priority FROM projects p JOIN items i ON i.id=("
         "SELECT a.id FROM items a WHERE a.project=p.slug AND a.owner='agent' AND a.status='todo' AND a.kind<>'idea' "
         "AND NOT EXISTS(SELECT 1 FROM runs WHERE item_id=a.id AND ended_at IS NULL) "
-        "AND NOT EXISTS(SELECT 1 FROM item_links l JOIN items b ON l.blocker_id=b.id WHERE l.item_id=a.id AND b.status IN " OPEN ") "
         "ORDER BY a.rank IS NULL,a.rank,a.priority,a.id LIMIT 1) WHERE p.archived_at IS NULL AND p.autopilot=0 AND (?1='' OR p.slug=?1) ORDER BY p.sort,p.name COLLATE NOCASE",project));
     queue.ordered=REF(list);
     queue.batch=g_ptr_array_new();

@@ -91,31 +91,14 @@ static gboolean hand_over(Json *i,int mode) {
 typedef struct {
     int mode;
     Json *parent;
-    const char *message, *automatic, *land, *request;
+    const char *message, *automatic, *land;
     gboolean tell;
 } Launch;
 static const char *start_agent(Json *i,Launch l) {
     const char *why=check_target(i,l.mode);
     if (*why) return why;
-    Json *source=i;
     if (*field(i,"member_touched")) return "Approve this member's changes first.";
     g_autoptr(Json) version=one_sql("PRAGMA data_version");
-    // Reserve a slot on the work released by a decision, never on a closed question.
-    g_autoptr(Json) linked=NULL;
-    if (l.mode==ANSWER && EQ(field(i,"kind"),"decision")) {
-        g_autoptr(Json) waiters=one_sql("SELECT 1 FROM item_links l JOIN items w ON w.id=l.item_id "
-            "WHERE l.blocker_id=? AND (w.status='waiting' OR w.needs_review) LIMIT 1",field(i,"id"));
-        if (waiters) {
-            linked=one_sql("SELECT w.* FROM item_links l JOIN items w ON w.id=l.item_id "
-                "WHERE l.blocker_id=?1 AND w.status='waiting' AND w.project=?2 AND w.owner='agent' AND w.kind<>'idea' "
-                "AND w.needs_review=0 AND w.member_touched='' AND w.taken_by IN ('','kostas') AND NOT EXISTS "
-                "(SELECT 1 FROM item_links b WHERE b.item_id=w.id AND b.blocker_id<>?1) "
-                "AND NOT EXISTS (SELECT 1 FROM item_links b WHERE b.item_id=?1) ORDER BY w.priority,w.id LIMIT 1",
-                field(i,"id"),field(i,"project"));
-            if (!linked) return "No linked task here can run yet. Untick send and save the answer.";
-            i=linked;
-        }
-    }
     const char *item_id=field(i,"id"),*project=field(i,"project");
     g_autoptr(Json) prefs=catalog_preferences(),today=usage_today();
     g_autoptr(Json) running=one_sql("SELECT count(*) n FROM runs WHERE ended_at IS NULL");
@@ -162,7 +145,7 @@ static const char *start_agent(Json *i,Launch l) {
         return "The board changed during the launch checks. Try again.";
     }
     g_autoptr(Json) fresh=one_sql("SELECT id FROM items WHERE id=? AND version=? AND owner=?",item_id,field(i,"version"),field(i,"owner"));
-    if (!fresh || (EQ(kind,"run") && NUM(GET(i,"needs_review")))) {
+    if (!fresh) {
         run_sql("ROLLBACK");
         return "The item or its answer changed. Review it before starting.";
     }
@@ -173,32 +156,14 @@ static const char *start_agent(Json *i,Launch l) {
             return "Another agent holds this task. Request a handoff before starting.";
         }
     }
-    if (linked && !hand_over(source,l.mode)) {
-        run_sql("ROLLBACK");
-        return "Could not record this answer.";
-    }
-    if (linked || l.request) {
-        g_autoptr(Json) pending=one_sql("SELECT 1 FROM resume_requests q JOIN items i ON i.id=q.item_id "
-            "WHERE q.item_id=?1 AND q.state='pending' AND (?2 IS NULL OR (q.id=?2 AND q.auto=1)) "
-            "AND i.status='todo' AND i.owner='agent' AND i.member_touched='' AND i.needs_review=0",item_id,l.request);
-        if (!pending) {
-            run_sql("ROLLBACK");
-            return "This handoff is no longer available. Read the task again.";
-        }
-    }
     g_autoptr(Json) r=one_sql("INSERT INTO runs(item_id,project,command,session,started_from,kind,started_by,"
         "continues,cwd,choices,live) SELECT ?,?,?,?,?,?,?,?,?,?,?"
         " WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL AND (item_id=?1 OR (?4<>'' AND session=?4)))"
-        " AND (SELECT count(*) FROM runs WHERE ended_at IS NULL)<CAST(?12 AS INTEGER)"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.blocker_id WHERE l.item_id=?1"
-        " AND ((?13='1' AND b.status NOT IN ('done','dropped') AND b.answer='') OR b.member_touched<>''))"
-        " AND NOT EXISTS (SELECT 1 FROM item_links l JOIN items b ON b.id=l.item_id WHERE l.blocker_id=?1"
-        " AND b.member_touched<>'') RETURNING id",
+        " AND (SELECT count(*) FROM runs WHERE ended_at IS NULL)<CAST(?12 AS INTEGER) RETURNING id",
         item_id,project,cmd,l.parent || strstr(cmd,"WB_SESSION")?session:"",origin,kind,
         l.automatic && !l.parent?"board":"kostas",l.parent?field(l.parent,"id"):NULL,cwd,
-        json_object_object_length(uses)?json(uses):"",flags,field(prefs,"agents.at-once"),
-        EQ(kind,"explain")?"0":"1");
-    if (!r || (!linked && !hand_over(i,l.mode))) {
+        json_object_object_length(uses)?json(uses):"",flags,field(prefs,"agents.at-once"));
+    if (!r || !hand_over(i,l.mode)) {
         run_sql("ROLLBACK");
         return r?"Could not record this answer or handoff.":"The item or session is busy, blocked or needs approval.";
     }
@@ -210,8 +175,7 @@ static const char *start_agent(Json *i,Launch l) {
         (EQ(kind,"run") && (
             run_sql("UPDATE work_attempts SET ended_at=datetime('now') WHERE item_id=? AND ended_at IS NULL",item_id)<0 ||
             run_sql("INSERT INTO work_attempts(attempt,item_id,person,provider,session,device,run_id,folder)"
-                " SELECT ?,item_id,person,provider,session,computer,id,cwd FROM runs WHERE id=?",attempt,id)!=1 ||
-            run_sql("UPDATE resume_requests SET state='claimed',attempt=? WHERE item_id=? AND state='pending'",attempt,item_id)<0)) ||
+                " SELECT ?,item_id,person,provider,session,computer,id,cwd FROM runs WHERE id=?",attempt,id)!=1)) ||
         (take && run_sql("UPDATE items SET taken_by='kostas',taken_at=datetime('now') WHERE id=?",item_id)!=1)) {
         run_sql("ROLLBACK");
         return "Could not reserve the agent slot.";
@@ -268,7 +232,7 @@ static const char *start_agent(Json *i,Launch l) {
             item_id,what,id,origin);
     if (l.automatic) { access_notify(); return ""; }
     Json *out=OBJ();
-    SET(out,"run",run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE)); SET(out,"item",items_full(linked?field(source,"id"):item_id));
+    SET(out,"run",run_row(one_sql(RUN_ROWS " WHERE r.id=?",id),FALSE)); SET(out,"item",items_full(item_id));
     if (l.tell) SET(out,"continued",BOOL(TRUE));
     respond(201,out);
     return "";

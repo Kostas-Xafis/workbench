@@ -62,8 +62,7 @@ export async function codexCommand(argv: string[]): Promise<number> {
 			else if (msg.method === "item/completed" && item?.type === "mcpToolCall" && item.server === "wb" && item.status === "completed" && !item.result?.isError) {
 				const input = item.arguments ?? {};
 				if (item.tool === "wait_item" && input.ref === process.env.WB_ITEM) needsReview = true;
-				if (item.tool === "add_item" && ((input.blocks && input.blocks === process.env.WB_ITEM) ||
-					["review", "setup", "decision", "check"].includes(input.kind))) needsReview = true;
+				if (item.tool === "add_item" && ["review", "setup", "decision", "check"].includes(input.kind)) needsReview = true;
 			} else if (msg.method === "item/completed" && item?.type === "agentMessage") {
 				reply = item.text;
 				emit({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });

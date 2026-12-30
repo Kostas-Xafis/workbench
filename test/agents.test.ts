@@ -10,7 +10,6 @@ import { getRun, landPrompt, latestRun, pollRuns, startRun, stopRun, type From, 
 import { repoState, type RepoState } from "../src/git";
 import { addImage } from "../src/images";
 import { landingGit } from "../src/landing";
-import { waitOn } from "../src/links";
 import { mcpHttp } from "../src/mcp";
 import { parseWb } from "../src/cliargs";
 import { runCli } from "../src/cli";
@@ -301,11 +300,10 @@ describe("git: the main branch and how far each branch is ahead", () => {
 });
 
 describe("Running now", () => {
-	test("an answered dependency does not count as another delivery", async () => {
+	test("an answered decision does not count as another delivery", async () => {
 		const db = freshDb();
 		const ask = addItem(db, { project: "demo", title: "Which format?", kind: "decision", owner: "kostas", options: ["A", "B"] });
 		const task = addItem(db, { project: "demo", title: "Export", owner: "agent" });
-		waitOn(db, task, [ask]);
 		answerItem(db, ask, "A");
 		updateItem(db, task, { status: "done" }, "agent", "Exported");
 		const v = await agentsView(db);
@@ -331,18 +329,18 @@ describe("Running now", () => {
 		expect(v.blocked.map((x) => x.item.id)).toEqual([waiting]);
 	});
 
-	test("lists what's alive and in doing; a waiting item an agent touched waits on you, not running", async () => {
+	test("lists what's alive and in doing; a waiting item an agent touched stays on hold", async () => {
 		const db = freshDb();
 		addProject(db, { slug: "run", name: "Run", path: "" });
 		const doing = addItem(db, { title: "Doing", project: "run", owner: "agent", status: "doing" });
 		const waits = addItem(db, { title: "Waits", project: "run", owner: "agent" });
 		const ask = addItem(db, { title: "Pick one", project: "run", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		waitOn(db, waits, [ask], "agent");
+		updateItem(db, waits, { status: "waiting" });
 		noteAlive(db, { ids: [doing, waits] });
 		expect(getItem(db, waits)!.alive).toBe(true);
 		const v = await agentsView(db, { project: "run" }, here);
 		expect(v.running.map((r) => r.item.id)).toEqual([doing]);
-		expect(v.waits_on_you.map((s) => s.item.id)).toEqual([waits]);
+		expect(v.blocked.map((s) => s.item.id)).toEqual([waits]);
 	});
 
 	test("a session's calls count only for a doing item it started", () => {
@@ -375,7 +373,7 @@ describe("GET /api/agents", () => {
 		// Not stuck: it waits on an answer, which is in the Inbox already.
 		const waits = task("Waits one");
 		const ask = addItem(db, { title: "Pick a name", project: "repo", kind: "decision", owner: "kostas", options: ["A", "B"] });
-		waitOn(db, waits, [ask], "agent");
+		updateItem(db, waits, { status: "waiting" });
 		// Stuck: waiting 8 days on nothing.
 		const long = task("Long wait", { status: "waiting" });
 		ago(db, long, "updated_at", "-8 days");
@@ -406,8 +404,7 @@ describe("GET /api/agents", () => {
 		const why = Object.fromEntries(v.stuck.map((s) => [s.item.id, s]));
 		expect(why[quiet]).toMatchObject({ why: "no sign of life for 3 days", reason: "no-sign-of-life", again: { kind: "run", allowed: true } });
 		expect(why[waits]).toBeUndefined();
-		expect(v.waits_on_you).toHaveLength(1);
-		expect(v.waits_on_you[0]).toMatchObject({ item: { id: waits }, why: "waits on you: Pick a name", reason: "waits-on-you", again: { allowed: false } });
+		expect(v).not.toHaveProperty("waits_on_you");
 		expect(why[long]).toMatchObject({ why: "waiting 8 days", reason: "waiting" });
 		expect(why[broke].why).toStartWith("its run failed: exit 2");
 		expect(why[broke].again).toMatchObject({ kind: "run", allowed: true });
@@ -428,7 +425,7 @@ describe("GET /api/agents", () => {
 		expect(Object.keys(fin).map(Number).sort()).toEqual([ready, merged].sort());
 		expect(fin[merged]).toMatchObject({ merged: true, note: "merged into master", branch: "feature-m" });
 		expect(fin[ready]).toMatchObject({ merged: false, ahead: 3, commits: 1 });
-		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 3, finished: 2, quiet: 0, blocked: 0, waits_on_you: 1 });
+		expect(v.counts).toEqual({ running: 1, ready: 1, lost: 0, stuck: 3, finished: 2, quiet: 0, blocked: 1 });
 		expect(v.start).toEqual({ allowed: true, why: "" });
 		expect(v.limits).toEqual([]);
 
@@ -738,7 +735,7 @@ describe("Merge it: a run that lands a done item's branch", () => {
 		expect(prompt).toContain("Merge feature-x into master the way this project's own rules say");
 		expect(prompt).toContain("Never force-push");
 		expect(prompt).toContain(`add_note to wb-${ref} saying what landed where`);
-		expect(prompt).toContain("file what you need from");
+		expect(prompt).toContain("do not create a blocker item");
 		expect(prompt).not.toContain("start_item");
 
 		// It failed: stuck, with Merge it again (not in ready meanwhile).

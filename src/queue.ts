@@ -1,7 +1,7 @@
 /**
  * Queue mode: what waits on Kostas, one item at a time (the board's #queue, ui/queue.js).
  *
- * - The order (queueOrder): what unblocks the most work, priority, near deadlines, the active goal,
+ * - The order (queueOrder): priority, near deadlines, the active goal,
  *   then the oldest.
  * - Similar asks come one after another (groupSimilar): same project and the same area, or titles alike
  *   (titleMatcher in rulings.ts, above ALIKE). A group lands where its first item would and holds at most
@@ -14,7 +14,6 @@
  * Deferring and giving back are history lines, so agents need nothing new to read them.
  */
 import { addNote, getItem, listItems, updateItem, type Db, type Item } from "./db";
-import { idBatches } from "./batches";
 import { needsKostas, sqlTime } from "./asks";
 import { itemGoals, type ItemGoal } from "./goals";
 import { titleMatcher } from "./rulings";
@@ -121,7 +120,6 @@ export type QueueEntry = Omit<Item, "body"> & {
 	minutes: number | null;
 	goal: ItemGoal | null;
 	notice: boolean;
-	unblocks_title?: string;
 	group: QueueGroup | null;
 };
 export type Queue = {
@@ -150,7 +148,6 @@ export function queueCompare(now = new Date()) {
 	// Plain code-point order: a locale's collation puts "~" before the digits.
 	const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 	return (a: Ordered, b: Ordered) =>
-		(b.unblocks ?? 0) - (a.unblocks ?? 0) ||
 		a.priority - b.priority ||
 		cmp(due(a), due(b)) ||
 		(a.goal?.rank ?? 99) - (b.goal?.rank ?? 99) ||
@@ -165,7 +162,7 @@ export function queueCompare(now = new Date()) {
 export function groupSimilar<T extends Item>(db: Db, ordered: T[]): (T & { group: QueueGroup | null })[] {
 	const matchers = new Map<string, (a: string, b: string) => number>();
 	const alike = (a: T, b: T) => {
-		if (a.project !== b.project || a.priority !== b.priority || a.unblocks !== b.unblocks || a.decide_by !== b.decide_by) return "";
+		if (a.project !== b.project || a.priority !== b.priority || a.decide_by !== b.decide_by) return "";
 		if (a.area && a.area === b.area) return a.area;
 		let m = matchers.get(a.project);
 		if (!m) matchers.set(a.project, (m = titleMatcher(db, a.project)));
@@ -215,15 +212,6 @@ export function buildQueue(db: Db, { project = "", now = new Date(), person }: {
 	const ready = open.filter((i) => !later(i)).map((i) => ({ ...i, goal: goals.get(i.ref) ?? null }));
 	const asks = groupSimilar(db, ready.filter(needsKostas).sort(order));
 	const notices = groupSimilar(db, ready.filter((i) => i.kind === "notice").sort(order));
-	// Include the first waiting task only if its title is visible in the same project.
-	const targets = new Map<number, string>();
-	for (const {chunk, marks} of idBatches(asks.filter(i => i.unblocks).map(i => i.id))) {
-		const rows = db.query(`SELECT l.blocker_id AS id, w.title FROM item_links l
-			JOIN items w ON w.id = l.item_id JOIN items b ON b.id = l.blocker_id
-			WHERE b.project = w.project AND l.blocker_id IN (${marks}) ORDER BY l.created_at, w.id`)
-			.all(...chunk) as {id:number; title:string}[];
-		for (const r of rows) if (!targets.has(r.id)) targets.set(r.id, r.title);
-	}
 	const names = new Map<string, string>();
 	const nameOf = (f: string) => names.get(f) ?? (names.set(f, forName(db, f)), names.get(f)!);
 	const entry = ({ body, ...i }: Ordered & { group: QueueGroup | null }): QueueEntry => ({
@@ -233,7 +221,6 @@ export function buildQueue(db: Db, { project = "", now = new Date(), person }: {
 		steps: i.kind === "check" ? checkSteps(body) : [],
 		...(["decision", "review", "notice"].includes(i.kind) ? { where: null, minutes: null } : errandOf({ title: i.title, body })),
 		notice: i.kind === "notice",
-		...(targets.has(i.id) ? { unblocks_title: targets.get(i.id) } : {}),
 	});
 	const deferred = open
 		.filter(later)

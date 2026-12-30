@@ -4,7 +4,7 @@
 // place"). It asks for every project and filters here, so the nav's count stays the whole board's whichever project
 // shows. While it shows it asks every 5 s; hidden, with the board's own poll (for the nav's count). Each lane is a
 // keyedList, so a card that didn't change isn't drawn again. Waiting to be merged has one card per branch, with every
-// item on it. Waiting cards open the actual blocker. "Finished" runs from your last visit here (kept per
+// item on it. "Finished" runs from your last visit here (kept per
 // browser: a new visit starts after an hour away), 24 hours the first time.
 const AG_POLL = 5000, AG_GAP = 3600e3, AG_MAX = 7 * 86400e3;
 const ag = { data: null, project: "", since: 0, timer: 0, busy: new Set(), loading: null, all: new Set(), unfolded: new Set() };
@@ -27,9 +27,8 @@ agEl.innerHTML = `<div class="ag-wrap">
 			<div data-lane="recent" hidden><div class="ag-list" role="listbox" aria-label="Recent activity"></div></div>
 			<div data-lane="quiet" hidden><div class="ag-list" role="listbox" aria-label="Quiet assignments"></div></div></section>
 		<section class="ag-lane" data-lane="attention" aria-label="Needs attention"><h2>Needs attention <i></i></h2>
-			<div data-lane="waits" hidden><div class="ag-list" role="listbox" aria-label="Waiting for you"></div></div>
 			<div data-lane="stuck"><div class="ag-list" role="listbox" aria-label="Recovery"></div></div>
-			<div data-lane="blocked" hidden><div class="ag-list" role="listbox" aria-label="Blocked work"></div></div></section>
+			<div data-lane="blocked" hidden><div class="ag-list" role="listbox" aria-label="Work on hold"></div></div></section>
 		<section class="ag-lane" data-lane="ready" aria-label="Delivery"><h2>Delivery <i></i><span class="ag-h-act"></span></h2>
 			<div class="ag-git" hidden></div>
 			<details class="ag-limits" hidden><summary></summary><div></div></details>
@@ -121,7 +120,7 @@ function agView() {
 	const active = pick(d?.running);
 	const live = (x) => x.run && !x.run.ended_at;
 	return { running: active.filter(live), recent: active.filter((x) => !live(x)), quiet: pick(d?.quiet), blocked: pick(d?.blocked),
-		ready: pick(d?.ready), lost: pick(d?.lost), stuck, waits: pick(d?.waits_on_you), finished: pick(d?.finished) };
+		ready: pick(d?.ready), lost: pick(d?.lost), stuck, finished: pick(d?.finished) };
 }
 // Branches that merge into the main branch without conflicts, and may get a merge run now.
 const agClean = (v = agView()) => v.ready.filter((x) => x.diff?.clean === true && x.land.allowed);
@@ -130,7 +129,7 @@ const agClean = (v = agView()) => v.ready.filter((x) => x.diff?.clean === true &
 const agShown = (lane, list) => (ag.all.has(lane) ? list : list.slice(0, matchMedia("(max-width: 760px)").matches ? 3 : AG_SHOWN));
 const agOrder = () => {
 	const v = agView();
-	const cards = ["running", "recent", "quiet", "waits", "stuck", "blocked", "ready", "lost"].flatMap((k) => agShown(k, v[k]));
+	const cards = ["running", "recent", "quiet", "stuck", "blocked", "ready", "lost"].flatMap((k) => agShown(k, v[k]));
 	return [...new Set([...cards, ...v.finished].flatMap((x) => [x.item.id, ...(x.also ?? []).map((i) => i.id)]))];
 };
 
@@ -154,16 +153,15 @@ function agOrigin(x) {
 	return agMeta(esc(provider || (r ? "Board run" : "External session")), device && esc(device), r?.uses && esc(r.uses));
 }
 function agUpdateCard(x) {
-	const i = x.item, b = x.blocker;
-	const type = x.reason === "quiet" ? "quiet" : x.reason === "waits-on-you" ? "waits" : x.reason === "blocked" ? "blocked" : "recent";
-	const state = { quiet: "Quiet", waits: b?.kind === "check" ? "Waiting for your check" : "Waiting for you", blocked: "Blocked", recent: "Recent activity" }[type];
+	const i = x.item;
+	const type = x.reason === "quiet" ? "quiet" : x.reason === "blocked" ? "blocked" : "recent";
+	const state = { quiet: "Quiet", blocked: "On hold", recent: "Recent activity" }[type];
 	const last = x.since || i.alive_at || i.updated_at;
-	const text = b?.title || x.note || (type === "quiet" ? "Activity unconfirmed" : x.why);
-	const label = i.needs_review ? "Review withdrawn answer" : b ? "Open " + (b.kind || "blocker") : "View last update";
+	const text = x.note || (type === "quiet" ? "Activity unconfirmed" : x.why);
 	return agCard(x, `is-${type}`, `<div class="ag-status">${state} · Last update ${esc(ago(last))}</div>
 		${agTitle(i)}${agMeta(esc(projectName(i.project)), agBranch(i.branch))}${agOrigin(x)}
 		${text ? `<div class="ag-update">${esc(text)}</div>` : ""}
-		<div class="ag-acts">${agBtn("open", b?.id || i.id, label, { primary: type === "quiet" })}</div>`);
+		<div class="ag-acts">${agBtn("open", i.id, "View last update", { primary: type === "quiet" })}</div>`);
 }
 function agRunningCard(x) {
 	const i = x.item, r = x.run;
@@ -174,7 +172,7 @@ function agRunningCard(x) {
 	const acts = [
 		live && (!MEMBER || r.person === ME) ? agBtn("stop", r.id, r.status === "stopped" || ag.busy.has(`stop:${r.id}`) ? "Stopping…" : "Stop", { why: r.status === "stopped" ? "Waiting for the computer to confirm." : "" }) : "",
 		desk ? `<a class="ghost sm btn" href="${esc(desk)}" data-act="desktop" title="Opens the session in Claude Desktop">Open in Claude Desktop</a>` : "",
-		agBtn("open", i.id, i.needs_review ? "Review withdrawn answer" : "Open"),
+		agBtn("open", i.id, "Open"),
 	].join("");
 	return agCard(x, "is-running", `<div class="ag-status">${r?.status === "stopped" ? "Stop requested" : "Running"} · Last update ${esc(ago(ev?.at || i.alive_at || x.started_at))}</div>${agTitle(i)}${agOrigin(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), agBranch(x.branch), `<span class="ag-live" title="${live ? "Started by Workbench" : "This agent contacted Workbench in the last few minutes"}"><span class="ag-dot" aria-hidden="true"></span>${esc(took(x.started_at))}</span>`, r?.kind === "land" ? "merging" : r?.kind === "explain" ? "explaining" : "")}
@@ -254,7 +252,7 @@ function agStuckCard(x) {
 		: x.again.why ? `<span class="ag-why-not" title="${esc(x.again.why)}">${esc(x.again.why)}</span>` : "";
 	return agCard(x, `is-${st}`, `<div class="ag-status">Needs recovery · ${esc(ago(x.since))}</div>${agTitle(i)}${agOrigin(x)}${agAlso(x)}
 		${agMeta(esc(projectName(i.project)), agRef(i), `<span class="ag-why st-${st}">${esc(x.why)}</span>`)}
-		<div class="ag-acts">${i.needs_review ? "" : act}${agBtn("open", i.id, i.needs_review ? "Review withdrawn answer" : "Open")}</div>`);
+		<div class="ag-acts">${act}${agBtn("open", i.id, "Open")}</div>`);
 }
 function agLogRow(x) {
 	const i = x.item;
@@ -269,7 +267,7 @@ function agLogRow(x) {
 
 function agFilters() {
 	const d = ag.data;
-	const slugs = new Set(["running", "quiet", "blocked", "ready", "lost", "stuck", "waits_on_you", "finished"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
+	const slugs = new Set(["running", "quiet", "blocked", "ready", "lost", "stuck", "finished"].flatMap((k) => (d?.[k] ?? []).map((x) => x.item.project)));
 	const list = state.projects.filter((p) => (slugs.has(p.slug) && inGroup(p.slug)) || p.slug === ag.project);
 	if (!list.length) return "";
 	const one = (slug, label) => `<option value="${esc(slug)}"${ag.project === slug ? " selected" : ""}>${esc(label)}</option>`;
@@ -285,7 +283,7 @@ function agRender() {
 	const since = new Date(ag.since || Date.now() - 86400e3);
 	const sinceWords = ag.fromVisit && Date.now() - since.getTime() < 86400e3 - 60e3 ? `since ${when(since)}` : "in the last day";
 	const activity = [...v.running, ...v.recent, ...v.quiet];
-	const attention = [...v.waits, ...v.stuck, ...v.blocked];
+	const attention = [...v.stuck, ...v.blocked];
 	const summary = [`${v.running.length} running`, v.recent.length && `${v.recent.length} recently active`, v.quiet.length && `${v.quiet.length} quiet`,
 		attention.length && `${attention.length} need${attention.length === 1 ? "s" : ""} attention`, v.ready.length && `${v.ready.length} awaiting merge`, `${v.finished.length} finished ${sinceWords}`];
 	paint(agEl.querySelector(".ag-counts"), esc(summary.filter(Boolean).join(" · ")) + (jobs ? ` · <a href="#jobs">${jobs} job${jobs === 1 ? "" : "s"}</a>` : ""));
@@ -331,7 +329,7 @@ function agRender() {
 		keyedList(el, [...shown, ...more], (x) => (x.more ? "more" : `${x.item.id}`), (x) =>
 			x.more ? `<button type="button" class="ag-more" data-act="more" data-lane="${lane}">Show ${x.more} more</button>` : card(x));
 	};
-	for (const lane of ["recent", "quiet", "waits", "blocked"]) {
+	for (const lane of ["recent", "quiet", "blocked"]) {
 		const el = agLane(lane);
 		el.parentElement.hidden = !v[lane].length;
 		if (v[lane].length) draw(el, v[lane], agUpdateCard, [], lane);

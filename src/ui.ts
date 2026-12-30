@@ -36,8 +36,6 @@ import jobsJs from "../ui/jobs.js" with { type: "file" };
 import keptJs from "../ui/kept.js" with { type: "file" };
 import kitCss from "../ui/kit.css" with { type: "file" };
 import kitJs from "../ui/kit.js" with { type: "file" };
-import linksCss from "../ui/links.css" with { type: "file" };
-import linksJs from "../ui/links.js" with { type: "file" };
 import navCss from "../ui/nav.css" with { type: "file" };
 import navJs from "../ui/nav.js" with { type: "file" };
 import notifyJs from "../ui/notify.js" with { type: "file" };
@@ -120,8 +118,6 @@ export const UI: Record<string, string> = {
 	"kept.js": keptJs,
 	"kit.css": kitCss,
 	"kit.js": kitJs,
-	"links.css": linksCss,
-	"links.js": linksJs,
 	"nav.css": navCss,
 	"nav.js": navJs,
 	"notify.js": notifyJs,
