@@ -32,7 +32,10 @@ test("Settings gives each page a direct link and highlights it in the sidebar", 
 			expect(settingsTarget(path)).toEqual({ tab: item.tab.key, page: item.page });
 			const sidebar = settingsSidebar(groups, group, item);
 			expect(sidebar).toContain(`href="${item.href}" aria-current="page"`);
-			expect(sidebar.match(/aria-current/g)).toHaveLength(1);
+			const categories = sidebar.split("</h3>")[1]!;
+			expect(links(categories)).toEqual([...groups.values()].map(g => g.links[0].href.slice("#settings/".length)));
+			expect(categories).toContain(`href="${group.links[0].href}" aria-current="true"`);
+			expect(categories.match(/aria-current/g)).toHaveLength(1);
 		}
 	}
 });

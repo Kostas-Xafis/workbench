@@ -451,11 +451,10 @@ function settingsDirectory(groups) {
 	return `<nav class="set-directory" aria-label="All settings">${columns.map(keys => `<div class="set-stack">${cards(keys)}</div>`).join("")}</nav>`;
 }
 function settingsSidebar(groups, group, item) {
-	const rest = [...groups.values()].filter(g => g !== group);
 	return `<h2>${settingsIcon(group)}${esc(group.label)}</h2>
 		<div class="set-links">${settingsLinks(group, item)}</div>
-		<h3>Other settings</h3>
-		${rest.map(g => `<a href="${g.links[0].href}">${svg16(TAB_IC[g.key] || SLIDERS)}${esc(g.label)}${SET_ARROW}</a>`).join("")}`;
+		<h3>All categories</h3>
+		${[...groups.values()].map(g => `<a href="${g.links[0].href}"${g === group ? ' aria-current="true"' : ""}>${svg16(TAB_IC[g.key] || SLIDERS)}${esc(g.label)}${SET_ARROW}</a>`).join("")}`;
 }
 function settingsResults(groups) {
 	const parts = [];

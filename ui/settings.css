@@ -64,7 +64,7 @@ body:has(#settings-view:not([hidden])) :is(#nav, #tabbar) { display: none; }
 .set-links a > svg, .set-side a > svg:last-child, .set-category button > svg { margin-left: auto; width: 13px; color: var(--faint); }
 .set-links a:hover, .set-side > a:hover { background: var(--hover); }
 .set-links a:is(:hover, :focus-visible) > svg, .set-side a:hover > svg { color: var(--accent); }
-.set-links a[aria-current] { color: var(--accent); font-weight: 600; background: var(--accent-bg); }
+.set-links a[aria-current], .set-side > a[aria-current] { color: var(--accent); font-weight: 600; background: var(--accent-bg); }
 .set-links .tab-n { color: var(--warn-ink); background: var(--warn-bg); font-size: var(--fs-12); padding: 0 var(--sp-1); border-radius: var(--r-sm); }
 .set-side { width: clamp(240px, 25vw, 292px); padding: var(--sp-8) var(--sp-5) var(--sp-8) var(--set-edge);
 	border-right: 1px solid var(--line); overflow-y: auto; }
