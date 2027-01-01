@@ -20,6 +20,66 @@ test("cached answers skip serialization but a full replacement is compared by va
 	expect(sameAnswer(cached, [{ id: 7 }])).toBe(false);
 });
 
+// Run the Usage loader without any board poll or WebSocket traffic.
+function usagePage() {
+	return new Function(`
+		${ui("usage", "const EVERY =", "/* The place:")}
+		let now = 0, alarm, reply;
+		const Date = { now: () => now }, CLOUD = true, usOn = () => true;
+		const document = { hidden: false, addEventListener() {} };
+		const setTimeout = (fn, delay) => alarm = { fn, at: now + delay };
+		const clearTimeout = () => alarm = null;
+		const requests = [], shown = [], classes = new Set();
+		const el = () => ({ classList: { add: c => classes.add(c), remove: c => classes.delete(c) } });
+		const assignColors = () => {}, render = () => shown.push(data.generated);
+		const api = (path, opts) => new Promise(resolve => {
+			requests.push([path, opts.preview]);
+			reply = resolve;
+		});
+		${ui("usage", "// ---------- loading", "let resizeT;")}
+		return { load, requests, shown, classes, document, scheduleLoad,
+			async answer(value) { reply(value); await Promise.resolve(); },
+			tick(ms) { now += ms; if (alarm && alarm.at <= now) alarm.fn(); }
+		};
+	`)();
+}
+
+test("Usage shows an expired preview, draws the new report as soon as it arrives and refreshes on a quiet board", async () => {
+	const p = usagePage();
+	p.scheduleLoad();
+	await p.answer({ generated: 1, refreshIn: 0 });
+	expect(p.shown).toEqual([1]);
+	expect(p.requests).toEqual([["/api/usage?fresh=1", true], ["/api/usage?fresh=1", false]]);
+	p.tick(1500);
+	await p.answer({ generated: 2 });
+	expect(p.shown).toEqual([1, 2]);
+	p.tick(58500);
+	expect(p.requests).toHaveLength(3);
+	p.load(true);
+	expect(p.classes.has("us-spin")).toBe(true);
+	expect(p.requests).toHaveLength(3);
+	await p.answer({ generated: 3 });
+	expect(p.classes.size).toBe(0);
+	p.document.hidden = true;
+	p.tick(60000);
+	expect(p.requests).toHaveLength(3);
+	p.document.hidden = false;
+	p.scheduleLoad();
+	expect(p.requests).toHaveLength(4);
+});
+
+test("a click during the cached preview forces one fresh Usage read even if the cache is young", async () => {
+	const p = usagePage();
+	p.scheduleLoad();
+	p.load(true);
+	p.load(true);
+	await p.answer({ generated: 1, refreshIn: 45000 });
+	expect(p.requests).toEqual([["/api/usage?fresh=1", true], ["/api/usage?fresh=1", false]]);
+	await p.answer({ generated: 2 });
+	expect(p.shown).toEqual([1, 2]);
+	expect(p.classes.size).toBe(0);
+});
+
 test("unchanged badge counts don't rebuild the nav, a colour change still does", () => {
 	let renders = 0;
 	const { navCount, navCountMany, navMine } = new Function("renderNav", `

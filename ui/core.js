@@ -192,7 +192,8 @@ const sameAnswer = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 // elements that are new or changed are new objects, the rest are the very same ones as before. What the opening draws
 // from is also kept in this browser, and the first draw takes it from there (kept.js).
 const kept = new Map();
-async function api(path, opts = {}) {
+// A preview can use a cached report on opening. Keep the same URL so the first refresh can use its ETag.
+async function api(path, { preview = false, ...opts } = {}) {
 	const plain = !opts.method && !opts.body && !opts.headers;
 	if (plain && keep.opening) {
 		const data = await keptAnswer(path);
@@ -202,7 +203,8 @@ async function api(path, opts = {}) {
 	const res = await fetch(path, {
 		...opts,
 		...(plain ? { cache: "no-store" } : {}),
-		headers: { "content-type": "application/json", ...(last ? { "if-none-match": last.tag } : {}), ...(plain ? { "x-wb-delta": last?.tag ?? "0" } : {}), ...opts.headers },
+		headers: { "content-type": "application/json", ...(last ? { "if-none-match": last.tag } : {}), ...(plain ? { "x-wb-delta": last?.tag ?? "0" } : {}),
+			...(preview ? { "x-wb-preview": "1" } : {}), ...opts.headers },
 	}).catch((e) => { boardLost(); throw e; });
 	// A 502 or worse is what's in front of the board saying it can't reach it either.
 	if (res.status >= 502) boardLost(); else boardHeard(plain && (res.ok || res.status === 304) ? path : undefined);

@@ -22,11 +22,12 @@ const RANGES = [["24h", "Past 24 hours"], ["7d", "Past 7 days"], ["30d", "Past 3
 const METRICS = [["cost", "Cost"], ["tokens", "Tokens"]];
 const APP_NAMES = { codex: "ChatGPT (Codex)", "claude-desktop": "Claude Desktop", cli: "Claude CLI", "sdk-cli": "Claude Agent SDK", "sdk-ts": "Claude Agent SDK", "sdk-py": "Claude Agent SDK", unknown: "Unknown" };
 const SLOTS = 8;
-// New usage at most once a minute while the place shows (the board's poll asks every 10 s).
+// Usage has its own clock. The board's fallback poll can itself be a minute apart.
 const EVERY = 60e3;
 
 const ui = { project: "", app: "", range: "30d", metric: "cost", split: "", table: "", tableAll: false };
-let data = null, loadedAt = 0, loadErr = "", loading = false;
+let data = null, loadErr = "", loading = false, manual = false;
+let nextLoad = 0, loadTimer;
 
 /* The place: a bar of choices over what they show. */
 const view = document.createElement("section");
@@ -652,34 +653,52 @@ function drawTable(rows, t, isGlobal) {
 }
 
 // ---------- loading ----------
-async function load(fresh = false) {
+function scheduleLoad() {
+	clearTimeout(loadTimer);
+	if (loading || !usOn() || document.hidden) return;
+	const delay = nextLoad - Date.now();
+	if (delay <= 0) load();
+	else loadTimer = setTimeout(scheduleLoad, delay);
+}
+document.addEventListener("visibilitychange", scheduleLoad);
+
+async function load(clicked = false) {
+	// A click joins an in-flight fresh read. During the initial preview it requests a fresh read next.
+	if (clicked) {
+		manual = true;
+		el("refresh").classList.add("us-spin");
+		if (data) el("main").classList.add("is-loading");
+	}
 	if (loading) return;
+	clearTimeout(loadTimer);
 	const first = !data;
+	const preview = first && CLOUD && !clicked;
 	let changed = false;
 	loading = true;
-	// A background poll should leave the chart still, including when a slow scan takes a few seconds.
-	if (fresh || !data) el("refresh").classList.add("us-spin");
-	if (fresh && data) el("main").classList.add("is-loading");
+	if (first) el("refresh").classList.add("us-spin");
+	nextLoad = Date.now() + EVERY;
 	try {
-		const d = await api("/api/usage" + (fresh ? "?fresh=1" : ""));
+		const d = await api("/api/usage?fresh=1", { preview });
 		if (d.error) throw new Error(d.error);
-		loadedAt = Date.now();
+		if (preview && d.refreshIn != null) nextLoad = Date.now() + d.refreshIn;
 		loadErr = "";
 		// The same answer (api() gives back the very object on a 304): nothing to draw again.
 		if (d !== data) { data = d; assignColors(); changed = true; }
 	} catch (e) {
 		loadErr = e.message;
-		if (data && fresh) toast(`Couldn't read usage: ${e.message}`);
+		if (data && manual) toast(`Couldn't read usage: ${e.message}`);
 		if (!data) changed = true;
+		nextLoad = Date.now() + EVERY;
 	} finally {
 		loading = false;
+		manual = preview && manual;
 		el("refresh").classList.remove("us-spin");
 		el("main").classList.remove("is-loading");
 	}
 	if (changed) render(first ? "enter" : "");
+	if (manual) return load(true);
+	scheduleLoad();
 }
-// Every poll asks; it reads again only once a minute, and only while the place shows.
-hooks.refresh.push(() => { if (usOn() && Date.now() - loadedAt > EVERY) load(); });
 let resizeT;
 addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (usOn() && data) render(); }, 120); });
 
@@ -688,14 +707,14 @@ defineView({
 	el: view,
 	// A member's device has no usage (the board refuses it): their #usage is the Inbox.
 	match: (h) => (MEMBER ? null : fromHash(h)),
-	hide: () => { sections.disconnect(); pending.clear(); },
+	hide: () => { clearTimeout(loadTimer); sections.disconnect(); pending.clear(); },
 	show: (p, { from }) => {
 		// Another project (picked from the list, or Back): its usage from the top.
 		if (p.project !== ui.project) view.scrollTop = 0;
 		const change = from !== "usage" ? "enter" : Object.keys(p).find(key => p[key] !== ui[key]);
 		Object.assign(ui, p, { tableAll: false });
 		render(change);
-		if (!data || Date.now() - loadedAt > EVERY / 2) load();
+		scheduleLoad();
 	},
 	title: () => (ui.project ? `Usage · ${scopeName()}` : "Usage"),
 	nav: "usage",

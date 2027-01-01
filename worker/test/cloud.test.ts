@@ -489,6 +489,7 @@ describe("the computer helper", () => {
 				WB_RUNS_SCOPE: "0",
 				WB_HELPER_ASK: "0",
 				CLAUDE_CONFIG_DIR: join(home, "claude"),
+				CODEX_HOME: join(home, "codex"),
 				WB_GH: fakeGh,
 				// A run's stdin closes this long after its turn's result (15 s on a real computer): the tests that talk to
 				// a running agent wait it out several times.
@@ -568,6 +569,19 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total
 		const again = await json<{ error: string; reading: unknown }>(post(`/api/trackers/${tracker}/refresh`));
 		expect(again.error).toBe("");
 	}, 60e3);
+
+	const previewUsage = () => json<{ generated: number; refreshIn?: number }>(api("/api/usage?fresh=1", { headers: { "x-wb-preview": "1" } }));
+	test("Usage previews the last report and a fresh read waits for the computer", async () => {
+		const first = await previewUsage();
+		expect(first.generated).toBeGreaterThan(0);
+		const preview = await previewUsage();
+		expect(preview.generated).toBe(first.generated);
+		expect(preview.refreshIn).toBeGreaterThan(0);
+		expect(preview.refreshIn).toBeLessThanOrEqual(60e3);
+		const fresh = await get<{ generated: number }>("/api/usage?fresh=1");
+		expect(fresh.generated).toBeGreaterThan(first.generated);
+		expect(fresh).not.toHaveProperty("refreshIn");
+	});
 
 	test("git state, commits that name an item, and the project's logo come from the computer", async () => {
 		const repos = await until("git state", async () => {
@@ -1049,6 +1063,11 @@ case "$WB_TITLE" in *Background*) sleep 8; echo '{"type":"result","subtype":"suc
 		// takes it off the list at once, as Remove does for a computer that's gone for good.
 		expect((await api(`/api/devices/${polled}`, { method: "DELETE", body: "{}" })).status).toBe(200);
 		await until("C gone", async () => !(await get<{ computers: unknown[] }>("/api/helper")).computers.length, 100e3);
+		// With no computer, keep the last Usage report without asking the page to retry immediately.
+		const offline = await previewUsage();
+		expect(offline.generated).toBeGreaterThan(0);
+		expect(offline).not.toHaveProperty("refreshIn");
+		expect(await get("/api/usage?fresh=1")).toEqual(offline);
 		// A helper as the 0.4.1 app has it: no "continue" in what it says it can do.
 		const claimed = await json<{ token: string; device: { id: string } }>(api("/api/sync/claim", { method: "POST", body: JSON.stringify({ key: KEY, name: "Old laptop" }) }, ""));
 		const hello = { name: "Old laptop", version: "0.4.1", folders: [repo] };

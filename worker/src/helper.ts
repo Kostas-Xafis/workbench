@@ -720,9 +720,17 @@ export class Helpers {
 			}
 			case "/api/usage": {
 				if (!c.localRead) return refuse("usage opens on the board's own page");
-				if (!this.online().length) {
-					const row = db.query("SELECT value FROM helper_cache WHERE key = 'usage'").get() as { value: string } | null;
-					return row ? json(JSON.parse(row.value)) : refuse(NO_COMPUTER, 503);
+				const online = this.online().length > 0;
+				// On opening, show the cached report immediately. Let the page request an expired
+				// report itself so it receives the result and we don't ask the computer twice.
+				if (!online || req.headers.get("x-wb-preview") === "1") {
+					const row = db.query("SELECT value, at FROM helper_cache WHERE key = 'usage'").get() as { value: string; at: number } | null;
+					if (row) {
+						const report = JSON.parse(row.value);
+						if (online) report.refreshIn = Math.max(0, row.at + 60e3 - Date.now());
+						return json(report);
+					}
+					if (!online) return refuse(NO_COMPUTER, 503);
 				}
 				try {
 					if (url.searchParams.has("fresh")) return json(await this.ask("usage", { projects: projects(db), fresh: true }, { cache: "usage", timeout: 120e3 }));
