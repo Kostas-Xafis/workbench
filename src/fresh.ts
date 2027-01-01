@@ -24,10 +24,12 @@ export function hashOf(data: string | ArrayBuffer | Uint8Array) {
 		.slice(0, 16);
 }
 
+// A proxy can weaken the ETag when compressing the response. Both request headers refer to the same JSON.
+const withoutWeakPrefix = (tag: string) => tag.replace(/^W\//, "");
 const matches = (req: Request, tag: string) =>
 	(req.headers.get("if-none-match") ?? "")
 		.split(",")
-		.map((t) => t.trim().replace(/^W\//, ""))
+		.map((t) => withoutWeakPrefix(t.trim()))
 		.some((t) => t === tag || t === "*");
 
 /**
@@ -114,7 +116,7 @@ function deltaOf(req: Request, body: ArrayBuffer, tag: string): string | null {
 	// Whose answer it is: a member's device sees less than the owner's, and never learns the keys of what it can't see.
 	const u = new URL(req.url);
 	const who = hashOf(`${req.headers.get("authorization") ?? ""}\n${req.headers.get("cookie") ?? ""}\n${u.pathname}${u.search}`);
-	const base = shapes.get(`${who} ${asked}`);
+	const base = shapes.get(`${who} ${withoutWeakPrefix(asked)}`);
 	shapes.delete(`${who} ${tag}`);
 	shapes.set(`${who} ${tag}`, { array: parts.array, order, hashes });
 	while (shapes.size > SHAPES) shapes.delete(shapes.keys().next().value!);

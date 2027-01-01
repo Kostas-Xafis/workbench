@@ -89,6 +89,25 @@ describe("delta answers", () => {
 		expect((await dupes.get(d.map((x, i) => (i === 3 ? { ...x, title: "x" } : x)))).kind).toBe("whole");
 	});
 
+	test("a compressed Usage report can be updated from its weak tag only on the same device and URL", async () => {
+		const path = "/api/usage?fresh=1";
+		const headers = { authorization: "Bearer one" };
+		const report = { generated: 1, sessions: items(100), rows: [] };
+		const first = await page(path, headers).get(report);
+		const weak = "W/" + first.res!.headers.get("etag");
+		const next = { ...report, generated: 2 };
+		const read = (url: string, authorization: string) => withEtag(new Request("http://board" + url, {
+			headers: { authorization, [DELTA]: weak, "if-none-match": weak },
+		}), Response.json(next));
+		expect((await read(path, "Bearer two")).headers.has(DELTA)).toBe(false);
+		expect((await read("/api/usage", headers.authorization)).headers.has(DELTA)).toBe(false);
+		const response = await read(path, headers.authorization);
+		expect(response.headers.get(DELTA)).toBe("1");
+		const delta = await response.json();
+		expect(delta).toEqual({ set: [["generated", 2]], del: [] });
+		expect(patched(first.data, delta)).toEqual(next);
+	});
+
 	test("another device can't build on this one's answer", async () => {
 		const mine = page("/api/items", { authorization: "Bearer one" });
 		const a = items(100);
