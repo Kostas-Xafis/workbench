@@ -208,7 +208,8 @@ void gw_forward(int vault) {
         g_autoptr(GBytes) body = soup_message_body_flatten(soup_server_message_get_request_body(request));
         soup_message_set_request_body_from_bytes(msg, NULL, body);
     }
-    const char *names[] = {"Accept","Content-Type","If-None-Match","If-Modified-Since","Range","X-WB-Delta",
+    /* Keep in sync with the request-header allowlist in scripts/browser-gateway.ts. */
+    const char *names[] = {"Accept","Content-Type","If-None-Match","If-Modified-Since","Range","X-WB-Delta","X-WB-Preview",
                            vault ? "X-Vault-Auth" : NULL, NULL};
     copy_headers(from, to, names);
     if (soup_message_headers_get_one(from, "Origin")) soup_message_headers_replace(to, "Origin", gateway_origin);

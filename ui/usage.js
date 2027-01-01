@@ -676,11 +676,13 @@ async function load(clicked = false) {
 	let changed = false;
 	loading = true;
 	if (first) el("refresh").classList.add("us-spin");
-	nextLoad = Date.now() + EVERY;
 	try {
 		const d = await api("/api/usage?fresh=1", { preview });
 		if (d.error) throw new Error(d.error);
-		if (preview && d.refreshIn != null) nextLoad = Date.now() + d.refreshIn;
+		// A preview says how much of the cache's minute is left. Clamp it, and always wait a
+		// full interval after a fresh read: a slow scan must not start another one at once.
+		const wait = preview && Number.isFinite(d.refreshIn) ? Math.min(EVERY, Math.max(0, d.refreshIn)) : EVERY;
+		nextLoad = Date.now() + wait;
 		loadErr = "";
 		// The same answer (api() gives back the very object on a 304): nothing to draw again.
 		if (d !== data) { data = d; assignColors(); changed = true; }

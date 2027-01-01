@@ -111,3 +111,23 @@ test("a dropped socket never replays an already collected launch or message", as
 	expect(await tell).toBe("correct");
 	db.close();
 });
+
+test("Usage preview drops a corrupt cache row and caps a future cache timestamp", async () => {
+	const { db, cloud } = setup();
+	const preview = () => {
+		const url = new URL("https://example.test/api/usage?fresh=1");
+		return cloud.route("/api/usage", new Request(url, { headers: { "x-wb-preview": "1" } }), url, { device: null, boardOnly: true, localRead: true });
+	};
+	for (const value of ["not json", "null", "[]"]) {
+		db.run("INSERT OR REPLACE INTO helper_cache (key, value, at) VALUES ('usage', ?, ?)", value, Date.now());
+		const response = await preview();
+		expect(response?.status).toBe(503);
+		expect(db.query("SELECT 1 FROM helper_cache WHERE key = 'usage'").get()).toBeNull();
+	}
+	await cloud.handle("original", hello);
+	db.run("INSERT OR REPLACE INTO helper_cache (key, value, at) VALUES ('usage', ?, ?)", JSON.stringify({ generated: 1 }), Date.now() + 120e3);
+	const response = await preview();
+	expect(response?.status).toBe(200);
+	expect(await response!.json()).toMatchObject({ generated: 1, refreshIn: 60e3 });
+	db.close();
+});

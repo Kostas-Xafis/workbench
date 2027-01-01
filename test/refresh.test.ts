@@ -53,7 +53,9 @@ test("Usage shows an expired preview, draws the new report as soon as it arrives
 	p.tick(1500);
 	await p.answer({ generated: 2 });
 	expect(p.shown).toEqual([1, 2]);
-	p.tick(58500);
+	p.tick(59999);
+	expect(p.requests).toHaveLength(2);
+	p.tick(1);
 	expect(p.requests).toHaveLength(3);
 	p.load(true);
 	expect(p.classes.has("us-spin")).toBe(true);
@@ -78,6 +80,61 @@ test("a click during the cached preview forces one fresh Usage read even if the 
 	await p.answer({ generated: 2 });
 	expect(p.shown).toEqual([1, 2]);
 	expect(p.classes.size).toBe(0);
+});
+
+test("a slow Usage read waits a full interval after it finishes", async () => {
+	const p = usagePage();
+	p.load(true);
+	p.tick(90000);
+	await p.answer({ generated: 1 });
+	p.tick(59999);
+	expect(p.requests).toHaveLength(1);
+	p.tick(1);
+	expect(p.requests).toHaveLength(2);
+});
+
+test("Usage clamps a preview delay longer than its own minute", async () => {
+	const p = usagePage();
+	p.scheduleLoad();
+	await p.answer({ generated: 1, refreshIn: 3600e3 });
+	p.tick(59999);
+	expect(p.requests).toHaveLength(1);
+	p.tick(1);
+	expect(p.requests).toHaveLength(2);
+});
+
+test("closing a reader sheet gives a visible Inbox run panel back to its live poll", async () => {
+	let open = true, draws = 0, polls = 0;
+	const runs = { panel: null as Record<string, unknown> | null, timer: 7 };
+	const hooks = { readerClosed: [] as (() => void)[] };
+	const runView = { item: 0, list: [] };
+	const paneItem = { id: 2 }, nextItem = { id: 3 };
+	const sheetEl: Record<string, any> = {
+		isConnected: true, getClientRects: () => [{}], closest: (s: string) => (s === "dialog" ? {} : null),
+		_panel: { el: null, item: { id: 9 }, live: true },
+	};
+	const paneEl: Record<string, any> = { isConnected: true, getClientRects: () => [{}], closest: () => null, _panel: null };
+	const panePanel = { el: paneEl, item: paneItem, live: true };
+	const sheetPanel = sheetEl._panel;
+	sheetPanel.el = sheetEl;
+	paneEl._panel = panePanel;
+	runs.panel = sheetPanel;
+	const { wireRunPanel } = new Function("runs", "runView", "hooks", "document", "readerOpen", "runLive", "runPanelDraw", "runPanelPoll", "api", "rvFor",
+		`${ui("dispatch", "function wireRunPanel", "async function runPanelClick")}
+		return { wireRunPanel };`)(
+		runs, runView, hooks, { querySelectorAll: () => [sheetEl, paneEl] }, () => open, () => true, () => draws++, () => polls++,
+		async () => [], () => runView, () => {}, () => {},
+	);
+	wireRunPanel(paneEl, nextItem);
+	expect(panePanel.item).toBe(nextItem);
+	expect(runs.panel).toBe(sheetPanel);
+	expect(polls).toBe(0);
+	open = false;
+	hooks.readerClosed[0]();
+	for (let n = 0; n < 4; n++) await Promise.resolve();
+	expect(runs.panel).toBe(panePanel);
+	expect(draws).toBe(1);
+	expect(polls).toBe(1);
 });
 
 test("unchanged badge counts don't rebuild the nav, a colour change still does", () => {

@@ -605,10 +605,10 @@ async function runPanelPoll(p) {
 }
 /** Wires the panel in `el` (which holds runPanel(item)): its buttons, and its output while the run goes on. */
 function wireRunPanel(el, item) {
-	// A background inbox refresh must not steal polling from the open sheet.
-	if (typeof readerOpen === "function" && readerOpen() && !el.closest("dialog")) return;
 	const p = el._panel ??= { el, item };
 	p.item = item;
+	// A background inbox refresh must not steal polling from the open sheet.
+	if (typeof readerOpen === "function" && readerOpen() && !el.closest("dialog")) return;
 	if (runs.panel === p) {
 		const started = !p.live && runLive(item);
 		runPanelDraw();
@@ -631,6 +631,16 @@ function wireRunPanel(el, item) {
 		.catch(() => {})
 		.then(() => runPanelPoll(p));
 }
+/** When the sheet closes, a reader still visible under it (the Inbox pane) takes its live run back. */
+function resumeRunPanel() {
+	const el = [...document.querySelectorAll(".run-box")].find((el) => el._panel && el.isConnected && el.getClientRects().length && !el.closest("dialog"));
+	if (el) wireRunPanel(el, el._panel.item);
+}
+hooks.readerClosed.push(() => {
+	clearTimeout(runs.timer);
+	runs.panel = null;
+	resumeRunPanel();
+});
 async function runPanelClick(e, p) {
 	const q = (s) => e.target.closest(s);
 	if (q("[data-run-all]")) { runView.all.add(runOf(p.item)?.id); return runPanelDraw(); }
@@ -720,8 +730,6 @@ async function saveRunChoices(p, patch) {
 	finally { for (const el of enabled) el.disabled = false; }
 	runPanelDraw();
 }
-hooks.readerClosed.push(() => { clearTimeout(runs.timer); runs.panel = null; });
-
 /* ---------- Settings → Agents ---------- */
 
 TAB_IC.agents = '<rect x="2.25" y="3" width="11.5" height="9.5" rx="1.75"/><path d="m5 6.25 2 1.75-2 1.75M8.5 9.75h2.5"/>';

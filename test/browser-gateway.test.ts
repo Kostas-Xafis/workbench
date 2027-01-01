@@ -98,6 +98,9 @@ test("cloud gateway carries page permissions, edits, ETags, downloads and images
 		expect((await f.send("/api/data/export")).ok).toBeTrue();
 		expect((await f.send("/r/3?v=1")).headers.get("content-security-policy")).toBe("sandbox allow-scripts");
 		expect((await f.send("/ui/core.js?v=1")).ok).toBeTrue();
+		const preview = await f.send("/api/usage?fresh=1", { headers: { "x-wb-preview": "1" } });
+		expect(preview.status).toBe(200);
+		expect(f.requests.at(-1)!.headers.get("x-wb-preview")).toBe("1");
 	} finally {
 		await f.close();
 	}

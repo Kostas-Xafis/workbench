@@ -204,6 +204,7 @@ describe("server", () => {
 		expect(board[0]).toEqual(full[0]);
 		for (const item of board.slice(1)) {
 			expect(item).toMatchObject({ title: item.status, area: "Library", project, goal_id: null, owner: "agent" });
+			expect(item.version).toBe(full.find((i) => i.id === item.id)!.version);
 			for (const key of ["body", "session", "desktop", "sources", "options", "answer"]) expect(item).not.toHaveProperty(key);
 			const detail = await fetch(BASE + "/api/items/" + item.ref);
 			expect(await detail.json()).toMatchObject({ body: "details", sources: "source", status: item.status });

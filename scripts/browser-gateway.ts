@@ -15,7 +15,8 @@ import { instanceId, localOrigin, nativeDatabase, packaged } from "./native-conf
 
 export const desktopOrigin = "http://127.0.0.1:24812";
 const desktopHost = new URL(desktopOrigin).host;
-const readHeaders = ["accept", "content-type", "if-none-match", "if-modified-since", "range", "x-wb-delta", "x-vault-auth"];
+// Keep in sync with the request-header allowlist in blood/browser/gateway/relay.c.
+const readHeaders = ["accept", "content-type", "if-none-match", "if-modified-since", "range", "x-wb-delta", "x-wb-preview", "x-vault-auth"];
 const sendHeaders = ["content-type", "content-disposition", "content-security-policy", "x-content-type-options", "cache-control",
 	"etag", "last-modified", "retry-after", "x-wb-delta", "accept-ranges", "content-range"];
 const jsonError = (error: string, status = 403) => Response.json({ error }, { status, headers: { "cache-control": "no-store" } });

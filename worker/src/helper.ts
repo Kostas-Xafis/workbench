@@ -726,9 +726,17 @@ export class Helpers {
 				if (!online || req.headers.get("x-wb-preview") === "1") {
 					const row = db.query("SELECT value, at FROM helper_cache WHERE key = 'usage'").get() as { value: string; at: number } | null;
 					if (row) {
-						const report = JSON.parse(row.value);
-						if (online) report.refreshIn = Math.max(0, row.at + 60e3 - Date.now());
-						return json(report);
+						let report: Record<string, unknown> | null = null;
+						try {
+							const value: unknown = JSON.parse(row.value);
+							if (value && typeof value === "object" && !Array.isArray(value)) report = value as Record<string, unknown>;
+						} catch {}
+						if (report) {
+							if (online) report.refreshIn = Math.min(60e3, Math.max(0, row.at + 60e3 - Date.now()));
+							return json(report);
+						}
+						// A corrupt row is as good as no cache: drop it so the next read can replace it.
+						db.query("DELETE FROM helper_cache WHERE key = 'usage'").run();
 					}
 					if (!online) return refuse(NO_COMPUTER, 503);
 				}
