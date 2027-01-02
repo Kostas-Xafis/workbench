@@ -30,6 +30,138 @@
         for (const f of events.get(name) || []) f({event: name, payload});
     };
     window.wbDesktop = {core: {invoke}, event: {listen}};
+
+    // The screencast captures the document, so native select popups are
+    // invisible. Keep the select as the form control and show its options
+    // in the document's top layer.
+    let picker, trigger;
+    function selectAt(target) {
+        const select = target.closest?.("select:enabled");
+        return select && !select.multiple && select.size <= 1 ? select : null;
+    }
+    function closePicker(restoreFocus = false) {
+        if (!picker) return;
+        const select = trigger;
+        picker.remove();
+        picker = trigger = null;
+        select.removeAttribute("aria-expanded");
+        if (restoreFocus) select.focus({preventScroll: true});
+    }
+    function openPicker(select) {
+        const same = trigger === select;
+        closePicker();
+        if (same || !select.options.length) return;
+        trigger = select;
+        picker = document.createElement("div");
+        picker.className = "wb-select-picker";
+        picker.setAttribute("popover", "manual");
+        picker.setAttribute("role", "listbox");
+        picker.setAttribute("aria-label", select.getAttribute("aria-label") || select.labels?.[0]?.textContent.trim() || "Options");
+        picker.tabIndex = -1;
+        for (const child of select.children) {
+            const group = child.tagName === "OPTGROUP";
+            if (group && child.hidden) continue;
+            const list = group ? document.createElement("div") : picker;
+            if (group) {
+                list.setAttribute("role", "group");
+                list.setAttribute("aria-label", child.label);
+                const heading = document.createElement("div");
+                heading.className = "wb-select-group";
+                heading.textContent = child.label;
+                list.append(heading);
+                picker.append(list);
+            }
+            for (const option of group ? child.children : [child]) {
+                if (option.tagName !== "OPTION" || option.hidden) continue;
+                const button = document.createElement("button");
+                button.type = "button";
+                button.tabIndex = -1;
+                button.textContent = option.label;
+                button.disabled = option.disabled || (group && child.disabled);
+                button.setAttribute("role", "option");
+                button.setAttribute("aria-selected", String(option.selected));
+                button.onclick = () => {
+                    if (option.closest("select") !== select || select.matches(":disabled")) {
+                        closePicker();
+                        return;
+                    }
+                    closePicker(true);
+                    if (select.selectedIndex === option.index) return;
+                    select.selectedIndex = option.index;
+                    select.dispatchEvent(new Event("input", {bubbles: true}));
+                    select.dispatchEvent(new Event("change", {bubbles: true}));
+                };
+                list.append(button);
+            }
+        }
+        const rect = select.getBoundingClientRect(), gap = 4;
+        const below = innerHeight - rect.bottom - gap, above = rect.top - gap;
+        const down = below >= Math.min(above, 224);
+        Object.assign(picker.style, {
+            left: `${rect.left}px`, minWidth: `${rect.width}px`, maxWidth: `${innerWidth - rect.left - gap}px`,
+            maxHeight: `${down ? below : above}px`,
+            [down ? "top" : "bottom"]: `${down ? rect.bottom + gap : innerHeight - rect.top + gap}px`
+        });
+        (select.closest("dialog[open]") || document.body).append(picker);
+        select.setAttribute("aria-expanded", "true");
+        picker.showPopover();
+        (picker.querySelector('button[aria-selected="true"]:enabled') || picker.querySelector("button:enabled") || picker).focus();
+    }
+    document.addEventListener("pointerdown", e => {
+        const select = selectAt(e.target);
+        if (!picker?.contains(e.target) && select !== trigger) closePicker();
+        if (select && e.button === 0) e.preventDefault();
+    }, true);
+    document.addEventListener("click", e => {
+        const select = selectAt(e.target);
+        if (!select) return;
+        e.preventDefault();
+        select.focus({preventScroll: true});
+        openPicker(select);
+    }, true);
+    document.addEventListener("keydown", e => {
+        if (!picker?.contains(e.target)) {
+            const select = selectAt(e.target);
+            if (!select || !(e.key === " " || e.key === "Enter" || (e.altKey && e.key === "ArrowDown"))) return;
+            e.preventDefault();
+            openPicker(select);
+            return;
+        }
+        if (e.key === "Escape" || e.key === "Tab") {
+            closePicker(true);
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); }
+            return;
+        }
+        const options = [...picker.querySelectorAll("button:enabled")];
+        const index = options.indexOf(document.activeElement);
+        const next = {ArrowDown: Math.min(index + 1, options.length - 1), ArrowUp: Math.max(0, index - 1),
+            Home: 0, End: options.length - 1}[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        options[next]?.focus();
+    }, true);
+    document.addEventListener("scroll", e => { if (picker && !picker.contains(e.target)) closePicker(); }, true);
+    for (const name of ["resize", "hashchange", "blur"]) window.addEventListener(name, () => closePicker());
+    window.addEventListener("load", () => {
+        const style = document.createElement("style");
+        style.textContent = `
+            .wb-select-picker {
+                position: fixed; inset: auto; margin: 0; overflow: auto; overscroll-behavior: contain;
+                padding: var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md);
+                background: var(--card); color: var(--ink); box-shadow: var(--shadow);
+            }
+            .wb-select-picker button {
+                display: block; width: 100%; padding: 5px var(--sp-2); text-align: left; overflow-wrap: anywhere;
+                background: transparent; color: inherit; border: 0; border-radius: var(--r-sm);
+            }
+            .wb-select-picker button[aria-selected="true"] { color: var(--accent); font-weight: 600; }
+            .wb-select-picker button:enabled:hover, .wb-select-picker button:focus-visible { background: var(--hover); }
+            .wb-select-picker button:disabled, .wb-select-group { color: var(--muted); }
+            .wb-select-group { padding: var(--sp-1) var(--sp-2); font-size: var(--fs-12); }
+        `;
+        document.head.append(style);
+    });
+
     // Let the page end presence when the GTK window is put away. Losing
     // focus alone should enable notifications without ending presence.
     let focused = false, visible = true;
