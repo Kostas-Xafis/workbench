@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     g_assert_cmpint(entry_state(start), ==, 0);
     g_assert_cmpint(g_mkdir(tmp, 0700), ==, 0);
     host_exe = "/tmp/browser with % and $";
-    host_dir = "src-tauri/icons";
+    host_dir = "ui/icons";
     host_window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     host_info = json_object_new_object();
     g_assert_false(desk_existing(FALSE));

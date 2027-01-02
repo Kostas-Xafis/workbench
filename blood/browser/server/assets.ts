@@ -29,7 +29,7 @@ add("/","text/html; charset=utf-8",Buffer.from(page));
 add("/pair","text/html; charset=utf-8",readFileSync("../../../ui/pair.html"));
 add("/favicon.svg","image/svg+xml",readFileSync("../../../ui/icon.svg"));
 for(const name of ["icon-192","maskable-192","maskable-512","badge-96","icon-256","icon-512"]) {
-    const path=name==="icon-256"?"src-tauri/icons/256x256":name==="icon-512"?"src-tauri/icons/icon":"ui/icons/"+name;
+    const path=name==="icon-256"?"ui/icons/256x256":name==="icon-512"?"ui/icons/icon":"ui/icons/"+name;
     add("/icons/"+name+".png","image/png",readFileSync("../../../"+path+".png"));
 }
 // Only call the static manifest handler. No database or live server.

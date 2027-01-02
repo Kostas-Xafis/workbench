@@ -23,7 +23,7 @@ const subjects = (await $`git log --no-merges --format=%s ${range}`.text())
 	.map((s) => s.replace(/(\s*[([](wb-[a-z0-9]{4}(,\s*)?)+[)\]])+\s*$/i, "").trim())
 	.filter((s) => s && !/^Release \d+\.\d+\.\d+\S*$/.test(s) && !/^Merge (branch|pull request|remote-tracking branch) /.test(s));
 
-const version = tag.replace(/^v/, "");
+const version = tag === "HEAD" ? (await Bun.file(join(import.meta.dir, "../package.json")).json()).version : tag.replace(/^v/, "");
 // Use the same release summary on GitHub and in the desktop updater.
 const summary = Bun.file(join(import.meta.dir, "../docs/releases", tag + ".md"));
 const changes = /^v\d+\.\d+\.\d+$/.test(tag) && await summary.exists()
@@ -37,9 +37,10 @@ const lines = [
 	"## Downloads",
 	"",
 	`- Install \`Workbench_${version}_amd64.deb\` on Debian or Ubuntu with \`sudo apt install ./Workbench_${version}_amd64.deb\`.`,
-	`- To run \`Workbench_${version}_amd64.AppImage\` on Linux x86-64, make it executable and open it.`,
-	`- Use \`workbench-server_${version}_linux_x86_64\` to run the board without the desktop app.`,
-	"- Run `sha256sum -c SHA256SUMS --ignore-missing` in your download folder to verify the files. The desktop updater uses `latest.json` and the `.sig` files.",
+	`- For portable Linux x86-64, extract \`workbench-blood_${version}_linux_x86_64.tar.gz\` and run \`./workbench-blood-linux-x64/workbench-browser --live\`.`,
+	"- Both builds require AVX2. Quit the old app and install this release manually when switching desktop formats. Keep your database and pairing files in place.",
+	`- To run the separate web server, make \`workbench-server_${version}_linux_x86_64\` executable and set \`WB_DB\` to an absolute database path.`,
+	"- Run `sha256sum -c SHA256SUMS --ignore-missing` in the download folder. Portable updates use the signed `browser.json` manifest.",
 ];
 if (prev) lines.push("", `Full diff: https://github.com/${repo}/compare/${prev}...${tag}`);
 console.log(lines.join("\n"));

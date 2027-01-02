@@ -1,7 +1,7 @@
 # Workbench
 
 One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos. Three places: the **Inbox** (what waits on you), **Agents** (what they're doing, and what's ready to merge) and **Projects** (where you plan the work).
-It's a Bun server with SQLite and no runtime dependencies. The desktop app is optional.
+The Linux desktop runs in Blood Browser with a local SQLite server. The separate web server runs on Bun.
 
 Review decisions and checks in **Inbox** and find completed work in **Catch up** and notices under **Review**. Run `wb next --claim` to pick up a task with its context, or `wb start <ref>` to claim a specific one. [Agent handoffs](docs/agents.md#picking-up-work-and-handing-it-back) covers waiting, recovery and recording verification.
 
@@ -13,7 +13,7 @@ wb help        # everything else
 
 ## Install
 
-**The desktop app:** download the `.deb` or the AppImage from [Releases](https://github.com/Kostas-Xafis/workbench/releases) (`sudo apt install ./Workbench_<version>_amd64.deb`). It runs the board itself and updates itself ([desktop-app.md](docs/desktop-app.md)).
+**Desktop app** — Install the Debian package or unpack the portable Blood Browser archive from [Releases](https://github.com/Kostas-Xafis/workbench/releases). See the [installation and upgrade guide](docs/desktop-app.md) for requirements and the transition from older versions.
 
 **From source**, with [Bun](https://bun.sh):
 
@@ -31,11 +31,11 @@ claude mcp add -s user wb -- wb mcp
 
 A new board opens the setup guide by itself: your name, your first projects, the agents' rules for each project, notifications and start on login.
 
-## Optional Blood tools on Linux
+## Blood desktop and Linux tools
 
 The [Blood Browser desktop](blood/browser/README.md) runs the existing web interface in a compiled Blood and GTK host on Linux. The gateway, computer helper and standalone SQLite server run in Blood with native bindings. The standalone server runs the local board logic in one process. The desktop needs neither Node nor Bun at runtime. See the [desktop port plan](docs/blood-desktop-port.md) and [framebuffer experiment](docs/blood-framebuffer.md). Use `bun run build:browser` and `bun run desktop:browser` to try it on a disposable board. Use `bun run desktop:browser:live` for this computer's paired or local board. Edits there are real.
 
-The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. It builds and runs independently of Tauri. A separate WebKitGTK reader starts when you open an interactive HTML report. The optional [usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both tools are experimental. The existing web board, Tauri app and cloud deployment remain available.
+The [native desktop](blood/desktop/README.md) edits the live board in a GTK window. A separate WebKitGTK reader starts when you open an interactive HTML report. The optional [usage scanner](blood/usage/README.md) filters new transcript files for the local server and computer helper. Both tools are experimental. The existing web board and cloud deployment remain available.
 
 For the native build, install Blood 0.0.28, Bun, Clang 21, pkg-config and development files for GTK 3, json-c, OpenSSL and WebKitGTK 4.1. See the [build and launcher instructions](blood/desktop/README.md) for details.
 
@@ -73,7 +73,7 @@ src/         the server, the wb command and the MCP server (TypeScript, run by B
 ui/          the board's page: index.html plus one .css and .js per part, no build step
 test/        bun test
 scripts/     nightly builds and releases
-src-tauri/   the desktop app (Rust)
+blood/       the Blood Browser desktop, native GTK client and usage scanner
 worker/      the cloud board: a Cloudflare Worker running the same board (optional)
 examples/    report pages to start from
 docs/        the pages above

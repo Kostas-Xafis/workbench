@@ -87,10 +87,12 @@ static gboolean version_parts(const char *s, guint parts[3]) {
 
 static gboolean newer(const char *candidate, const char *current, GError **error) {
     guint a[3], b[3];
-    if (!version_parts(candidate, a) || !version_parts(current, b))
+    // The public feed contains stable releases. A release candidate can move to its final version.
+    g_auto(GStrv) installed = g_strsplit(current, "-", 2);
+    if (!version_parts(candidate, a) || !installed[0] || !version_parts(installed[0], b))
         return fail(error, "Invalid Workbench version");
     for (int i = 0; i < 3; i++) if (a[i] != b[i]) return a[i] > b[i];
-    return FALSE;
+    return installed[1] && *installed[1];
 }
 
 static gboolean allowed(GUri *uri, gboolean redirect) {
@@ -423,10 +425,10 @@ static gboolean automatic(gpointer data) {
 void updates_init(void) {
     const char *version = jstr(host_info, "version");
     const char *base = g_getenv("WB_BROWSER_UPDATE_FEED");
-    if (host_profile && base && *base) {
+    if (host_profile) {
         g_autofree char *key = g_build_filename(host_dir, "publisher.pem", NULL);
         if (g_file_test(key, G_FILE_TEST_IS_REGULAR) && g_file_get_contents(key, &publisher, NULL, NULL))
-            feed = g_strdup(base);
+            feed = g_strdup(base && *base ? base : RELEASES "/latest/download");
     }
     state = json_tokener_parse("{\"auto\":false,\"checking\":false,\"checkedAt\":null,\"available\":null,"
         "\"skipped\":null,\"later\":null,\"busy\":null,\"done\":0,\"total\":null,\"error\":null,\"justUpdated\":null}");

@@ -5,8 +5,7 @@
 //   bun run release 0.2.0 --push     # … and push the branch and the tag (starts the release build)
 //   bun run release 0.2.0 --dry-run  # show what would change, touch nothing
 //
-// The fields: package.json "version" (the server's /api/ping and, through tauri.conf.json, the app),
-// src-tauri/Cargo.toml [package] version, and the workbench-app entry in src-tauri/Cargo.lock.
+// package.json supplies the version for every binary and release manifest.
 import { $ } from "bun";
 import { join } from "node:path";
 
@@ -35,30 +34,19 @@ const branch = (await $`git rev-parse --abbrev-ref HEAD`.text()).trim();
 if (branch !== "master" && !allowBranch && !dry) fail(`on branch ${branch}, not master (pass --any-branch to tag here anyway)`);
 if ((await $`git tag --list ${tag}`.text()).trim()) fail(`tag ${tag} already exists`);
 
-type Edit = { file: string; from: RegExp; to: string };
-const edits: Edit[] = [
-	{ file: "package.json", from: /^(\t"version": ")[^"]+(")/m, to: `$1${version}$2` },
-	{ file: "src-tauri/Cargo.toml", from: /^(\[package\][^[]*?\nversion = ")[^"]+(")/m, to: `$1${version}$2` },
-	{ file: "src-tauri/Cargo.lock", from: /^(name = "workbench-app"\nversion = ")[^"]+(")/m, to: `$1${version}$2` },
-];
-
-for (const e of edits) {
-	const path = join(root, e.file);
-	const before = await Bun.file(path).text();
-	const m = before.match(e.from);
-	if (!m) fail(`couldn't find the version in ${e.file}`);
-	const old = m[0].match(/"([^"]+)"$/)?.[1];
-	const after = before.replace(e.from, e.to);
-	console.log(`${e.file}: ${old} → ${version}`);
-	if (!dry) await Bun.write(path, after);
-}
+const path = join(root, "package.json");
+const before = await Bun.file(path).text();
+const field = /^(\t"version": ")[^"]+(")/m;
+if (!field.test(before)) fail("could not find the version in package.json");
+console.log(`package.json: ${JSON.parse(before).version} → ${version}`);
+if (!dry) await Bun.write(path, before.replace(field, `$1${version}$2`));
 
 if (dry) {
 	console.log(`would commit "Release ${version}" on ${branch} and tag ${tag}${push ? ", then push both" : ""}`);
 	process.exit(0);
 }
 
-await $`git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock`;
+await $`git add package.json`;
 await $`git commit -q -m ${`Release ${version}`}`;
 await $`git tag -a ${tag} -m ${`Workbench ${version}`}`;
 console.log(`committed "Release ${version}" on ${branch} and tagged ${tag}`);

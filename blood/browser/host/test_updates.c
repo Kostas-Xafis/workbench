@@ -165,6 +165,8 @@ int main(void) {
     host_dir = root;
     host_info = json_tokener_parse("{\"version\":\"1.0.9\"}");
     check_urls();
+    g_assert_true(newer("1.0.10", "1.0.10-rc.1", NULL));
+    g_assert_false(newer("1.0.9", "1.0.10-rc.1", NULL));
     check_manual();
     g_autoptr(Json) doc = fixture();
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
@@ -178,6 +180,11 @@ int main(void) {
     g_autofree char *pinned = g_strndup(pem, len);
     BIO_free(public);
     put("publisher.pem", pinned);
+    g_unsetenv("WB_BROWSER_UPDATE_FEED");
+    updates_init();
+    g_assert_cmpstr(feed, ==, RELEASES "/latest/download");
+    updates_close();
+    g_setenv("WB_BROWSER_UPDATE_FEED", root, TRUE);
     seal(key, doc, FALSE);
     check_signed();
 

@@ -1,5 +1,5 @@
 /* ---------- Updates ---------- */
-// Moving between releases. In the app (src-tauri/src/update.rs) the app checks its own feed and installs only when
+// Moving between releases. In the app (blood/browser/host/updates.c) the app checks its own feed and installs only when
 // asked: the page shows its state (`update_state`, and the `update-state` event on every change) and asks it
 // (`update_install`, `update_later`, `update_skip`, `update_auto`, `update_seen`); the tray's "Update to …" line
 // sends `update-open`. In a plain browser (or an app without those commands) the server checks the same feed once a
@@ -51,7 +51,7 @@ function updOffer() {
 	const s = upd.srv;
 	if (!s?.latest || !s.newer) return null;
 	const v = s.latest.version;
-	return { version: v, notes: s.latest.notes, date: s.latest.date ? Date.parse(s.latest.date) : null, page: s.latest.page, install: "manual", deb: null,
+	return { version: v, notes: s.latest.notes, date: s.latest.date ? Date.parse(s.latest.date) : null, page: s.latest.page, install: "manual",
 		current: s.version, from: "server", skipped: s.skipped === v, later: updLaterLocal() === v };
 }
 // In the app, attached to a board server of another version: { server, app, older } (older = the server is).
@@ -98,7 +98,7 @@ function updProgress() {
 	if (!a?.busy) return "";
 	const pct = a.busy === "download" && a.total ? Math.min(100, Math.round((a.done / a.total) * 100)) : null;
 	const label = a.busy === "download" ? `Downloading… ${a.total ? `${fmtBytes(a.done)} of ${fmtBytes(a.total)}` : fmtBytes(Math.max(a.done, 1))}`
-		: a.busy === "install" ? (a.kind === "deb" ? "Installing… Enter your password when prompted by your system." : "Installing…")
+		: a.busy === "install" ? "Installing…"
 		: "Restarting the app…";
 	const fill = pct == null ? "<i></i>" : `<i style="transform:scaleX(${pct / 100})"></i>`;
 	return `<div class="upd-bar${pct == null ? " wait" : ""}" role="progressbar" aria-label="${esc(label)}"${pct != null ? ` aria-valuenow="${pct}"` : ""}>${fill}</div><small class="upd-sub">${esc(label)}</small>`;
@@ -116,22 +116,13 @@ function updHowServer() {
 }
 const shellArg = (p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 function updHow(o) {
-	const a = upd.app, port = upd.info?.port;
+	const port = upd.info?.port;
 	const attached = upd.info?.server === "attached"
 		? `<p class="upd-sub">The board server on port ${port} will keep running. Update it separately in Settings → About → Updates.</p>` : "";
-	if (o.from === "app" && o.install === "app") {
-		const what = a.kind === "deb"
-			? "Workbench will download the package, ask for your password to install it and restart the app"
-			: "Workbench will download the update, replace this AppImage and restart the app";
-		return `<p>${what}${upd.info?.server === "owned" ? " and its board" : ""}.</p>${attached}`;
-	}
-	if (o.from === "app" && a.kind === "deb") {
-		const file = (o.deb || "").split("/").pop() || `Workbench_${o.version}_amd64.deb`;
-		return `<p>${a.error ? "Install it from a terminal instead" : "This app was installed from a .deb package and can't install this release by itself. Download it, then install it from a terminal"}:</p>
-			${cmdRow(`sudo apt install ~/Downloads/${file}`)}<p class="upd-sub">Then quit Workbench from its tray menu and open it again.</p>${attached}`;
-	}
+	if (o.from === "app" && o.install === "app")
+		return `<p>Workbench will verify the signed update, install it in your user folder and restart.</p>${attached}`;
 	if (o.from === "app")
-		return `<p>This copy of the app was built from source, so it can't update itself. Run these commands to pull the changes and rebuild the app.</p>${cmdRow("git pull && bun run app:build")}${attached}`;
+		return `<p>Install the new Debian package or unpack the new archive and reopen Workbench. For source builds, run the following command.</p>${cmdRow("git pull && bun run app:build")}${attached}`;
 	if (app) return `<p>Download the new app from the release page${o.page ? "" : " on GitHub"}, and open it in place of this one.</p>`;
 	return updHowServer();
 }
@@ -180,7 +171,6 @@ function renderUpdDlg() {
 		else {
 			const skip = o.skipped ? `<button type="button" class="ghost" data-upd="unskip">Stop skipping</button>` : `<button type="button" class="ghost" data-upd="skip" title="Not offered again until a newer version comes">Skip this version</button>`;
 			const main = o.from === "app" && o.install === "app" ? `<button type="button" class="primary" data-upd="install">Update now</button>`
-				: o.from === "app" && upd.app.kind === "deb" && o.deb ? `${page}<a class="primary" href="${esc(o.deb)}" target="_blank" rel="noreferrer">Download the .deb</a>`
 				: page;
 			act = `${skip}<span class="spacer"></span><button type="button" class="ghost" data-upd="later" title="Hide it from the board bar for a day">Later</button>${main}`;
 		}
@@ -272,10 +262,8 @@ function updStatusText() {
 	return `${at ? `Checked ${when(at)}` : "Not checked yet"}${res ? ` · ${res}` : ""}`;
 }
 const UPD_KIND = {
-	appimage: "Updating replaces the current AppImage.",
-	deb: "You’ll need your password to install the new .deb package.",
-	rpm: "Install new .rpm packages manually.",
-	other: "Built from source. Pull the latest changes and rebuild to update.",
+	browser: "Updates are verified and installed in your user folder.",
+	source: "Install a new release or rebuild from source.",
 };
 function updServerText() {
 	const s = upd.srv;

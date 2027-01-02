@@ -8,7 +8,7 @@ How the repository is laid out, and where to make a change.
 | `ui/` | The board's page: `index.html`, one style sheet and one script per part, the pairing page (`pair.html`) and the icon. No build step. |
 | `test/` | `bun test`, one file per area. |
 | `scripts/` | `bun run nightly` and `bun run release`, and the helpers the release build runs. |
-| `src-tauri/` | The desktop app, in Rust ([its own README](../src-tauri/README.md)). |
+| `blood/` | The [Blood Browser desktop](../blood/browser/README.md), native GTK client and usage scanner. |
 | `worker/` | The cloud board: a Cloudflare Worker that runs the same board from `src/` and `ui/` ([cloud.md](cloud.md)). |
 | `examples/` | Report pages to start from ([reports.md](reports.md)). |
 | `docs/` | These pages. |
@@ -16,7 +16,7 @@ How the repository is laid out, and where to make a change.
 `workbench.db` (and its `-wal` and `-shm` files) and `backups/` at the top are the real board's data, kept out of git. The desktop app looks for the database there.
 
 ```bash
-bun install                        # the dev tools (TypeScript types, the Tauri CLI); the board itself has no dependencies
+bun install                        # development types for Bun
 bun run serve                      # the board from source, on port 4321
 bun run typecheck && bun test      # what CI runs on the TypeScript
 ```
@@ -90,40 +90,23 @@ bun test -t "round trip"       # tests whose name matches
 - **On the cloud board's SQLite:** `WB_TEST_SQL=durable-object bun test` runs every `freshDb()` test through `worker/src/sqlite.ts`. Code that passes the normal run but not this one won't work on the cloud board. `cd worker && bun test` runs the cloud board on a local Worker (port 8797).
 - **Not covered:** the board's page, and anything that runs a shell command or `gh` (tracker refresh, git). Look at those in a browser.
 
-## Nightly: try a build before releasing it
+## Nightly builds
 
-`bun run nightly` builds what's in the folder you run it in (any branch or worktree, uncommitted changes too) as a second app, **Workbench Nightly**, and starts it next to the installed one.
-
-```bash
-bun run nightly                 # build, install, (re)start Workbench Nightly
-bun run nightly --fresh-data    # … with a fresh copy of the real board's data
-bun run nightly --no-launch     # build and install only
-```
-
-- It has its own name and orange icon, window and settings, and its own board on port 4322 (the real app keeps 4321), on a copy of the real board in `~/.local/share/workbench-nightly/` (made the first time, again with `--fresh-data`). What you do in it never reaches the real board.
-- Its version is the next patch plus build time and commit (`0.2.2-nightly.202611112130+5d45c20`, `.dirty` with uncommitted changes). It has no update check.
-- To remove it: delete `~/Applications/Workbench-Nightly.AppImage`, `~/.local/share/applications/workbench-nightly.desktop` and `~/.local/share/workbench-nightly/`.
-- **Faster, for the page alone:** `WB_PORT=4399 WB_DB=<copy> bun src/server.ts` and a browser at `localhost:4399` show a change in seconds. [The desktop app page](desktop-app.md#development) has the app's own dev variables.
+Quit Nightly before rebuilding. `bun run nightly` builds the current checkout and runs a separate copy on port 4322. The launcher, profile and database live under `$XDG_DATA_HOME/workbench-nightly` (normally `~/.local/share/workbench-nightly`). The first build copies the local SQLite database. Set `WB_DB` to choose a different source. Use `--fresh-data` to replace the copy or `--no-launch` to install without opening. Nightly refuses a paired copy. A copy can still contain real commands and private data. For a disposable demo use `bun run app:dev`.
 
 ## Releases
 
-A version tag builds and publishes a release on GitHub (Actions → Release): the desktop app as a `.deb` and an AppImage, the server alone as one executable (`workbench-server_<version>_linux_x86_64`), `SHA256SUMS`, and the signed files the app's update check reads (`*.sig`, `latest.json`). GitHub and the desktop updater use the release summary in `docs/releases/v<version>.md` when available. Otherwise the notes come from commit subjects since the previous tag.
+Install the [desktop build dependencies](../blood/browser/README.md) plus GNU tar and dpkg. The desktop packages contain the Blood server. The standalone web server is a separate Bun executable with its existing command line.
 
-```bash
-bun run release 0.2.0 --dry-run   # show the version fields it would change
-bun run release 0.2.0             # bump package.json, Cargo.toml and Cargo.lock, commit "Release 0.2.0", tag v0.2.0
-git push --atomic origin master v0.2.0   # publish: the tag starts the release build
-bun run release 0.2.0 --push      # the same, in one go
+```sh
+bun run app:build:release             # stage a local build in dist/release
+sh scripts/check-release.sh           # verify checksums, extract both packages and check launchers
+bun run release 0.9.0 --dry-run       # preview the version bump
+bun run release 0.9.0                 # commit package.json and create the local tag
 ```
 
-- **Versions:** `package.json` is the one the server reports (`/api/ping`) and the app shows; `src-tauri/Cargo.toml` and `Cargo.lock` carry the same number. Bump them only with `bun run release`: the build refuses a tag that doesn't match all three. It runs from a clean `master` (`--any-branch` to tag elsewhere) and never pushes unless `--push`.
-- **Pre-releases:** `bun run release 0.2.0-rc.1` makes a GitHub pre-release. Installed apps don't see it, so it's the way to try a build first.
-- **Signing:** update files are signed with a private key kept only in the repository's secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and in `~/.tauri/workbench.key`. The app carries the public half (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`) and refuses an unsigned update. Losing the key means installed apps can't update: a new version has to be installed by hand.
-- **Building locally:** `bun run app:build:release` with both variables set; `bun scripts/release-assets.ts <version>` gathers the files into `dist/` (`--unsigned` after a plain `bun run app:build`).
-- **The standalone server** needs `WB_DB` (the database's path); `WB_PORT` and `WB_BACKUPS` as for `bun src/server.ts`. As the service: `ExecStart=/path/to/workbench-server_<version>_linux_x86_64` with `Environment=WB_DB=/home/kostas/Projects/workbench/workbench.db`.
-- **CI:** four workflows in `.github/workflows`, all on `ubuntu-24.04`. Each check runs only when its own files change (docs alone run nothing):
-  - **Server** (`server.yml`; `src/`, `ui/`, `test/`, `scripts/`): typecheck, `bun test`, the compiled server answering `/api/ping`. About a minute.
-  - **Cloud board** (`worker.yml`; `worker/`, `src/`, `ui/`): two jobs side by side, the board's tests on the cloud board's SQLite, and the cloud board's typecheck, its tests on a local Worker and the bundle. Run by hand (Actions → Cloud board → Run workflow) it also deploys.
-  - **Desktop app** (`app.yml`; `src-tauri/`): `cargo check`, `clippy` (warnings fail), `cargo test`; also every Monday, since a new stable Rust can bring new clippy warnings. On master it also builds the app as the release does, to keep the release's Rust cache (below).
-  - **Release** (`release.yml`, on a version tag): calls the three checks above whatever changed, builds the app and the server in parallel with them, publishes the GitHub Release only when all of them pass, then deploys the cloud board (not for a pre-release). Run by hand it's a rehearsal of the version in `package.json`: checks and build, nothing published.
-  - **Why it's arranged so:** `bun run release --push` sends the code commits and the release commit in one push, and the checks skip the push of a release commit, so until 0.7.6 the code in a release was never checked (0.7.4 and 0.7.5 went out that way); now the tag's run checks it and won't publish otherwise. The cloud board was deployed only by hand and stayed on 0.7.3 for two releases; now the release deploys it, and when the repository's `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets are missing the deploy job fails and its summary says how to deploy it from a computer (`cd worker && bun run deploy`; `bun run release --push` warns about it too). A tag's run can read caches made on that tag or on master only, so the release build never had a Rust cache and saved a 430 MB one nobody could read; app.yml's `release-cache` job now saves it on master, under the key the release reads. The Linux libraries the app needs are installed with their downloaded packages cached (`.github/actions/tauri-linux-libs`), after the Ubuntu mirror once took 20 minutes to send them. Two of the cloud board's tests waited out timers (a polling computer's 90 s, a run's 15 s of idle input, five times) and took 3½ of its 4¾ minutes; they now remove the dead computer's device and set `WB_INPUT_IDLE_MS` in the helpers they start.
+Choose the next version before running the last command. Add `--push` to that command to push the branch and tag atomically. The script expects a clean master checkout. The tag must match `package.json`, which also supplies the desktop, gateway, server and update versions.
+
+The Release workflow runs the web and cloud checks and uses the same pinned Blood build and isolated desktop tests as desktop CI. It verifies the release files before publishing. A stable tag also deploys the cloud board using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. A pre-release tag such as `v0.9.0-rc.1` skips deployment and the stable feed. Running Release manually rehearses the build with a disposable signing key and publishes nothing.
+
+The Actions secret `WB_BROWSER_SIGNING_KEY` holds the private Ed25519 PEM. For a local signed build, set the environment variable of the same name to a **file path** outside the checkout. Protect the original key. Changing it requires a manual installation for existing portable users. Ordinary local builds use manual updates. The packaged public key verifies the signed `browser.json` manifest, which names each downloadable desktop file and its size and SHA-256 digest. Upload the entire contents of `dist/release` together. The public `latest.json` carries version and notes for manual checks. Release notes come from `docs/releases/v<version>.md` when present or the commit subjects since the previous tag.

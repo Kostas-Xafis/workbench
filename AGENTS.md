@@ -1,7 +1,7 @@
 # Workbench
 
 One board for every project: the work agents are doing or will do, and the decisions, checks and reviews that wait on Konstantinos (Inbox, Agents, Projects).
-A Bun server with SQLite and no runtime dependencies; the desktop app (Tauri) is optional. See README.md and docs/.
+A Bun server with SQLite and no runtime dependencies; the Blood Browser desktop is optional. See README.md and docs/.
 
 ## Blood development
 

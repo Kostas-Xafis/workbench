@@ -1,7 +1,7 @@
 # The cloud board (worker/, docs/cloud.md): a Cloudflare Worker with the board in a Durable Object, running the
 # board's own code from src/ and ui/. On a change to it or to that code, two jobs side by side: the board's tests on
 # the cloud board's SQLite (WB_TEST_SQL=durable-object), and the cloud board's typecheck, its tests on a local Worker
-# (wrangler dev) and the bundle. A docs-only change, the desktop app's Rust or the release scripts don't run it.
+# (wrangler dev) and the bundle. A docs-only change, the Blood desktop or the release scripts don't run it.
 # release.yml runs it too (workflow_call), whatever changed, and publishes only when it passes.
 #
 # Deploying: every release deploys the cloud board once it's published (release.yml, not for a pre-release). By hand:
@@ -20,8 +20,6 @@ on:
       - "package.json"
       - "bun.lock"
       - "tsconfig.json"
-      - "src-tauri/icons/256x256.png"
-      - "src-tauri/icons/icon.png"
       - ".github/workflows/worker.yml"
       - ".github/actions/cloud-board-deploy/**"
   pull_request:
@@ -34,8 +32,6 @@ on:
       - "package.json"
       - "bun.lock"
       - "tsconfig.json"
-      - "src-tauri/icons/256x256.png"
-      - "src-tauri/icons/icon.png"
       - ".github/workflows/worker.yml"
       - ".github/actions/cloud-board-deploy/**"
   workflow_dispatch:

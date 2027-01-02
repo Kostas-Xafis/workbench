@@ -4,10 +4,8 @@
 // The bell and the switch in Settings → Notifications are the same thing (wb.notify); what pops up, and when, is
 // chosen there (prefs notify.*).
 const notify = { on: localGet("notify") === "on", items: null, reports: null, trackers: null };
-// In the Workbench desktop app (src-tauri/README.md, "Page ↔ app"): notifications go through the app's `notify`
-// command, because WebKit there denies `Notification` without asking. A refused call turns appNotify off for good,
-// and everything falls back to the web path below.
-const app = window.isTauri === true && window.__TAURI__ ? window.__TAURI__ : null;
+// The Blood host provides desktop notifications and events.
+const app = window.wbDesktop ?? null;
 let appNotify = !!app?.core && !!app?.event;
 if (appNotify) {
 	app.event.listen("notification-clicked", (e) => openTarget(e.payload?.target)).catch(() => { appNotify = false; renderNotify(); renderSettings(); });
@@ -16,8 +14,7 @@ if (appNotify) {
 		toast(d.success ? `Saved to Downloads: ${d.name}` : `Couldn't save ${d.name || "the download"}`);
 	}).catch(() => {});
 }
-/* Zoom in the app (src-tauri/src/zoom.rs): WebKitGTK has no zoom keys there, so Ctrl + / Ctrl − / Ctrl 0 and Ctrl +
-   scroll ask the app, which zooms the whole window and keeps the level for the next run. A browser does this itself. */
+// The desktop host persists zoom across sessions.
 function zoomStep(e) {
 	if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
 	if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") return 1;

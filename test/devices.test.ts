@@ -333,7 +333,7 @@ describe("the gate", () => {
 		const added = await call(PHONE, "/api/items", { method: "POST", ...asJson({ title: "Filed from the phone", project: "demo" }, jar) });
 		expect(added.status).toBe(201);
 		// A photo from the phone's camera, on an item.
-		const png = readFileSync(join(import.meta.dir, "..", "src-tauri", "icons", "32x32.png")).toString("base64");
+		const png = readFileSync(join(import.meta.dir, "..", "ui", "icons", "32x32.png")).toString("base64");
 		const up = await call(PHONE, `/api/items/${item}/images`, { method: "POST", ...asJson({ data: `data:image/png;base64,${png}`, caption: "From the camera" }, jar) });
 		expect(up.status).toBe(201);
 		image = up.json().images[0].id;

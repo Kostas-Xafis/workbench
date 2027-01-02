@@ -9,9 +9,9 @@
 		"serve": "bun src/server.ts",
 		"typecheck": "bunx tsc --noEmit",
 		"test": "bun test",
-		"app:dev": "tauri dev",
-		"app:build": "tauri build",
-		"app:build:release": "tauri build --config src-tauri/tauri.release.conf.json",
+		"app:dev": "bun run build:browser && bun run desktop:browser",
+		"app:build": "bun run build:browser",
+		"app:build:release": "bun run build:browser && bun run build:server && bun scripts/release-assets.ts",
 		"nightly": "bun scripts/nightly.ts",
 		"release": "bun scripts/release.ts",
 		"test:blood": "sh scripts/check-blood.sh",
@@ -27,10 +27,9 @@
 		"desktop:browser:live": "./dist/workbench-blood-linux-x64/workbench-browser --live",
 		"desktop:launcher": "bun scripts/native-launcher.ts",
 		"desktop:snapshot": "bun scripts/native-board.ts | ./dist/workbench-native -",
-		"build:server": "bun build --compile --minify --bytecode --sourcemap src/server.ts --outfile src-tauri/binaries/workbench-server-$(rustc --print host-tuple)"
+		"build:server": "bun build --compile --minify --bytecode --sourcemap src/server.ts --outfile dist/workbench-server"
 	},
 	"devDependencies": {
-		"@tauri-apps/cli": "^2.12.4",
 		"@types/bun": "latest"
 	}
 }

@@ -1,7 +1,7 @@
 /**
  * New releases, as the server sees them: for a board opened in a plain browser, where no desktop app checks.
  *
- * The feed is the desktop app's own (the Tauri updater's latest.json on the GitHub release), read at most once a
+ * The feed is the desktop app's own (latest release metadata in latest.json on the GitHub release), read at most once a
  * day and only while the board setting `updates.check` is on. It's off by default: the board makes no call to the
  * internet on its own unless asked to, and the desktop app checks by itself anyway. "Check now" in Settings asks
  * once, whatever the setting.

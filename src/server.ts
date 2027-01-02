@@ -4,8 +4,8 @@ import pagePath from "../ui/index.html" with { type: "file" };
 import iconPath from "../ui/icon.svg" with { type: "file" };
 // Pairing a phone (devices.ts): its page, and the app icons a phone puts on its home screen.
 import pairPath from "../ui/pair.html" with { type: "file" };
-import icon256Path from "../src-tauri/icons/256x256.png" with { type: "file" };
-import icon512Path from "../src-tauri/icons/icon.png" with { type: "file" };
+import icon256Path from "../ui/icons/256x256.png" with { type: "file" };
+import icon512Path from "../ui/icons/icon.png" with { type: "file" };
 import icon192Path from "../ui/icons/icon-192.png" with { type: "file" };
 import maskable192Path from "../ui/icons/maskable-192.png" with { type: "file" };
 import maskable512Path from "../ui/icons/maskable-512.png" with { type: "file" };

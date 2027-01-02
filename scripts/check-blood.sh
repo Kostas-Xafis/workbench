@@ -1,5 +1,5 @@
 #!/bin/sh
-# Optional Linux checks. The web server and the separate Tauri build do not depend on Blood.
+# Check the native GTK client and usage scanner.
 set -eu
 cd "$(dirname "$0")/.."
 (

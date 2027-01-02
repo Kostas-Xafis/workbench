@@ -1,86 +1,87 @@
-#!/usr/bin/env bun
-// Gather a release's files into one folder, after `bun run app:build --config src-tauri/tauri.release.conf.json`:
-//
-//   bun scripts/release-assets.ts <version> [--out dist] [--notes notes.md] [--unsigned]
-//
-// It copies the .deb and the AppImage with their .sig files, the standalone server binary (the same file the app
-// carries as its sidecar), and writes:
-// - latest.json: the Tauri updater's manifest. The app reads it from
-//   https://github.com/<repo>/releases/latest/download/latest.json (plugins.updater.endpoints in tauri.conf.json);
-//   each platform entry points at this release's asset and carries the content of its .sig file.
-// - SHA256SUMS: one line per file, `sha256sum -c` format.
-// --unsigned skips the .sig files and latest.json (a build without the signing key, e.g. a local test).
-import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, readdir, rm } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+// Stage only files from this build. The separate web server keeps its existing CLI.
+import { $ } from "bun";
+import { createHash, verify } from "node:crypto";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { version } from "../package.json";
+import { browserFiles, executables } from "./browser-files";
 
-const root = join(import.meta.dir, "..");
-const args = process.argv.slice(2);
-const opt = (name: string) => {
-	const i = args.indexOf(name);
-	return i >= 0 ? args[i + 1] : undefined;
-};
-const version = args[0]?.replace(/^v/, "");
-const unsigned = args.includes("--unsigned");
-const out = resolve(root, opt("--out") ?? "dist");
-const notesFile = opt("--notes");
-const repo = process.env.GITHUB_REPOSITORY || "Kostas-Xafis/workbench";
-
-function fail(msg: string): never {
-	console.error(`release-assets: ${msg}`);
-	process.exit(1);
-}
-if (!version) fail("usage: bun scripts/release-assets.ts <version> [--out dist] [--notes notes.md] [--unsigned]");
-
-const pkg = await Bun.file(join(root, "package.json")).json();
-if (pkg.version !== version) fail(`package.json says ${pkg.version}, not ${version}; run \`bun run release ${version}\` first`);
-
-const bundle = join(root, "src-tauri/target/release/bundle");
-const deb = join(bundle, "deb", `Workbench_${version}_amd64.deb`);
-const appimage = join(bundle, "appimage", `Workbench_${version}_amd64.AppImage`);
-const server = join(root, "src-tauri/binaries/workbench-server-x86_64-unknown-linux-gnu");
-const serverName = `workbench-server_${version}_linux_x86_64`;
-
-const need = [deb, appimage, server, ...(unsigned ? [] : [`${deb}.sig`, `${appimage}.sig`])];
-for (const f of need) if (!(await Bun.file(f).exists())) fail(`missing ${f}`);
-
-await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
-for (const f of [deb, appimage, ...(unsigned ? [] : [`${deb}.sig`, `${appimage}.sig`])]) await copyFile(f, join(out, basename(f)));
-await copyFile(server, join(out, serverName));
-await chmod(join(out, serverName), 0o755);
-await chmod(join(out, basename(appimage)), 0o755);
-
-if (!unsigned) {
-	const url = (file: string) => `https://github.com/${repo}/releases/download/v${version}/${basename(file)}`;
-	const sig = async (file: string) => (await Bun.file(`${file}.sig`).text()).trim();
-	const appimageEntry = { signature: await sig(appimage), url: url(appimage) };
-	const notes = notesFile ? (await Bun.file(notesFile).text()).trim() : `Workbench ${version}`;
-	const latest = {
-		version,
-		notes,
-		pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-		platforms: {
-			// The updater looks for "<os>-<arch>-<installer>" first (installer = how this copy was installed),
-			// then "<os>-<arch>". The plain key is the AppImage, the format that can replace itself.
-			"linux-x86_64": appimageEntry,
-			"linux-x86_64-appimage": appimageEntry,
-			"linux-x86_64-deb": { signature: await sig(deb), url: url(deb) },
-		},
-	};
-	await Bun.write(join(out, "latest.json"), JSON.stringify(latest, null, 2) + "\n");
-}
-
-const files = (await readdir(out)).filter((f) => f !== "SHA256SUMS").sort();
-const sums: string[] = [];
-for (const f of files) {
+if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw Error("Invalid release version");
+const dist = resolve(import.meta.dir, "../dist");
+const folder = "workbench-blood-linux-x64";
+const source = resolve(process.env.WB_BROWSER_DIST || join(dist, folder));
+const signed = await Bun.file(join(source, "browser.json")).exists();
+if (!signed && (process.env.WB_BROWSER_SIGNING_KEY || process.env.GITHUB_REF_TYPE === "tag"))
+	throw Error("Release builds require a signed browser.json");
+const notes = process.env.WB_RELEASE_NOTES ? (await Bun.file(process.env.WB_RELEASE_NOTES).text()).slice(0, 8000) : "";
+const tmp = await mkdtemp(join(dist, ".package-"));
+const out = join(tmp, "release");
+const tree = join(tmp, folder);
+const deb = join(tmp, "deb");
+async function digest(path: string) {
 	const hash = createHash("sha256");
-	for await (const chunk of Bun.file(join(out, f)).stream()) hash.update(chunk);
-	sums.push(`${hash.digest("hex")}  ${f}`);
+	for await (const chunk of Bun.file(path).stream()) hash.update(chunk);
+	return hash.digest("hex");
 }
-await Bun.write(join(out, "SHA256SUMS"), sums.join("\n") + "\n");
-
-for (const f of [...files, "SHA256SUMS"]) {
-	const size = Bun.file(join(out, f)).size;
-	console.log(`${(size / 1048576).toFixed(1).padStart(7)} MB  ${f}`);
+try {
+	await mkdir(out);
+	await mkdir(tree);
+	for (const name of browserFiles) {
+		const path = join(tree, name);
+		await copyFile(join(source, name), path);
+		await chmod(path, executables.includes(name) ? 0o755 : 0o644);
+	}
+	// The package manager owns system files. Only portable installs self-update.
+	await $`mkdir -p ${deb}/usr/lib ${deb}/usr/bin ${deb}/usr/share/applications ${deb}/DEBIAN`;
+	await $`cp -R ${tree} ${deb}/usr/lib/workbench`;
+	await writeFile(join(deb, "DEBIAN/control"), `Package: workbench
+Version: ${version.replace("-", "~")}
+Architecture: amd64
+Maintainer: Workbench <noreply@github.com>
+Depends: libc6 (>= 2.39), libgtk-3-0t64, libsoup-3.0-0, libjson-c5, libssl3t64, libsqlite3-0 (>= 3.38), bubblewrap, socat, xdg-utils
+Recommends: libayatana-appindicator3-1, libwebp7, libqrencode4, zenity, git
+Description: Workbench desktop for Linux x86-64 with AVX2
+`);
+	await writeFile(join(deb, "usr/bin/workbench-app"), '#!/bin/sh\nexec /usr/lib/workbench/workbench-browser --live "$@"\n', { mode: 0o755 });
+	await writeFile(join(deb, "usr/share/applications/Workbench.desktop"), `[Desktop Entry]
+Type=Application
+Name=Workbench
+Exec=workbench-app
+Icon=/usr/lib/workbench/icon.png
+Terminal=false
+Categories=Office;ProjectManagement;
+`);
+	await $`dpkg-deb --root-owner-group -Zxz -z3 --build ${deb} ${out}/Workbench_${version}_amd64.deb`;
+	if (signed) {
+		const envelope = await Bun.file(join(source, "browser.json")).json();
+		const pem = await Bun.file(join(source, "publisher.pem")).text();
+		if (!verify(null, Buffer.from(envelope.manifest), pem, Buffer.from(envelope.signature, "base64")))
+			throw Error("Invalid release signature");
+		const manifest = JSON.parse(envelope.manifest);
+		if (manifest.version !== version || manifest.product !== "workbench-browser" || manifest.platform !== "linux-x64" ||
+			Object.keys(manifest.files).length !== browserFiles.length) throw Error("Wrong release manifest");
+		for (const name of browserFiles) {
+			const path = join(tree, name);
+			const file = manifest.files[name];
+			if (file?.sha256 !== await digest(path) || file.bytes !== Bun.file(path).size) throw Error("Invalid release file " + name);
+			await copyFile(path, join(out, name));
+		}
+		await writeFile(join(tree, "publisher.pem"), pem);
+		await copyFile(join(source, "browser.json"), join(tree, "browser.json"));
+		await copyFile(join(tree, "browser.json"), join(out, "browser.json"));
+	}
+	await $`tar -C ${tmp} -czf ${out}/workbench-blood_${version}_linux_x86_64.tar.gz ${folder}`;
+	const server = join(out, `workbench-server_${version}_linux_x86_64`);
+	await copyFile(join(dist, "workbench-server"), server);
+	await chmod(server, 0o755);
+	await writeFile(join(out, "latest.json"), JSON.stringify({ version, notes, pub_date: new Date().toISOString() }) + "\n");
+	const sums = [];
+	for (const name of (await readdir(out)).sort()) sums.push(await digest(join(out, name)) + "  " + name);
+	await writeFile(join(out, "SHA256SUMS"), sums.join("\n") + "\n");
+	const dest = join(dist, "release");
+	await rm(dest, { recursive: true, force: true });
+	await rename(out, dest);
+	console.log("Release files in", dest);
+} finally {
+	await rm(tmp, { recursive: true, force: true });
 }

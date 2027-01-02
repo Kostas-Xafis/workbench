@@ -29,8 +29,7 @@
     window.wbEvent = (name, payload) => {
         for (const f of events.get(name) || []) f({event: name, payload});
     };
-    window.isTauri = true;
-    window.__TAURI__ = {core: {invoke}, event: {listen}};
+    window.wbDesktop = {core: {invoke}, event: {listen}};
     // Let the page end presence when the GTK window is put away. Losing
     // focus alone should enable notifications without ending presence.
     let focused = false, visible = true;
