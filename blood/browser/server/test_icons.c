@@ -1,5 +1,5 @@
 // Exercise discovery and the address gate without contacting any provider.
-#include "icons.c"
+#include "icon_discovery.h"
 
 int main(void) {
     const char *blocked[]={"http://127.0.0.1/","http://[::1]/","http://[::ffff:127.0.0.1]/",
