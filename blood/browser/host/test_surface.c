@@ -33,6 +33,7 @@ int main(void) {
     Json *ev = json_tokener_parse("{\"width\":1,\"height\":1,\"sessionId\":1}");
     surface_offer(ev);
     g_assert_cmpint(number(ev, "wbSurfaceV1"), ==, 1);
+    g_assert_true(json_object_get_boolean(jget(ev, "wbReuseV1")));
     g_assert_cmpint(number(ev, "maxFramesInFlight"), ==, 1);
 
     struct sockaddr_un address = {.sun_family=AF_UNIX};
@@ -63,6 +64,31 @@ int main(void) {
     g_autoptr(GdkPixbuf) pixels = surface_read(ev,&stale);
     g_assert_nonnull(pixels);
     g_assert_false(stale);
+    cairo_surface_t *target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 2, 2);
+    cairo_t *cr = cairo_create(target);
+    g_assert_false(surface_draw(NULL, cr, NULL));
+    g_assert_true(surface_set(pixels));
+    g_assert_true(surface_draw(NULL, cr, NULL));
+    cairo_surface_flush(target);
+    guint32 *drawn = (guint32 *)cairo_image_surface_get_data(target);
+    g_assert_cmphex(drawn[0], ==, 0xff2365ca);
+    g_autoptr(GdkPixbuf) resized = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, 2, 2);
+    gdk_pixbuf_fill(resized, 0xff0000ff);
+    g_assert_true(surface_set(resized));
+    // The producer can reuse the transfer slot immediately after ACK.
+    gdk_pixbuf_fill(resized, 0x00ff00ff);
+    g_assert_true(surface_draw(NULL, cr, NULL));
+    cairo_surface_flush(target);
+    g_assert_cmphex(drawn[3], ==, 0xffff0000);
+    surface_set(pixels);
+    surface_set(resized);
+    g_assert_true(surface_draw(NULL, cr, NULL));
+    cairo_surface_flush(target);
+    g_assert_cmphex(drawn[0], ==, 0xff00ff00);
+    surface_set(NULL);
+    g_assert_false(surface_draw(NULL, cr, NULL));
+    cairo_destroy(cr);
+    cairo_surface_destroy(target);
     send_frame(tx, 2, 3, TRUE, 1);
     g_assert_null(surface_read(ev,&stale)); // replay
     Json *options = json_object_new_object();

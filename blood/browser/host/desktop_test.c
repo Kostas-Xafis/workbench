@@ -181,6 +181,25 @@ static gboolean visible(void) { return gtk_widget_get_visible(host_window); }
 
 static gboolean wheel_finished(void) { return !wheel.tick; }
 
+static void continuous_scroll(void) {
+    // At a steady wheel speed a new notch must not restart the curve of
+    // the preceding one. Sample overlapping steps at display refresh times.
+    double total = 0;
+    for (int i = 0; i < 40; i++) {
+        gint64 now = i * 16667;
+        if (i < 30 && i % 3 == 0)
+            wheel.steps[wheel.count++] = (Notch){.start=now, .distance=80};
+        double delta = wheel_advance(now);
+        if (i >= 9 && i < 30) {
+            g_assert_cmpfloat(delta, >, 22.);
+            g_assert_cmpfloat(delta, <, 31.);
+        }
+        total += delta;
+    }
+    g_assert_cmpuint(wheel.count, ==, 0);
+    g_assert_cmpfloat_with_epsilon(total, 800., .001);
+}
+
 static void scrolling(GtkWidget *area) {
     gtk_widget_show_all(host_window);
     // Drain focus changes from the preceding tray hide/show test.
@@ -274,6 +293,7 @@ int main(int argc, char **argv) {
         g_assert_false(visible());
     }
     geometry_and_input(area);
+    continuous_scroll();
     scrolling(area);
     notifications();
     launchers();

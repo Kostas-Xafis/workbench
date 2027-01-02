@@ -29,7 +29,7 @@
 GtkWidget *host_window;
 const char *host_dir, *host_exe, *host_profile, *host_origin;
 double host_level = 1.;
-static GtkWidget *image;
+static GtkWidget *image, *viewport;
 static char *preferences, *snapshot, *session_id, *failure, *upgrade;
 static int mode, width, height;
 static gboolean hidden, quitting, restarting, minimized, capturing;
@@ -122,7 +122,11 @@ void host_send(const char *method, Json *data) {
     else {
         g_byte_array_append(output,(const guint8 *)wire,size);
         if (output->len > 2 * 1024 * 1024) large_output = TRUE;
-        if (!writer) writer = g_unix_fd_add(engine.input,G_IO_OUT,flush,NULL);
+        // A wheel tick runs just before GTK paints. Start the next render
+        // now, overlapping that paint. The pipe is nonblocking.
+        if (!writer && (!strcmp(method, "Input.dispatchMouseEvent") ||
+                        !strcmp(method, "Page.screencastFrameAck"))) flush(engine.input, 0, NULL);
+        if (output->len && !writer) writer = g_unix_fd_add(engine.input,G_IO_OUT,flush,NULL);
     }
     json_object_put(msg);
 }
@@ -393,7 +397,10 @@ int wb_active(void) { return gtk_window_is_active(GTK_WINDOW(host_window)); }
 void wb_visibility(void) {
     host_eval(wb_visible() ? "window.wbVisible?.(true)" : "window.wbVisible?.(false)");
     host_eval(wb_active() ? "window.wbFocus?.(true)" : "window.wbFocus?.(false)");
-    if (!wb_visible()) gtk_image_clear(GTK_IMAGE(image));
+    if (!wb_visible()) {
+        surface_set(NULL);
+        gtk_image_clear(GTK_IMAGE(image));
+    }
 }
 static void visibility(GtkWidget *widget, gpointer unused) { enqueue("visibility",NULL); }
 static void focus(GObject *widget, GParamSpec *spec, gpointer unused) { enqueue("visibility",NULL); }
@@ -437,13 +444,16 @@ void wb_frame(int show) {
     if (jget(params,"wbSurfaceV1")) {
         gboolean stale;
         g_autoptr(GdkPixbuf) pixels = surface_read(params,&stale);
-        if (!pixels && !stale) {
+        if ((!pixels && !stale) || (pixels && show && !surface_set(pixels))) {
             // Restart with the mandatory PNG format if the optional surface
             // cannot be mapped. Never wake a deliberately suspended stream.
             surface_close();
             retry = capturing;
+        } else if (pixels && show) {
+            if (gtk_image_get_storage_type(GTK_IMAGE(image)) != GTK_IMAGE_EMPTY)
+                gtk_image_clear(GTK_IMAGE(image));
+            gtk_widget_queue_draw(viewport);
         }
-        if (pixels && show) gtk_image_set_from_pixbuf(GTK_IMAGE(image),pixels);
     } else if (show) {
         gsize n = 0;
         g_autofree guchar *png = g_base64_decode(jstr(params,"data"),&n);
@@ -451,6 +461,7 @@ void wb_frame(int show) {
         if (!loader) return fail("GTK cannot decode PNG frames.");
         gboolean valid = gdk_pixbuf_loader_write(loader,png,n,NULL);
         if (!gdk_pixbuf_loader_close(loader,NULL) || !valid) return fail("Invalid browser frame.");
+        surface_set(NULL);
         gtk_image_set_from_pixbuf(GTK_IMAGE(image),gdk_pixbuf_loader_get_pixbuf(loader));
     }
     Json *ack = json_object_new_object();
@@ -473,6 +484,7 @@ int wb_control(void) {
         context = 0;
         if (truth(jget(params,"switching"))) {
             hidden = !gtk_widget_get_visible(host_window);
+            surface_set(NULL);
             gtk_image_clear(GTK_IMAGE(image));
             gtk_widget_hide(host_window);
             return 1;
@@ -530,6 +542,8 @@ int wb_open(int requested_mode, int start_hidden) {
 }
 void wb_mount(GtkWidget *window, GtkWidget *area, GtkWidget *surface) {
     image = surface;
+    viewport = area;
+    g_signal_connect(area, "draw", G_CALLBACK(surface_draw), NULL);
     host_window = window;
     g_autofree char *port = g_strdup_printf("Local port %d",mode);
     const char *label = mode > 0 ? port : !mode ? "Temporary demo" :

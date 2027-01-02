@@ -12,50 +12,54 @@ index d4cfbdf..8fe34ab 100755
  blood --version | grep -F "blood $version "
  bounded 300 blood pkg fetch
 diff --git a/pkg/app/cdp_cycle.blood b/pkg/app/cdp_cycle.blood
-index 7d7cf6f..6977b2a 100644
+index 7d7cf6f..599a9ca 100644
 --- a/pkg/app/cdp_cycle.blood
 +++ b/pkg/app/cdp_cycle.blood
 @@ -4,6 +4,7 @@
  namespace app
 
  priv layer Replies.Wire: Replies needs { Sys, std.sys.Poll } {
-+    fn surface(generation: u32, serial: u64, bytes: [u8]) -> bool { Sys.surface(generation, serial, bytes) != 0 }
++    fn surface(generation: u32, serial: u64, reuse: u32, bytes: [u8]) -> bool { Sys.surface(generation, serial, reuse, bytes) != 0 }
      fn send(bytes: [u8]) -> bool { write_full(bytes) }
      fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>) { line_read(mut line, rest, mut wire) }
      fn wait(mut line: Line, rest: std.sync.Channel<Vec<u8>>, io: net.Handle, until: u64, mut wire: Vec<Vec<u8>>) {
 diff --git a/pkg/app/cdp_page.blood b/pkg/app/cdp_page.blood
-index 99cba2a..e8b77a9 100644
+index 99cba2a..bc36e8d 100644
 --- a/pkg/app/cdp_page.blood
 +++ b/pkg/app/cdp_page.blood
 @@ -299,6 +299,7 @@ priv fn wire_writer(out: std.sync.Channel<Vec<u8>>) needs { Sys } {
  /// The controller may send complete replies on the existing private wire.
  /// No general syscall or file descriptor authority enters the page loop.
  priv service Replies {
-+    fn surface(generation: u32, serial: u64, bytes: [u8]) -> bool;
++    fn surface(generation: u32, serial: u64, reuse: u32, bytes: [u8]) -> bool;
      fn send(bytes: [u8]) -> bool;
      /// Take the commands that have come.
      fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>);
 diff --git a/pkg/app/cdp_screencast.blood b/pkg/app/cdp_screencast.blood
-index 2a1e5a5..5f9c9a3 100644
+index 2a1e5a5..6d061b9 100644
 --- a/pkg/app/cdp_screencast.blood
 +++ b/pkg/app/cdp_screencast.blood
-@@ -3,6 +3,7 @@ namespace app
+@@ -3,6 +3,10 @@ namespace app
 
  priv struct Cast {
      session: u32
 +    surface: u32 = 0
++    reuse: u32 = 0
++    moves: u64 = 0
++    hashed: bool = false
      jpeg: bool
      quality: u32
      /// Pictures are scaled down to fit, 0 for any size.
-@@ -34,6 +35,7 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
+@@ -34,6 +38,8 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
              c.casts.retain { x => x.session != session }
              if c.casts.len() >= 16 { fail cdp_fail("Too many screencasts") }
              c.casts.push(Cast {
 +                surface: std.f64.clamp(j_num(v, "wbSurfaceV1", 0.0), 0.0, 2147483647.0).to_u32()
++                reuse: if j_bool(v, "wbReuseV1", false) && j_num(v, "maxFramesInFlight", 2.0) == 1.0 { 1 } else { 0 }
                  session, jpeg: format == "jpeg", quality: std.f64.clamp(j_num(v, "quality", 80.0), 1.0, 100.0).to_u32()
                  width: j_num(v, "maxWidth", 0.0), height: j_num(v, "maxHeight", 0.0)
                  every: std.f64.max(1.0, j_num(v, "everyNthFrame", 1.0)).to_u64(), most: std.f64.clamp(j_num(v, "maxFramesInFlight", 2.0), 1.0, 60.0).to_u64()
-@@ -49,6 +51,8 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
+@@ -49,6 +55,8 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
  priv fn page_marks(mut p: web.Page) -> u64 {
      let back = p.host.at
      let h = std.bytes.Bytes.new()
@@ -64,7 +68,7 @@ index 2a1e5a5..5f9c9a3 100644
      for d in 0u32..p.host.documents() {
          p.host.enter(d)
          if p.host.view.retired { continue }
-@@ -66,21 +70,32 @@ priv fn page_marks(mut p: web.Page) -> u64 {
+@@ -66,21 +74,37 @@ priv fn page_marks(mut p: web.Page) -> u64 {
  }
 
  /// Take the pictures that are due. Returns when to look again, `std.u64.MAX` when nobody watches.
@@ -83,7 +87,12 @@ index 2a1e5a5..5f9c9a3 100644
 +        // be ready before the video cadence, especially after a hover.
 +        // Keep the normal wakeup interval when nothing has changed.
 +        if x.surface > 0 && x.marks != marks {
-+            let due = x.at + 12_000_000
++            // After a scroll, hover and style changes can trigger a second
++            // paint of the same position just before the next wheel tick.
++            // Coalesce those changes with the next move, or flush them on
++            // the timer when scrolling stops.
++            let settling = x.sent > 0 && !x.hashed && x.moves == p.host.cssom.moves
++            let due = x.at + if settling { 25_000_000u64 } else { 12_000_000u64 }
 +            if now < due {
 +                next = std.num.min(next, due)
 +                continue
@@ -101,12 +110,37 @@ index 2a1e5a5..5f9c9a3 100644
      // A turn may have changed the DOM without reading geometry. The
      // renderer consumes an existing layout; don't paint the last one and
      // then mark the new version as seen.
-@@ -103,6 +118,15 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
-     c.casts[i].hash = hash
+@@ -93,16 +117,36 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
+     if c.casts[i].height > 0.0 { fit = std.f64.min(fit, c.casts[i].height / (size.h * was).to_f64()) }
+     p.host.o.scale = was * fit.to_f32()
+     let clip = base.Rect { x: p.host.view.scroll.x, y: p.host.view.scroll.y, w: size.w, h: size.h }
++    // Pace interactive frames from the start of paint. Counting the full
++    // gap again after painting makes a longer paint stall the next scroll.
++    let start = std.perf.now_ns()
+     let shot = try screenshot(mut p, clip, false)
+     p.host.o.scale = was
+-    c.casts[i].at = std.perf.now_ns()
++    let generation = c.casts[i].surface
++    c.casts[i].at = if generation > 0 { start } else { std.perf.now_ns() }
+     c.casts[i].marks = marks
+     let raster.Bitmap { w, h, px } = match move shot { .Ok(m) => move m, .Err(_) => return }
+-    let hash = std.bytes.load_u64_le(std.hash.blake3(px), 0)
+-    if c.casts[i].sent > 0 && hash == c.casts[i].hash { return }
+-    c.casts[i].hash = hash
++    // A scroll already identifies a new scene. Avoid scanning every pixel
++    // before handing it to GTK. The first settled capture reseeds dedup.
++    let moved = generation > 0 && c.casts[i].sent > 0 && c.casts[i].moves != p.host.cssom.moves
++    c.casts[i].moves = p.host.cssom.moves
++    if !moved {
++        let hash = std.bytes.load_u64_le(std.hash.blake3(px), 0)
++        if c.casts[i].hashed && hash == c.casts[i].hash { return }
++        c.casts[i].hash = hash
++    }
++    c.casts[i].hashed = !moved
      c.casts[i].seen += 1
      if (c.casts[i].seen - 1) % c.casts[i].every != 0 { return }
-+    let generation = c.casts[i].surface
-+    if generation > 0 && Replies.surface(generation, c.casts[i].sent + 1, px) {
++    let reuse = if c.casts.len() == 1 { c.casts[i].reuse } else { 0u32 }
++    if generation > 0 && Replies.surface(generation, c.casts[i].sent + 1, reuse, px) {
 +        c.casts[i].sent += 1
 +        c.casts[i].waiting += 1
 +        let session = c.casts[i].session
@@ -131,14 +165,14 @@ index a02bac9..19d5e4c 100644
          Dep { name: "jsjit", allow_ffi: true }
          Dep { name: "webgl" }, Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "engine" }, Dep { name: "net" }
 diff --git a/pkg/app/worker.blood b/pkg/app/worker.blood
-index 1c60b0f..9cca97c 100644
+index 1c60b0f..d7737b7 100644
 --- a/pkg/app/worker.blood
 +++ b/pkg/app/worker.blood
 @@ -9,6 +9,7 @@ pub const WORKER_ARG: str = "__worker"
  /// The few system calls the service and its workers need that `std.sys` doesn't offer on plain
  /// descriptor numbers.
  pub shareable extern service Sys {
-+    fn surface(generation: u32, serial: u64, bytes: [u8]) -> i32 = "wb_surface_send";
++    fn surface(generation: u32, serial: u64, reuse: u32, bytes: [u8]) -> i32 = "wb_surface_send";
      @target(os: "windows")
      fn check_updates() -> i32 = "blood_windows_update";
      @target(os: "windows")

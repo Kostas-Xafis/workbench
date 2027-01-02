@@ -14,8 +14,50 @@
 static int channel = -1;
 static guint32 generation;
 static guint64 previous;
+static GdkPixbuf *slot;
+static dev_t device;
+static ino_t inode;
+static cairo_surface_t *canvas;
+
+// Take the private display copy before ACK. The renderer can then write the
+// next frame while GTK is presenting this one, even across a resize.
+gboolean surface_set(GdkPixbuf *pixels) {
+    if (!pixels) {
+        g_clear_object(&slot);
+        g_clear_pointer(&canvas, cairo_surface_destroy);
+        return TRUE;
+    }
+    int w = gdk_pixbuf_get_width(pixels), h = gdk_pixbuf_get_height(pixels);
+    if (!canvas || cairo_image_surface_get_width(canvas) != w || cairo_image_surface_get_height(canvas) != h) {
+        g_clear_pointer(&canvas, cairo_surface_destroy);
+        canvas = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+        if (cairo_surface_status(canvas) != CAIRO_STATUS_SUCCESS) {
+            g_clear_pointer(&canvas, cairo_surface_destroy);
+            return FALSE;
+        }
+    }
+    // Both surfaces have tightly packed 32-bit pixels. The board is opaque.
+    cairo_surface_flush(canvas);
+    const guint32 *src = (const guint32 *)gdk_pixbuf_read_pixels(pixels);
+    guint32 *dst = (guint32 *)cairo_image_surface_get_data(canvas);
+    for (int i = 0; i < w * h; i++) {
+        guint32 p = GUINT32_FROM_LE(src[i]);
+        dst[i] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
+    }
+    cairo_surface_mark_dirty(canvas);
+    return TRUE;
+}
+
+gboolean surface_draw(GtkWidget *area, cairo_t *cr, gpointer unused) {
+    if (!canvas) return FALSE;
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, canvas, 0, 0);
+    cairo_paint(cr);
+    return TRUE;
+}
 
 void surface_close(void) {
+    surface_set(NULL);
     if (channel >= 0) close(channel);
     channel = -1;
 }
@@ -40,18 +82,12 @@ void surface_offer(Json *options) {
     previous = 0;
     // Unmodified 0.1.14 ignores the extension and sends ordinary PNG frames.
     json_object_object_add(options, "wbSurfaceV1", json_object_new_int(generation));
+    json_object_object_add(options, "wbReuseV1", json_object_new_boolean(TRUE));
     json_object_object_add(options, "maxFramesInFlight", json_object_new_int(1));
 }
 
-typedef struct {
-    void *base;
-    gsize length;
-} Mapping;
-
-static void release(gpointer data) {
-    Mapping *m = data;
-    munmap(m->base, m->length);
-    g_free(m);
+static void release(guchar *base, gpointer length) {
+    munmap(base, GPOINTER_TO_SIZE(length));
 }
 
 static GdkPixbuf *map_frame(int fd, gint64 width, gint64 height) {
@@ -59,17 +95,22 @@ static GdkPixbuf *map_frame(int fd, gint64 width, gint64 height) {
         width * height > 16 * 1024 * 1024) return NULL;
     gsize size = width * height * 4;
     int seals = fcntl(fd, F_GET_SEALS);
-    const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
+    const int required = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
     struct stat st;
-    if (seals < 0 || (seals & required) != required || fstat(fd, &st) ||
+    if (seals < 0 || (seals & required) != required || !(seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) ||
+        fstat(fd, &st) ||
         !S_ISREG(st.st_mode) || st.st_size != (off_t)size) return NULL;
-    void *base = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (slot && st.st_dev == device && st.st_ino == inode &&
+        gdk_pixbuf_get_width(slot) == width && gdk_pixbuf_get_height(slot) == height)
+        return g_object_ref(slot);
+    void *base = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
     if (base == MAP_FAILED) return NULL;
-    // GTK may retain the frame past ACK, resize or even browser shutdown.
-    Mapping *m = g_new(Mapping, 1);
-    *m = (Mapping){base, size};
-    g_autoptr(GBytes) pixels = g_bytes_new_with_free_func(base, size, release, m);
-    return gdk_pixbuf_new_from_bytes(pixels, GDK_COLORSPACE_RGB, TRUE, 8, width, height, width * 4);
+    g_clear_object(&slot);
+    device = st.st_dev;
+    inode = st.st_ino;
+    slot = gdk_pixbuf_new_from_data(base, GDK_COLORSPACE_RGB, TRUE, 8, width, height, width * 4,
+                                    release, GSIZE_TO_POINTER(size));
+    return g_object_ref(slot);
 }
 
 static gint64 number(Json *event, const char *name) {

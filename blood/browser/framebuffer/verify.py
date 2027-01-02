@@ -43,7 +43,7 @@ def png(data):
     return image.convert("RGBA")
 
 
-def surface(sock, data, epoch):
+def surface(sock, data, epoch, slots=None):
     assert data.get("wbSurfaceV1") == epoch, "Engine fell back to PNG"
     tag, ancillary, flags, _ = sock.recvmsg(16, socket.CMSG_SPACE(4), socket.MSG_CMSG_CLOEXEC)
     assert not flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
@@ -52,7 +52,12 @@ def surface(sock, data, epoch):
     assert (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
     [fd] = array.array("i", contents)
     try:
-        seals = fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SEAL
+        seals = fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+        if slots is None:
+            seals |= fcntl.F_SEAL_WRITE
+        else:
+            seals |= getattr(fcntl, "F_SEAL_FUTURE_WRITE", 0x10)
+            slots.add(os.fstat(fd).st_ino)
         assert fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals == seals
         size = os.fstat(fd).st_size
         assert 0 < size == data["width"] * data["height"] * 4 <= 64 * 1024**2
@@ -68,7 +73,8 @@ def check_panel_scroll(pipe, sock):
         document.body.innerHTML = '<section style="height:300px;overflow:auto">' +
             document.body.innerHTML.repeat(3) + '</section>'
     """)
-    pipe.call("Page.startScreencast", format="png", wbSurfaceV1=5, maxFramesInFlight=1)
+    pipe.call("Page.startScreencast", format="png", wbSurfaceV1=5, wbReuseV1=True, maxFramesInFlight=1)
+    slots = set()
     samples = []
     for i in range(6):
         if i:
@@ -76,11 +82,27 @@ def check_panel_scroll(pipe, sock):
             start = time.monotonic()
             pipe.call("Input.dispatchMouseEvent", type="mouseWheel", x=110, y=130, deltaX=0, deltaY=80)
         data = event(pipe)
-        with surface(sock, data, 5):
+        with surface(sock, data, 5, slots) as pixels:
             if i:
                 samples.append(1000 * (time.monotonic() - start))
+            if i == 5:
+                # A style change at the end of a scroll must reach the host
+                # without another wheel event or a write to an unacked slot.
+                held = pixels[:]
+                pipe.call("Runtime.evaluate", expression="""
+                    document.querySelector('section').style.borderLeft = '6px solid red'
+                """)
+                time.sleep(.035)
+                assert pixels[:] == held
         pipe.call("Page.screencastFrameAck", sessionId=data["sessionId"])
+    settled = event(pipe)
+    with surface(sock, settled, 5, slots) as pixels:
+        final = pixels[:]
+        assert final != held
+    pipe.call("Page.screencastFrameAck", sessionId=settled["sessionId"])
     pipe.call("Page.stopScreencast")
+    assert len(slots) == 1, "The renderer allocated a new transfer buffer during scroll"
+    assert final == png(frame(pipe)).tobytes()
     pos = pipe.call("Runtime.evaluate", expression="document.querySelector('section').scrollTop")
     assert pos["result"]["value"] == 400
     median = statistics.median(samples)

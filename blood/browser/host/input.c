@@ -1,6 +1,7 @@
 // GDK event conversion for Input.dispatchMouseEvent and Input.dispatchKeyEvent.
 #include "desktop.h"
 #include "transfers.h"
+#include <math.h>
 
 static GdkEvent *move_press;
 
@@ -25,13 +26,18 @@ static int modifiers(GdkModifierType state) {
            ((state & GDK_SHIFT_MASK) ? 8 : 0);
 }
 
-// A wheel notch is an instantaneous jump in Blood Browser. Send the first
-// part immediately, then spend the remaining distance on GTK frame ticks.
-// The curve is time based so a missed tick doesn't leave input queued up.
+// Each notch runs its own short curve. Restarting one ease-out on every
+// notch made a steady wheel speed up and slow down several times a second.
+typedef struct {
+    gint64 start;
+    double distance, sent;
+} Notch;
+
 static struct {
-    guint tick;
-    gint64 context, start, last;
-    double x, y, distance, sent;
+    guint tick, count;
+    gint64 context;
+    double x, y;
+    Notch steps[16];
 } wheel;
 
 static void stop_wheel(GtkWidget *area) {
@@ -43,45 +49,56 @@ static void wheel_focus(GtkWindow *window, GParamSpec *spec, GtkWidget *area) {
     if (!gtk_window_is_active(window)) stop_wheel(area);
 }
 
+static double wheel_advance(gint64 now) {
+    double delta = 0;
+    guint active = 0;
+    for (guint i = 0; i < wheel.count; i++) {
+        Notch step = wheel.steps[i];
+        double t = CLAMP((now - step.start) / 135000., 0., 1.);
+        double next = step.distance * (t * t * (3 - 2 * t));
+        if (fabs(next) > fabs(step.sent)) {
+            delta += next - step.sent;
+            step.sent = next;
+        }
+        if (t < 1.) wheel.steps[active++] = step;
+    }
+    wheel.count = active;
+    return delta;
+}
+
 static gboolean wheel_tick(GtkWidget *area, GdkFrameClock *clock, gpointer unused) {
-    double t = (gdk_frame_clock_get_frame_time(clock) - wheel.start) / 110000.;
-    if (wheel.context == host_context() && gtk_widget_get_mapped(area)) {
-        if (t <= 0) return G_SOURCE_CONTINUE;
-        wheel.last = gdk_frame_clock_get_frame_time(clock);
-        double left = MAX(0., 1. - t);
-        double next = wheel.distance * (1. - left * left);
+    if (wheel.context != host_context() || !gtk_widget_get_mapped(area)) wheel.count = 0;
+    double delta = wheel_advance(gdk_frame_clock_get_frame_time(clock));
+    if (delta) {
         Json *args = json_object_new_object();
         json_object_object_add(args, "type", json_object_new_string("mouseWheel"));
         json_object_object_add(args, "x", json_object_new_double(wheel.x));
         json_object_object_add(args, "y", json_object_new_double(wheel.y));
         json_object_object_add(args, "deltaX", json_object_new_double(0));
-        json_object_object_add(args, "deltaY", json_object_new_double(next - wheel.sent));
+        json_object_object_add(args, "deltaY", json_object_new_double(delta));
         host_send("Input.dispatchMouseEvent", args);
-        wheel.sent = next;
-        if (t < 1.) return G_SOURCE_CONTINUE;
     }
+    if (wheel.count) return G_SOURCE_CONTINUE;
     wheel.tick = 0;
     return G_SOURCE_REMOVE;
 }
 
 static double wheel_step(GtkWidget *area, double x, double y, double distance) {
-    double pending = wheel.distance - wheel.sent;
-    if (wheel.tick && wheel.context == host_context() && pending * distance > 0 &&
+    gint64 now = g_get_monotonic_time();
+    if (wheel.tick && wheel.context == host_context() && wheel.steps[0].distance * distance > 0 &&
         wheel.x == x && wheel.y == y) {
-        // Keep the frame cadence even if several notches arrive in one tick.
-        wheel.start = wheel.last;
-        wheel.sent = 0;
-        wheel.distance = pending + distance;
+        if (wheel.count == G_N_ELEMENTS(wheel.steps)) wheel.steps[wheel.count - 1].distance += distance;
+        else wheel.steps[wheel.count++] = (Notch){.start=now, .distance=distance};
         return 0;
     }
     wheel.context = host_context();
     wheel.x = x;
     wheel.y = y;
-    wheel.last = wheel.start = g_get_monotonic_time();
-    wheel.sent = 0;
-    wheel.distance = distance * .8;
+    // Give the first notch one frame of lead for immediate feedback.
+    wheel.count = 1;
+    wheel.steps[0] = (Notch){.start=now - 16667, .distance=distance};
     if (!wheel.tick) wheel.tick = gtk_widget_add_tick_callback(area, wheel_tick, NULL, NULL);
-    return distance * .2;
+    return wheel_advance(now);
 }
 
 static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
