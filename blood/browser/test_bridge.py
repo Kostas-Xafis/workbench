@@ -11,6 +11,45 @@ ENGINE = HERE / "blood-browser"
 
 
 class BridgeTests(unittest.TestCase):
+    def test_sheet_layout_and_usage_chart(self):
+        html = """<style>.rd {position:relative; margin:0 0 0 auto; height:100dvh} .us {max-width:1240px}</style>
+            <body><div class="us"><div class="us-chart"><svg width="300" height="150" viewBox="0 0 300 150">
+            <g class="us-trend"></g><rect data-us="hit" fill="transparent" width="300" height="150"/></svg></div></div>
+            <dialog class="rd rd-sheet"></dialog></body>"""
+        script = """
+        (() => {
+            let motion = true;
+            function motionAllowed() { return motion; }
+            function traceTrend() {}
+            function playMotion(el, frames, duration, delay) {
+                return el.animate(frames, {duration, delay});
+            }
+            SCRIPT
+            document.dispatchEvent(new Event("DOMContentLoaded"));
+            const sheet = document.querySelector("dialog");
+            sheet.showModal();
+            const layout = [getComputedStyle(sheet).position, sheet.getBoundingClientRect().top,
+                getComputedStyle(document.querySelector(".us")).maxWidth];
+            sheet.close();
+            const svg = document.querySelector("svg"), hit = svg.querySelector("rect");
+            const hover = [document.elementFromPoint(123, 80) === hit, getComputedStyle(hit).fillOpacity];
+            const plot = svg.querySelector("g");
+            motion = false;
+            traceTrend(plot, 460);
+            const still = !plot.hasAttribute("clip-path");
+            motion = true;
+            traceTrend(plot, 260, 55);
+            const clip = svg.querySelector("clipPath");
+            const [reveal] = svg.getAnimations({subtree:true});
+            const timing = reveal.effect.getTiming();
+            return [layout, hover, still, plot.getAttribute("clip-path") === "url(#"+clip.id+")",
+                reveal.effect.target === clip.firstElementChild, timing.duration, timing.delay];
+        })()
+        """.replace("SCRIPT", (HERE / "bridge.js").read_text())
+        output = subprocess.check_output([ENGINE, "eval", "http://127.0.0.1:24812/", "--html", html,
+                                          "--script", script], timeout=10)
+        self.assertEqual(json.loads(output), [["fixed", 0, "none"], [True, "0"], True, True, True, 260, 55])
+
     def test_select_picker_changes_the_original_control(self):
         html = """<body><select aria-label="App">
             <option>All apps</option>

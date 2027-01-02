@@ -142,9 +142,14 @@
     }, true);
     document.addEventListener("scroll", e => { if (picker && !picker.contains(e.target)) closePicker(); }, true);
     for (const name of ["resize", "hashchange", "blur"]) window.addEventListener(name, () => closePicker());
-    window.addEventListener("load", () => {
+    document.addEventListener("DOMContentLoaded", () => {
         const style = document.createElement("style");
         style.textContent = `
+            /* Keep the modal out of the board grid even when the reader sets position:relative. */
+            dialog.rd-sheet { position: fixed; inset: 0 0 0 auto; }
+            .us { max-width: none; }
+            /* Blood skips transparent fill during SVG hit testing. Keep the paint invisible separately. */
+            .us-chart rect[data-us="hit"] { fill: black; fill-opacity: 0; }
             .wb-select-picker {
                 position: fixed; inset: auto; margin: 0; overflow: auto; overscroll-behavior: contain;
                 padding: var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md);
@@ -160,6 +165,32 @@
             .wb-select-group { padding: var(--sp-1) var(--sp-2); font-size: var(--fs-12); }
         `;
         document.head.append(style);
+
+        // Blood computes CSS inset() on SVG groups but paints the full plot.
+        // Animate a native SVG clip instead. It stays inside the chart so
+        // inspectChart can finish the reveal as soon as the user hovers.
+        if (typeof traceTrend !== "function" || typeof playMotion !== "function") return;
+        let nextClip = 0;
+        traceTrend = (plot, duration, delay = 0) => {
+            if (!plot || !motionAllowed()) return;
+            const clip = document.createElementNS(plot.namespaceURI, "clipPath");
+            const rect = document.createElementNS(plot.namespaceURI, "rect");
+            clip.id = "wb-trace-" + ++nextClip;
+            rect.setAttribute("width", "100%");
+            rect.setAttribute("height", "100%");
+            clip.append(rect);
+            plot.before(clip);
+            const ref = `url(#${clip.id})`;
+            plot.setAttribute("clip-path", ref);
+            const reveal = playMotion(rect, [{transform: "scaleX(0)"}, {transform: "scaleX(1)"}],
+                duration, delay, "cubic-bezier(.24, .45, .32, 1)");
+            const clear = () => {
+                if (plot.getAttribute("clip-path") === ref) plot.removeAttribute("clip-path");
+                clip.remove();
+            };
+            if (reveal) reveal.finished.then(clear, clear);
+            else clear();
+        };
     });
 
     // Let the page end presence when the GTK window is put away. Losing
