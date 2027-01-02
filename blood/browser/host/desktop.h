@@ -14,3 +14,5 @@ void desk_adjust(int step);
 void desk_close(void);
 gboolean desk_upgrade(const char *executable);
 void input_init(GtkWidget *area);
+void input_cancel_move(void);
+void input_begin_move(void);

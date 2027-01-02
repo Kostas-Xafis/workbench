@@ -273,9 +273,12 @@ uint64_t wb_metadata(char *dest,size_t cap) {
     memcpy(dest,json,n);
     return n;
 }
-void wb_bind(int64_t id) { context = id; }
+void wb_bind(int64_t id) {
+    context = id;
+    if (!context) input_cancel_move();
+}
 void wb_invalidate(void) {
-    if (context == number(jget(params,"executionContextId"))) context = 0;
+    if (context && context == number(jget(params,"executionContextId"))) wb_bind(0);
 }
 gint64 host_context(void) { return context; }
 gboolean host_current(Reply r) { return context && context == r.context && !quitting; }
@@ -547,6 +550,7 @@ void wb_mount(GtkWidget *window, GtkWidget *area, GtkWidget *surface) {
 }
 int wb_close(void) {
     quitting = TRUE;
+    input_cancel_move();
     if (host_window) {
         updates_close();
         transfer_close();

@@ -122,9 +122,7 @@ static void notifications(void) {
     g_assert_true(rejected);
 }
 
-static void geometry_and_input(void) {
-    GtkWidget *area = gtk_event_box_new();
-    gtk_container_add(GTK_CONTAINER(host_window), area);
+static void geometry_and_input(GtkWidget *area) {
     input_init(area);
     command("zoom", "{\"step\":true}");
     g_assert_true(rejected);
@@ -134,8 +132,9 @@ static void geometry_and_input(void) {
     g_assert_cmpfloat(host_level, ==, 1.);
     for (int i = 0; i < 10; i++) desk_adjust(1);
     g_assert_cmpfloat(host_level, ==, 2.);
-    GdkEventConfigure size = {.width=880, .height=610};
-    resize(host_window, &size, NULL);
+    gtk_widget_realize(host_window);
+    GtkAllocation size = {.width=880, .height=610};
+    remember_size(area, &size, NULL);
     save();
     g_clear_pointer(&settings, g_free);
     restore();
@@ -191,6 +190,8 @@ int main(int argc, char **argv) {
     host_exe = "/tmp/browser with % and $";
     host_dir = "ui/icons";
     host_window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    GtkWidget *area = gtk_event_box_new();
+    gtk_container_add(GTK_CONTAINER(host_window), area);
     host_info = json_object_new_object();
     g_assert_false(desk_existing(FALSE));
 
@@ -231,7 +232,7 @@ int main(int argc, char **argv) {
         g_assert_true(close_window(host_window, NULL, NULL));
         g_assert_false(visible());
     }
-    geometry_and_input();
+    geometry_and_input(area);
     notifications();
     launchers();
     desk_close();

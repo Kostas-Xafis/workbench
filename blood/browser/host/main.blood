@@ -118,6 +118,7 @@ fn command(mut view: Capture) needs { Native } {
         "zoom_level" => Native.desktop()
         "zoom" => Native.desktop()
         "notify" => Native.desktop()
+        "window" => Native.desktop()
         _ => {
             if name.starts_with("transfer_") { Native.transfers() }
             else if name.starts_with("update_") { Native.updates() }

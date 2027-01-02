@@ -78,7 +78,11 @@ with subprocess.Popen([app], stdout=subprocess.PIPE, text=True) as window:
             raise AssertionError("The page did not save the typed answer.")
         xdo("mousemove", "64", "105", "click", "1", "windowsize", wid, "990", "640")
         time.sleep(.5)
-        xdo("key", "ctrl+q")
+        geometry = dict(line.split("=", 1) for line in xdo("getwindowgeometry", "--shell", wid).splitlines())
+        xdo("mousemove", "--window", wid, "28", str(int(geometry["HEIGHT"]) - 26), "sleep", ".1", "click", "1")
+        # Settings used to hide the board header until search was focused.
+        time.sleep(.5)
+        xdo("mousemove", "--window", wid, str(int(geometry["WIDTH"]) - 26), "26", "sleep", ".1", "click", "1")
         assert window.wait(timeout=5) == 0
     finally:
         if window.poll() is None:

@@ -2,6 +2,22 @@
 #include "desktop.h"
 #include "transfers.h"
 
+static GdkEvent *move_press;
+
+void input_cancel_move(void) { g_clear_pointer(&move_press, gdk_event_free); }
+
+void input_begin_move(void) {
+    g_autoptr(GdkEvent) press = g_steal_pointer(&move_press);
+    if (!press) return;
+    GdkDevice *device = gdk_event_get_device(press);
+    GdkWindow *frame = gtk_widget_get_window(host_window);
+    GdkModifierType buttons = 0;
+    gdk_window_get_device_position(frame, device, NULL, NULL, &buttons);
+    if (buttons & GDK_BUTTON1_MASK)
+        gdk_window_begin_move_drag_for_device(frame, device, 1,
+            (gint)press->button.x_root, (gint)press->button.y_root, press->button.time);
+}
+
 static int modifiers(GdkModifierType state) {
     return ((state & GDK_MOD1_MASK) ? 1 : 0) |
            ((state & GDK_CONTROL_MASK) ? 2 : 0) |
@@ -14,6 +30,13 @@ static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
     double x, y;
     if (!host_context() || !gdk_event_get_coords(event, &x, &y) ||
         !gdk_event_get_state(event, &state)) return FALSE;
+    if (event->type == GDK_2BUTTON_PRESS && event->button.button == 1) {
+        Json *point = json_object_new_object();
+        json_object_object_add(point, "x", json_object_new_double(x / host_level));
+        json_object_object_add(point, "y", json_object_new_double(y / host_level));
+        host_emit("window-double-click", point);
+        return TRUE;
+    }
     int buttons = ((state & GDK_BUTTON1_MASK) ? 1 : 0) |
                   ((state & GDK_BUTTON2_MASK) ? 4 : 0) |
                   ((state & GDK_BUTTON3_MASK) ? 2 : 0);
@@ -45,6 +68,10 @@ static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
         const int flags[] = {1, 4, 2};
         int index = (int)event->button.button - 1;
         if (index < 0 || index >= 3) { json_object_put(args); return FALSE; }
+        if (index == 0) {
+            input_cancel_move();
+            if (event->type == GDK_BUTTON_PRESS) move_press = gdk_event_copy(event);
+        }
         if (event->type == GDK_BUTTON_PRESS) {
             type = "mousePressed";
             buttons |= flags[index];

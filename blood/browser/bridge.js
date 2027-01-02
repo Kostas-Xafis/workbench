@@ -93,6 +93,108 @@
         window.dispatchEvent(new Event(on ? "focus" : "blur"));
     };
 
+    // Paired desktops may load an older board. Add the controls to the shared
+    // header from the desktop package so they work without a server upgrade.
+    function installWindowControls() {
+        const header = document.querySelector("header.top");
+        const actions = header?.querySelector(".top-right");
+        function act(action) { return invoke("window", {action}).catch(() => {}); }
+        if (!actions) {
+            act("fallback");
+            return;
+        }
+        if (actions.querySelector(".wb-window-controls")) return;
+        const style = document.createElement("style");
+        style.textContent = `
+            header.top.wb-window-header {
+                height: 48px; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4);
+                grid-template-columns: minmax(0, 1fr) minmax(0, 400px) auto;
+                background: var(--bg); user-select: none;
+                /* Settings normally clips the board header until search is focused. */
+                position: relative !important; clip-path: none !important; box-shadow: none !important;
+            }
+            body:has(.wb-window-header) #nav { padding-top: 0; }
+            body:has(.wb-window-header) .nav-brand { height: 48px; padding-block: 0; flex: none; }
+            .wb-window-header #search, .wb-window-header #new { min-height: 32px; }
+            .wb-window-header #search { padding-block: 5px; user-select: text; }
+            .wb-window-header .here .plogo { width: 22px; height: 22px; }
+            .wb-window-header .here b { font-size: var(--fs-14); }
+            .wb-window-controls { display: flex; align-items: center; gap: var(--sp-1);
+                padding-left: var(--sp-2); margin-left: var(--sp-1); border-left: 1px solid var(--line); }
+            .wb-window-controls button { display: grid; place-items: center; width: 28px; height: 28px;
+                padding: 0; border: 0; border-radius: var(--r-sm); color: var(--muted); background: transparent; }
+            .wb-window-controls button:hover { color: var(--ink); background: var(--hover); }
+            .wb-window-controls button[data-action="close"]:hover { color: var(--st-failed); background: var(--st-failed-bg); }
+            .wb-window-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+            .wb-window-controls svg { width: 14px; height: 14px; }
+            .wb-window-controls .restore, .wb-window-controls [data-maximized] .maximize { display: none; }
+            .wb-window-controls [data-maximized] .restore { display: block; }
+            body.solo header.top.wb-window-header { display: grid; }
+            body.solo .wb-window-header :is(.here, .search-wrap, #upd-pill, #new) { display: none; }
+            body.solo .wb-window-header .top-right { grid-column: -2; }
+            @media (max-width: 760px) {
+                header.top.wb-window-header { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) auto;
+                    gap: var(--sp-2); padding-left: var(--sp-3); }
+                .wb-window-header #new { padding-inline: var(--sp-2); }
+                .wb-window-header #upd-pill { width: 28px; justify-content: center; gap: 0; padding-inline: 0; }
+                .wb-window-header #upd-pill, .wb-window-header #upd-pill .pct { font-size: 0; }
+            }
+            @media (max-width: 360px) {
+                header.top.wb-window-header { grid-template-columns: var(--sp-3) minmax(0, 1fr) auto; }
+                .wb-window-header .here { visibility: hidden; }
+                .wb-window-controls { gap: 0; padding-left: var(--sp-1); margin-left: 0; }
+            }
+        `;
+        document.head.append(style);
+        const controls = document.createElement("div");
+        controls.className = "wb-window-controls";
+        controls.setAttribute("role", "group");
+        controls.setAttribute("aria-label", "Window controls");
+        controls.innerHTML = `
+            <button type="button" data-action="minimize" title="Minimize window" aria-label="Minimize window">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" data-action="toggle" title="Maximize window" aria-label="Maximize window">
+                <svg class="maximize" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+                <svg class="restore" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5h6.5v6.5m-9-4h6.5v6.5H3.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" data-action="close" title="Close window" aria-label="Close window">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>`;
+        actions.append(controls);
+        header.classList.add("wb-window-header");
+        controls.addEventListener("click", e => {
+            const button = e.target.closest("button");
+            if (e.isTrusted && button) act(button.dataset.action);
+        });
+        const maximize = controls.querySelector('[data-action="toggle"]');
+        function showState(maximized) {
+            maximize.toggleAttribute("data-maximized", maximized === true);
+            maximize.title = maximized ? "Restore window" : "Maximize window";
+            maximize.setAttribute("aria-label", maximize.title);
+        }
+        listen("window-state", ({payload}) => showState(payload));
+        act("attach").then(showState);
+
+        const dragArea = node => header.contains(node) && !node.closest(".search-wrap, button, a");
+        let press;
+        window.addEventListener("pointerdown", e => {
+            press = e.isTrusted && e.button === 0 && dragArea(e.target) ? [e.clientX, e.clientY] : null;
+        });
+        window.addEventListener("pointerup", () => { press = null; });
+        window.addEventListener("blur", () => { press = null; });
+        window.addEventListener("pointermove", e => {
+            if (!press || !e.isTrusted || !(e.buttons & 1)) return;
+            if (Math.hypot(e.clientX - press[0], e.clientY - press[1]) < 4) return;
+            press = null;
+            act("move");
+        });
+        listen("window-double-click", ({payload: {x, y}}) => {
+            const target = document.elementFromPoint(x, y);
+            if (target && dragArea(target)) act("toggle");
+        });
+    }
+
     // Blood Browser 0.1.12 retains detached nodes for the document's
     // lifetime. Changing the selection used to rebuild every sidebar
     // link, icon and tab. Only optimize the board's known containers.
@@ -232,6 +334,7 @@
         if (visible || count === -1) showCount(document.getElementById("board-lost")?.hidden === false ? null : state.projects);
     }
     window.addEventListener("load", () => {
+        installWindowControls();
         reuseNavigation();
         mirrorCache();
         publish();

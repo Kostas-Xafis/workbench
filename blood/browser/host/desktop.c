@@ -14,6 +14,7 @@
 static GApplication *instance;
 static gboolean waiting, ready;
 static char *icon, *settings, *badges;
+static GtkWidget *titlebar;
 static int width, height;
 static const double levels[] = {.5, .67, .75, .8, .9, 1., 1.1, 1.25, 1.5, 1.75, 2.};
 static int level_index = 5;
@@ -144,12 +145,14 @@ static void restore(void) {
     json_object_put(prefs);
 }
 
-static gboolean resize(GtkWidget *window, GdkEventConfigure *event, gpointer data) {
-    if (!gtk_window_is_maximized(GTK_WINDOW(window)) && event->width >= 480 && event->height >= 400) {
-        width = event->width;
-        height = event->height;
+static void remember_size(GtkWidget *content, GtkAllocation *size, gpointer data) {
+    GdkWindow *frame = gtk_widget_get_window(host_window);
+    if (!frame || gdk_window_get_state(frame) & (GDK_WINDOW_STATE_MAXIMIZED |
+        GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_ICONIFIED)) return;
+    if (size->width >= 480 && size->height >= 400) {
+        width = size->width;
+        height = size->height;
     }
-    return FALSE;
 }
 
 static void save(void) {
@@ -443,8 +446,36 @@ static void notify(Json *args, Reply r) {
     host_reply(r, json_object_new_int64(id));
 }
 
+static gboolean window_state(GtkWidget *widget, GdkEventWindowState *event, gpointer data) {
+    if (event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED)
+        host_emit("window-state", json_object_new_boolean(event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED));
+    return FALSE;
+}
+
+static void window_action(const char *action, Reply r) {
+    GtkWindow *window = GTK_WINDOW(host_window);
+    if (!strcmp(action, "attach") || !strcmp(action, "fallback")) {
+        gtk_widget_set_visible(titlebar, !strcmp(action, "fallback"));
+        host_reply(r, json_object_new_boolean(gtk_window_is_maximized(window)));
+        return;
+    }
+    if (!strcmp(action, "minimize")) gtk_window_iconify(window);
+    else if (!strcmp(action, "close")) gtk_window_close(window);
+    else if (!strcmp(action, "move")) input_begin_move();
+    else if (!strcmp(action, "toggle")) {
+        if (gtk_window_is_maximized(window)) gtk_window_unmaximize(window);
+        else gtk_window_maximize(window);
+    } else {
+        host_reject(r, "Unsupported window action");
+        return;
+    }
+    host_reply(r, NULL);
+}
+
 void desk_command(const char *name, Json *args, Reply r) {
-    if (!strcmp(name, "notify")) {
+    if (!strcmp(name, "window")) {
+        window_action(jstr(args, "action"), r);
+    } else if (!strcmp(name, "notify")) {
         notify(args, r);
     } else if (!strcmp(name, "autostart")) {
         Json *on = jget(args, "on");
@@ -479,12 +510,22 @@ void desk_command(const char *name, Json *args, Reply r) {
 }
 
 void desk_init(gboolean hidden) {
+    // GTK keeps the client-side resize borders when the board supplies its
+    // own controls. Keep the GTK bar available on retry pages.
+    titlebar = gtk_header_bar_new();
+    gtk_header_bar_set_title(GTK_HEADER_BAR(titlebar), gtk_window_get_title(GTK_WINDOW(host_window)));
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(titlebar), TRUE);
+    gtk_window_set_titlebar(GTK_WINDOW(host_window), titlebar);
+    gtk_widget_show_all(titlebar);
+    gtk_widget_hide(titlebar);
+    gtk_widget_set_no_show_all(titlebar, TRUE);
+    g_signal_connect(host_window, "window-state-event", G_CALLBACK(window_state), NULL);
     icon = g_build_filename(host_dir, "icon.png", NULL);
     gtk_window_set_icon_from_file(GTK_WINDOW(host_window), icon, NULL);
     g_signal_connect(host_window, "delete-event", G_CALLBACK(close_window), NULL);
     if (host_profile) {
         restore();
-        g_signal_connect(host_window, "configure-event", G_CALLBACK(resize), NULL);
+        g_signal_connect(gtk_bin_get_child(GTK_BIN(host_window)), "size-allocate", G_CALLBACK(remember_size), NULL);
         make_tray();
         if (!strcmp(jstr(host_info, "server"), "owned"))
             desk_lan(json_object_get_boolean(jget(host_info, "lan")));
