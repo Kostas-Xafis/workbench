@@ -8,6 +8,7 @@ trap 'rm -r -- "$tmp"' EXIT
 tar -xzf workbench-blood_*.tar.gz -C "$tmp"
 dpkg-deb -x Workbench_*.deb "$tmp/deb"
 test "$(dpkg-deb -f Workbench_*.deb Package)" = workbench
+test "$(dpkg-deb -f Workbench_*.deb Installed-Size)" -gt 0
 test -x "$tmp/deb/usr/bin/workbench-app"
 test ! -e "$tmp/deb/usr/lib/workbench/publisher.pem"
 portable="$tmp/workbench-blood-linux-x64"

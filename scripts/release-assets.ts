@@ -34,9 +34,13 @@ try {
 	// The package manager owns system files. Only portable installs self-update.
 	await $`mkdir -p ${deb}/usr/lib ${deb}/usr/bin ${deb}/usr/share/applications ${deb}/DEBIAN`;
 	await $`cp -R ${tree} ${deb}/usr/lib/workbench`;
+	// Ubuntu's graphical package installer needs this value in KiB.
+	const installedKiB = Number.parseInt(await $`du -sk ${deb}/usr`.text(), 10);
+	if (!(installedKiB > 0)) throw Error("Missing Debian installation size");
 	await writeFile(join(deb, "DEBIAN/control"), `Package: workbench
 Version: ${version.replace("-", "~")}
 Architecture: amd64
+Installed-Size: ${installedKiB}
 Maintainer: Workbench <noreply@github.com>
 Depends: libc6 (>= 2.39), libgtk-3-0t64, libsoup-3.0-0, libjson-c5, libssl3t64, libsqlite3-0 (>= 3.38), bubblewrap, socat, xdg-utils
 Recommends: libayatana-appindicator3-1, libwebp7, libqrencode4, zenity, git
