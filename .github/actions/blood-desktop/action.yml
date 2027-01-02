@@ -10,7 +10,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends build-essential clang-18 pkg-config \
+        sudo apt-get install -y --no-install-recommends apparmor build-essential clang-18 pkg-config \
           libgtk-3-dev libsoup-3.0-dev libjson-c-dev libssl-dev libsqlite3-dev \
           bubblewrap socat libwebp7 libqrencode4 libayatana-appindicator3-1 \
           xvfb xauth xdotool dbus-daemon python3-gi gir1.2-gtk-3.0 fonts-dejavu-core
@@ -27,8 +27,4 @@ runs:
         echo "$dir" >> "$GITHUB_PATH"
     - name: Build and exercise the desktop
       shell: bash
-      run: |
-        bun install --frozen-lockfile
-        (cd blood/usage && blood test --release && blood check && blood lint)
-        bun run build:browser
-        bun run test:browser
+      run: bash "$GITHUB_ACTION_PATH/check.sh"
