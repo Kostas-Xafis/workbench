@@ -11,6 +11,39 @@ ENGINE = HERE / "blood-browser"
 
 
 class BridgeTests(unittest.TestCase):
+    def test_select_picker_changes_the_original_control(self):
+        html = """<body><select aria-label="App">
+            <option>All apps</option>
+            <optgroup label="Installed">
+                <option disabled>Unavailable</option><option value="codex">Codex</option>
+            </optgroup>
+        </select></body>"""
+        script = """
+        (() => {
+            SCRIPT
+            window.dispatchEvent(new Event("load"));
+            const select = document.querySelector("select");
+            const events = [];
+            for (const name of ["input", "change"])
+                document.body.addEventListener(name, e => events.push([name, e.target === select, select.value]));
+            select.click();
+            const popup = document.querySelector(".wb-select-picker:popover-open");
+            const buttons = [...popup.querySelectorAll("button")];
+            const initial = [popup.getAttribute("aria-label"), buttons[1].disabled, document.activeElement === buttons[0]];
+            buttons[2].click();
+            select.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowUp", bubbles:true}));
+            const skippedDisabled = document.activeElement.textContent;
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+            return [initial, events, skippedDisabled, select.value,
+                document.activeElement === select, !document.querySelector(".wb-select-picker")];
+        })()
+        """.replace("SCRIPT", (HERE / "bridge.js").read_text())
+        output = subprocess.check_output([ENGINE, "eval", "http://127.0.0.1:24812/", "--html", html,
+                                          "--script", script], timeout=10)
+        self.assertEqual(json.loads(output), [["App", True, True],
+            [["input", True, "codex"], ["change", True, "codex"]], "All apps", "codex", True, True])
+
     def test_navigation_reuses_controls_but_refreshes_changed_content(self):
         script = """
         (() => {
