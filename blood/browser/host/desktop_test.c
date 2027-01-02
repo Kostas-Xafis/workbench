@@ -27,6 +27,7 @@ const char *host_exe, *host_dir, *host_profile;
 Json *host_info;
 double host_level;
 static Json *answer, *event, *input;
+static double scrolled;
 static const char *name;
 static int emitted, gestures;
 static gboolean rejected, lan_enabled;
@@ -47,6 +48,8 @@ void host_insert(const char *text) { g_assert_not_reached(); }
 void transfer_paste(void) { g_assert_not_reached(); }
 void transfer_gesture(void) { gestures++; }
 void host_send(const char *method, Json *value) {
+    if (!strcmp(jstr(value, "type"), "mouseWheel"))
+        scrolled += json_object_get_double(jget(value, "deltaY"));
     json_object_put(input);
     input = value;
 }
@@ -176,6 +179,44 @@ static void wait_for(gboolean (*done)(void)) {
 
 static gboolean visible(void) { return gtk_widget_get_visible(host_window); }
 
+static gboolean wheel_finished(void) { return !wheel.tick; }
+
+static void scrolling(GtkWidget *area) {
+    gtk_widget_show_all(host_window);
+    // Drain focus changes from the preceding tray hide/show test.
+    gdk_display_sync(gtk_widget_get_display(area));
+    while (g_main_context_iteration(NULL, FALSE)) {}
+    GtkSettings *settings = gtk_widget_get_settings(area);
+    g_object_set(settings, "gtk-enable-animations", TRUE, NULL);
+    g_autoptr(GdkEvent) ev = gdk_event_new(GDK_SCROLL);
+    ev->scroll.direction = GDK_SCROLL_DOWN;
+    ev->scroll.x = 100;
+    ev->scroll.y = 200;
+    g_assert_true(mouse(area, ev, NULL));
+    g_assert_cmpfloat(scrolled, >, 0);
+    g_assert_cmpfloat(scrolled, <, 80);
+    g_assert_true(mouse(area, ev, NULL));
+    wait_for(wheel_finished);
+    g_assert_cmpfloat_with_epsilon(scrolled, 160, .001);
+    g_assert_cmpfloat(json_object_get_double(jget(input, "y")), ==, 100.);
+
+    ev->scroll.direction = GDK_SCROLL_SMOOTH;
+    ev->scroll.delta_y = -.125;
+    g_assert_true(mouse(area, ev, NULL));
+    g_assert_true(wheel_finished());
+    g_assert_cmpfloat(json_object_get_double(jget(input, "deltaY")), ==, -10.);
+    ev->scroll.direction = GDK_SCROLL_UP;
+    ev->scroll.state = GDK_CONTROL_MASK;
+    g_assert_true(mouse(area, ev, NULL));
+    g_assert_true(wheel_finished());
+    g_assert_cmpfloat(json_object_get_double(jget(input, "deltaY")), ==, -80.);
+    ev->scroll.state = 0;
+    g_object_set(settings, "gtk-enable-animations", FALSE, NULL);
+    g_assert_true(mouse(area, ev, NULL));
+    g_assert_true(wheel_finished());
+    g_assert_cmpfloat(json_object_get_double(jget(input, "deltaY")), ==, -80.);
+}
+
 int main(int argc, char **argv) {
     g_assert_cmpstr(g_getenv("WB_BROWSER_TEST_DISPLAY"), ==, "1");
     g_assert_cmpstr(g_get_user_runtime_dir(), ==, g_get_home_dir());
@@ -233,6 +274,7 @@ int main(int argc, char **argv) {
         g_assert_false(visible());
     }
     geometry_and_input(area);
+    scrolling(area);
     notifications();
     launchers();
     desk_close();

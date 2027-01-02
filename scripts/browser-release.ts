@@ -8,6 +8,10 @@ import { browserFiles, modules } from "./browser-files";
 const out = process.env.WB_BROWSER_DIST || join(import.meta.dir, "../dist/workbench-blood-linux-x64");
 for (const name of ["demo", "publisher.pem", "browser.json"]) await rm(join(out, name), { force: true });
 for (const name of modules) await copyFile(join(import.meta.dir, "../blood/browser", name), join(out, name));
+if (process.env.WB_FRAME_ENGINE) {
+	const bridge = join(out, "bridge.js");
+	await writeFile(bridge, (await readFile(bridge, "utf8")).replace("/*SCROLL_MARKS*/false", "true"));
+}
 await copyFile(join(import.meta.dir, "../ui/icons/128x128.png"), join(out, "icon.png"));
 await chmod(join(out, "workbench-browser"), 0o755);
 

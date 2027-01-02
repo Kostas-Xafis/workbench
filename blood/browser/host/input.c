@@ -25,11 +25,71 @@ static int modifiers(GdkModifierType state) {
            ((state & GDK_SHIFT_MASK) ? 8 : 0);
 }
 
+// A wheel notch is an instantaneous jump in Blood Browser. Send the first
+// part immediately, then spend the remaining distance on GTK frame ticks.
+// The curve is time based so a missed tick doesn't leave input queued up.
+static struct {
+    guint tick;
+    gint64 context, start, last;
+    double x, y, distance, sent;
+} wheel;
+
+static void stop_wheel(GtkWidget *area) {
+    if (wheel.tick) gtk_widget_remove_tick_callback(area, wheel.tick);
+    wheel.tick = 0;
+}
+
+static void wheel_focus(GtkWindow *window, GParamSpec *spec, GtkWidget *area) {
+    if (!gtk_window_is_active(window)) stop_wheel(area);
+}
+
+static gboolean wheel_tick(GtkWidget *area, GdkFrameClock *clock, gpointer unused) {
+    double t = (gdk_frame_clock_get_frame_time(clock) - wheel.start) / 110000.;
+    if (wheel.context == host_context() && gtk_widget_get_mapped(area)) {
+        if (t <= 0) return G_SOURCE_CONTINUE;
+        wheel.last = gdk_frame_clock_get_frame_time(clock);
+        double left = MAX(0., 1. - t);
+        double next = wheel.distance * (1. - left * left);
+        Json *args = json_object_new_object();
+        json_object_object_add(args, "type", json_object_new_string("mouseWheel"));
+        json_object_object_add(args, "x", json_object_new_double(wheel.x));
+        json_object_object_add(args, "y", json_object_new_double(wheel.y));
+        json_object_object_add(args, "deltaX", json_object_new_double(0));
+        json_object_object_add(args, "deltaY", json_object_new_double(next - wheel.sent));
+        host_send("Input.dispatchMouseEvent", args);
+        wheel.sent = next;
+        if (t < 1.) return G_SOURCE_CONTINUE;
+    }
+    wheel.tick = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static double wheel_step(GtkWidget *area, double x, double y, double distance) {
+    double pending = wheel.distance - wheel.sent;
+    if (wheel.tick && wheel.context == host_context() && pending * distance > 0 &&
+        wheel.x == x && wheel.y == y) {
+        // Keep the frame cadence even if several notches arrive in one tick.
+        wheel.start = wheel.last;
+        wheel.sent = 0;
+        wheel.distance = pending + distance;
+        return 0;
+    }
+    wheel.context = host_context();
+    wheel.x = x;
+    wheel.y = y;
+    wheel.last = wheel.start = g_get_monotonic_time();
+    wheel.sent = 0;
+    wheel.distance = distance * .8;
+    if (!wheel.tick) wheel.tick = gtk_widget_add_tick_callback(area, wheel_tick, NULL, NULL);
+    return distance * .2;
+}
+
 static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
     GdkModifierType state;
     double x, y;
     if (!host_context() || !gdk_event_get_coords(event, &x, &y) ||
         !gdk_event_get_state(event, &state)) return FALSE;
+    if (event->type == GDK_BUTTON_PRESS) stop_wheel(area);
     if (event->type == GDK_2BUTTON_PRESS && event->button.button == 1) {
         Json *point = json_object_new_object();
         json_object_object_add(point, "x", json_object_new_double(x / host_level));
@@ -45,7 +105,8 @@ static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
     switch (event->type) {
     case GDK_SCROLL: {
         double dx = 0, dy = 0;
-        if (!gdk_event_get_scroll_deltas(event, &dx, &dy)) {
+        gboolean smooth = gdk_event_get_scroll_deltas(event, &dx, &dy);
+        if (!smooth) {
             switch (event->scroll.direction) {
             case GDK_SCROLL_UP: dy = -1; break;
             case GDK_SCROLL_DOWN: dy = 1; break;
@@ -54,9 +115,22 @@ static gboolean mouse(GtkWidget *area, GdkEvent *event, gpointer data) {
             default: json_object_put(args); return FALSE;
             }
         }
+        // Wayland also reports physical wheels as smooth axis events.
+        // Leave touchpad momentum, fine steps and Ctrl+wheel zoom alone.
+        GdkDevice *source = gdk_event_get_source_device(event);
+        gboolean notch = !smooth || (source && gdk_device_get_source(source) == GDK_SOURCE_MOUSE &&
+                                      (dy >= 1 || dy <= -1));
+        gboolean animate = FALSE;
+        if (notch && !buttons && !modifiers(state) && dx == 0 && dy != 0)
+            g_object_get(gtk_widget_get_settings(area), "gtk-enable-animations", &animate, NULL);
+        dy *= 80;
+        if (animate) {
+            dy = wheel_step(area, x / host_level, y / host_level, dy);
+            if (!dy) { json_object_put(args); return TRUE; }
+        } else stop_wheel(area);
         type = "mouseWheel";
         json_object_object_add(args, "deltaX", json_object_new_double(dx * 80));
-        json_object_object_add(args, "deltaY", json_object_new_double(dy * 80));
+        json_object_object_add(args, "deltaY", json_object_new_double(dy));
         break;
     }
     case GDK_MOTION_NOTIFY:
@@ -185,6 +259,8 @@ void input_init(GtkWidget *area) {
     g_signal_connect(area, "button-release-event", G_CALLBACK(mouse), NULL);
     g_signal_connect(area, "motion-notify-event", G_CALLBACK(mouse), NULL);
     g_signal_connect(area, "scroll-event", G_CALLBACK(mouse), NULL);
+    g_signal_connect(area, "unmap", G_CALLBACK(stop_wheel), NULL);
+    g_signal_connect(host_window, "notify::is-active", G_CALLBACK(wheel_focus), area);
     GtkIMContext *im = gtk_im_context_simple_new();
     g_object_set_data_full(G_OBJECT(host_window), "workbench-im", im, g_object_unref);
     g_signal_connect(im, "commit", G_CALLBACK(commit), NULL);

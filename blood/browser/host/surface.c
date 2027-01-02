@@ -38,7 +38,7 @@ void surface_offer(Json *options) {
     if (channel < 0) return;
     generation = generation >= G_MAXINT32 ? 1 : generation + 1;
     previous = 0;
-    // Unmodified 0.1.12 ignores the extension and sends ordinary PNG frames.
+    // Unmodified 0.1.14 ignores the extension and sends ordinary PNG frames.
     json_object_object_add(options, "wbSurfaceV1", json_object_new_int(generation));
     json_object_object_add(options, "maxFramesInFlight", json_object_new_int(1));
 }

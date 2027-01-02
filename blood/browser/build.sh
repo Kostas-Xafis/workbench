@@ -21,15 +21,15 @@ pkg-config --exists gtk+-3.0 json-c libsoup-3.0 openssl "sqlite3 >= 3.38" || {
     blood build --release -o "$out/workbench-browser.new"
     mv "$out/workbench-browser.new" "$out/workbench-browser"
 )
-version=0.1.12
+version=0.1.14
 package=blood-browser-linux-x64
-digest=d524402e482037fadcc42c19e8c83285f8bb3b5443ee7105deafb7d771e08c08
+digest=54abd7f0cb42145f693a6f00c7dc41aefec8b1a920459214084040d1412be7ef
 verify() { echo "$digest  $1" | sha256sum --check --status; }
 if [ ! -f "$out/blood-browser" ] || ! verify "$out/blood-browser" 2>/dev/null; then
     stage=$(mktemp -d "$out/.download.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
     curl -fsS "https://registry.npmjs.org/@context-dot-dev/$package/-/$package-$version.tgz" -o "$stage/browser.tgz"
-    echo "f3707bf3d8837464ee5c3a6264f226ac9fb4a3e69de7fb14503b834288a15f3155336edddb318531d1f650f97c2c6c7cb7ee1e60958074cebd1309a076ee1b5d  $stage/browser.tgz" | sha512sum -c -
+    echo "ad2d283136fee1175565466be1485aa6f16b75cdf57dfa808d8cfe8f565e6ce7b60e00ba0143b7685f30ddeef0da441d18039888c793babd91b5c2385b507961  $stage/browser.tgz" | sha512sum -c -
     tar -xzf "$stage/browser.tgz" -C "$stage" package/bin/blood-browser package/LICENSE package/NOTICES.txt
     verify "$stage/package/bin/blood-browser"
     mv "$stage/package/LICENSE" "$stage/package/NOTICES.txt" "$stage/package/bin/blood-browser" "$out/"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild only the optional Linux renderer. The official v0.1.12 installer
+# Rebuild only the optional Linux renderer. The official v0.1.14 installer
 # bootstraps its own verified compiler in a disposable HOME.
 set -eu
 [ "$#" = 1 ] || { echo "Usage: $0 /path/to/new/blood-browser" >&2; exit 2; }
@@ -13,9 +13,9 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 export HOME="$scratch/home" TMPDIR="$scratch/tmp" XDG_CACHE_HOME="$scratch/home/.cache"
 mkdir -p "$HOME" "$TMPDIR"
-git clone --quiet --depth=1 --branch=v0.1.12 https://github.com/context-dot-dev/blood-browser.git upstream
+git clone --quiet --depth=1 --branch=v0.1.14 https://github.com/context-dot-dev/blood-browser.git upstream
 cd upstream
-[ "$(git rev-parse HEAD)" = a14972a33970b607dfe22ae0657918fe6bc9c643 ] || exit 1
+[ "$(git rev-parse HEAD)" = f0302b6f00984a7d9acc06bffe0abf56ca9d5ffa ] || exit 1
 git apply "$here/renderer.patch"
 export WB_FRAME_CC="${BLOOD_CC:-clang}" WB_FRAME_OBJECT="$scratch/send.o"
 "$WB_FRAME_CC" -O2 -Wall -fPIC -c "$here/send.c" -o "$WB_FRAME_OBJECT"

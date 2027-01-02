@@ -223,6 +223,16 @@
     window.addEventListener("load", observeBackground);
     document.addEventListener("load", repaint, true);
     document.addEventListener("scroll", repaint, true);
+    // Stock Blood Browser only checks the viewport scroll position between
+    // its 250 ms fallback captures. Mark inner scrolling as a document change
+    // without invalidating layout. Our renderer tracks these moves natively.
+    if (!(/*SCROLL_MARKS*/false)) {
+        const mark = document.createComment("");
+        document.addEventListener("DOMContentLoaded", () => document.head.append(mark));
+        document.addEventListener("scroll", e => {
+            if (e.target !== document) mark.data = mark.data ? "" : "1";
+        }, true);
+    }
     function setIdle(on) {
         if (on === idle) return;
         idle = on;

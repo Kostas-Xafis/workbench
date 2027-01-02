@@ -1,8 +1,8 @@
 diff --git a/install.sh b/install.sh
-index 372752a..64ed33a 100755
+index d4cfbdf..8fe34ab 100755
 --- a/install.sh
 +++ b/install.sh
-@@ -202,6 +202,8 @@ if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
+@@ -234,6 +234,8 @@ if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
          if command -v sha256sum >/dev/null; then sha256sum -c digest; else shasum -a 256 -c digest; fi
      )
      bounded 600 sh "$work/install" --version "$version"
@@ -12,7 +12,7 @@ index 372752a..64ed33a 100755
  blood --version | grep -F "blood $version "
  bounded 300 blood pkg fetch
 diff --git a/pkg/app/cdp_cycle.blood b/pkg/app/cdp_cycle.blood
-index 7ff30d7..8164c80 100644
+index 7d7cf6f..6977b2a 100644
 --- a/pkg/app/cdp_cycle.blood
 +++ b/pkg/app/cdp_cycle.blood
 @@ -4,6 +4,7 @@
@@ -24,10 +24,10 @@ index 7ff30d7..8164c80 100644
      fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>) { line_read(mut line, rest, mut wire) }
      fn wait(mut line: Line, rest: std.sync.Channel<Vec<u8>>, io: net.Handle, until: u64, mut wire: Vec<Vec<u8>>) {
 diff --git a/pkg/app/cdp_page.blood b/pkg/app/cdp_page.blood
-index 8ab41cb..afed3ac 100644
+index 99cba2a..e8b77a9 100644
 --- a/pkg/app/cdp_page.blood
 +++ b/pkg/app/cdp_page.blood
-@@ -296,6 +296,7 @@ priv fn wire_writer(out: std.sync.Channel<Vec<u8>>) needs { Sys } {
+@@ -299,6 +299,7 @@ priv fn wire_writer(out: std.sync.Channel<Vec<u8>>) needs { Sys } {
  /// The controller may send complete replies on the existing private wire.
  /// No general syscall or file descriptor authority enters the page loop.
  priv service Replies {
@@ -36,7 +36,7 @@ index 8ab41cb..afed3ac 100644
      /// Take the commands that have come.
      fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>);
 diff --git a/pkg/app/cdp_screencast.blood b/pkg/app/cdp_screencast.blood
-index 2a1e5a5..ce098ce 100644
+index 2a1e5a5..5f9c9a3 100644
 --- a/pkg/app/cdp_screencast.blood
 +++ b/pkg/app/cdp_screencast.blood
 @@ -3,6 +3,7 @@ namespace app
@@ -55,7 +55,16 @@ index 2a1e5a5..ce098ce 100644
                  session, jpeg: format == "jpeg", quality: std.f64.clamp(j_num(v, "quality", 80.0), 1.0, 100.0).to_u32()
                  width: j_num(v, "maxWidth", 0.0), height: j_num(v, "maxHeight", 0.0)
                  every: std.f64.max(1.0, j_num(v, "everyNthFrame", 1.0)).to_u64(), most: std.f64.clamp(j_num(v, "maxFramesInFlight", 2.0), 1.0, 60.0).to_u64()
-@@ -66,21 +68,32 @@ priv fn page_marks(mut p: web.Page) -> u64 {
+@@ -49,6 +51,8 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
+ priv fn page_marks(mut p: web.Page) -> u64 {
+     let back = p.host.at
+     let h = std.bytes.Bytes.new()
++    // Nested scroll regions move without changing the viewport or DOM.
++    h.push_u64_le(p.host.cssom.moves)
+     for d in 0u32..p.host.documents() {
+         p.host.enter(d)
+         if p.host.view.retired { continue }
+@@ -66,21 +70,32 @@ priv fn page_marks(mut p: web.Page) -> u64 {
  }
 
  /// Take the pictures that are due. Returns when to look again, `std.u64.MAX` when nobody watches.
@@ -92,7 +101,7 @@ index 2a1e5a5..ce098ce 100644
      // A turn may have changed the DOM without reading geometry. The
      // renderer consumes an existing layout; don't paint the last one and
      // then mark the new version as seen.
-@@ -103,6 +116,15 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
+@@ -103,6 +118,15 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
      c.casts[i].hash = hash
      c.casts[i].seen += 1
      if (c.casts[i].seen - 1) % c.casts[i].every != 0 { return }
@@ -109,20 +118,20 @@ index 2a1e5a5..ce098ce 100644
      let bytes = try { if c.casts[i].jpeg { image.jpeg_encode(img, c.casts[i].quality)? } else { image.png_encode(img)? } } catch { _ => return }
      c.casts[i].sent += 1
 diff --git a/pkg/app/package.blood b/pkg/app/package.blood
-index 1706e17..6aecc62 100644
+index a02bac9..19d5e4c 100644
 --- a/pkg/app/package.blood
 +++ b/pkg/app/package.blood
 @@ -4,7 +4,7 @@ Package {
      version: "0.1.1"
      entry: "app.main"
      // The service starts and limits its page processes with system calls `std.sys` doesn't wrap.
--    ffi: Ffi { symbols: ["blood_windows_chain", "clock_getcpuclockid", "clock_gettime", "memfd_create", "pipe2", "splice", "sendfile", "getpagesize", "proc_pidinfo", "prctl", "setrlimit", "read", "write", "recv", "send", "shutdown", "close", "posix_spawn*", "waitpid", "kill", "getppid", "getpid", "fork", "dup2", "socket", "bind", "listen", "connect", "accept4", "getsockopt"] }
-+    ffi: Ffi { symbols: ["wb_surface_send", "blood_windows_chain", "clock_getcpuclockid", "clock_gettime", "memfd_create", "pipe2", "splice", "sendfile", "getpagesize", "proc_pidinfo", "prctl", "setrlimit", "read", "write", "recv", "send", "shutdown", "close", "posix_spawn*", "waitpid", "kill", "getppid", "getpid", "fork", "dup2", "socket", "bind", "listen", "connect", "accept4", "getsockopt"] }
+-    ffi: Ffi { symbols: ["blood_windows_chain", "blood_windows_update", "clock_getcpuclockid", "clock_gettime", "memfd_create", "pipe2", "splice", "sendfile", "getpagesize", "proc_pidinfo", "prctl", "setrlimit", "read", "write", "recv", "send", "shutdown", "close", "posix_spawn*", "waitpid", "kill", "getppid", "getpid", "fork", "dup2", "socket", "bind", "listen", "connect", "accept4", "getsockopt"] }
++    ffi: Ffi { symbols: ["wb_surface_send", "blood_windows_chain", "blood_windows_update", "clock_getcpuclockid", "clock_gettime", "memfd_create", "pipe2", "splice", "sendfile", "getpagesize", "proc_pidinfo", "prctl", "setrlimit", "read", "write", "recv", "send", "shutdown", "close", "posix_spawn*", "waitpid", "kill", "getppid", "getpid", "fork", "dup2", "socket", "bind", "listen", "connect", "accept4", "getsockopt"] }
      deps: [
+         Dep { name: "jsjit", allow_ffi: true }
          Dep { name: "webgl" }, Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "engine" }, Dep { name: "net" }
-         Dep { name: "netio", caps: [.Clock, .Fs, .Net, .Process, .Env, .Random, .Scheduler] }
 diff --git a/pkg/app/worker.blood b/pkg/app/worker.blood
-index e0a2e92..ea92c6c 100644
+index 1c60b0f..9cca97c 100644
 --- a/pkg/app/worker.blood
 +++ b/pkg/app/worker.blood
 @@ -9,6 +9,7 @@ pub const WORKER_ARG: str = "__worker"
@@ -131,5 +140,5 @@ index e0a2e92..ea92c6c 100644
  pub shareable extern service Sys {
 +    fn surface(generation: u32, serial: u64, bytes: [u8]) -> i32 = "wb_surface_send";
      @target(os: "windows")
-     fn resolve_root(der: [u8]) -> i32 = "blood_windows_chain";
-     @target(os: "linux")
+     fn check_updates() -> i32 = "blood_windows_update";
+     @target(os: "windows")

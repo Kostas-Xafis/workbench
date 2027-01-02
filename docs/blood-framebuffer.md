@@ -16,7 +16,13 @@ WB_FRAME_ENGINE="$lab/blood-browser" \
 WB_BROWSER_FRAMEBUFFER=1 "$lab/desktop/workbench-browser"
 ```
 
-This launches a disposable board. For a build from a different source, obtain the expected digest independently. Keep the engine override in the packaging step so the signed manifest covers the actual binary. The pinned [release tag](https://github.com/context-dot-dev/blood-browser/tree/a14972a33970b607dfe22ae0657918fe6bc9c643) is v0.1.12. Local builds print 0.1.1 because the [release workflow](https://github.com/context-dot-dev/blood-browser/blob/a14972a33970b607dfe22ae0657918fe6bc9c643/.github/workflows/programs.yml#L44-L52) stamps version numbers separately.
+This launches a disposable board. For a build from a different source, obtain the expected digest independently. Keep the engine override in the packaging step so the signed manifest covers the actual binary. The pinned [release tag](https://github.com/context-dot-dev/blood-browser/tree/f0302b6f00984a7d9acc06bffe0abf56ca9d5ffa) is v0.1.14. Local builds print 0.1.1 because the [release workflow](https://github.com/context-dot-dev/blood-browser/blob/f0302b6f00984a7d9acc06bffe0abf56ca9d5ffa/.github/workflows/programs.yml) stamps version numbers separately.
+
+## Scrolling
+
+The board scrolls panels inside a fixed viewport. The upstream [capture loop](https://github.com/context-dot-dev/blood-browser/blob/f0302b6f00984a7d9acc06bffe0abf56ca9d5ffa/pkg/app/cdp_screencast.blood) checks viewport coordinates and document changes. When only a panel moves it can wait for the 250 ms fallback. The renderer patch includes the engine's existing CSSOM movement counter in the capture check. The pixel test also sends wheel input to an inner panel and checks the latency of the resulting frames.
+
+Use the matching patch when supplying `WB_FRAME_ENGINE`. Standard packages use a small workaround in the desktop bridge that toggles a comment on inner scroll events to signal a document change. Custom builds omit this workaround. In both packages GTK spreads vertical mouse wheel notches across frame ticks when desktop animations are enabled. Fine touchpad input and modified wheel events keep their original deltas.
 
 ## Delivery and failure handling
 
@@ -43,7 +49,7 @@ On this Linux x86-64 machine each comparison used the same patched engine for bo
 
 Compare PNG and RGBA **within** each gateway. The gateway builds were measured at separate times, with potentially different background load. The Blood gateway run showed 40% lower median input latency and 38% lower CPU per key with sealed frames.
 
-These short synthetic runs do not measure a large live board or long-term memory growth. The extension leaves browser paint work and the screencast scheduler in place. The [capture loop](https://github.com/context-dot-dev/blood-browser/blob/a14972a33970b607dfe22ae0657918fe6bc9c643/pkg/app/cdp_screencast.blood#L24-L27) spaces captures by at least 33 ms and rechecks canvas content after 250 ms.
+These short synthetic runs do not measure a large live board or long-term memory growth. The extension still paints the full viewport. It checks for a changed scene after 12 ms when direct frames are requested. The [capture loop](https://github.com/context-dot-dev/blood-browser/blob/a14972a33970b607dfe22ae0657918fe6bc9c643/pkg/app/cdp_screencast.blood#L24-L27) spaces captures by at least 33 ms and rechecks canvas content after 250 ms.
 
 ## Upstream interface
 

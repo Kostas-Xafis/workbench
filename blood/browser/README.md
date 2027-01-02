@@ -14,7 +14,7 @@ bun run desktop:browser        # disposable two-item demo
 bun run desktop:browser:live   # real paired or local board
 ```
 
-The build verifies the pinned Blood Browser 0.1.12 npm archive and executable, then packages the host, gateway, helper, usage scanner and standalone server. For a standalone copy, take the entire `dist/workbench-blood-linux-x64` directory. Run `./workbench-browser` for the demo or `./workbench-browser --live` inside it. The package needs no separate Node, Bun, Blood compiler or Python runtime. Set `WB_BROWSER_DIST` to an absolute output directory to build and test another copy. The `desktop:browser` scripts always open the default build.
+The build verifies the pinned Blood Browser 0.1.14 npm archive and executable, then packages the host, gateway, helper, usage scanner and standalone server. For a standalone copy, take the entire `dist/workbench-blood-linux-x64` directory. Run `./workbench-browser` for the demo or `./workbench-browser --live` inside it. The package needs no separate Node, Bun, Blood compiler or Python runtime. Set `WB_BROWSER_DIST` to an absolute output directory to build and test another copy. The `desktop:browser` scripts always open the default build.
 
 **Edits in live mode go directly to your board.** When this computer is paired, the app reads the existing connection beside the database and connects to the cloud board. It leaves the installed desktop and pairing in place. If pairing changes, the window restarts after confirming the change. A broken connection file stops startup. With no pairing file the app uses a local board, starting a server and creating the database if necessary.
 

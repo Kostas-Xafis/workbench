@@ -14,7 +14,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[2] / "dist/workbench-blood-linux-x64/blood-browser"
-PIN = "d524402e482037fadcc42c19e8c83285f8bb3b5443ee7105deafb7d771e08c08"
+PIN = "54abd7f0cb42145f693a6f00c7dc41aefec8b1a920459214084040d1412be7ef"
 PAGE = """
 document.body.style = 'font:16px sans-serif;margin:20px;background:#fafbfc';
 document.body.innerHTML = '<h2>Example board</h2>' + Array.from({length:18}, (_, i) =>
@@ -102,7 +102,7 @@ def main():
     parser.add_argument("--engine", type=Path, default=ENGINE)
     engine = parser.parse_args().engine.resolve()
     if hashlib.sha256(engine.read_bytes()).hexdigest() != PIN:
-        raise SystemExit("Expected the pinned 0.1.12 Linux x64 build")
+        raise SystemExit("Expected the pinned 0.1.14 Linux x64 build")
     command = [
         "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
         "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",

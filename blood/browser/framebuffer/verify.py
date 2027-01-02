@@ -8,10 +8,12 @@ import mmap
 import os
 from pathlib import Path
 import socket
+import statistics
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 from PIL import Image
 
@@ -59,6 +61,33 @@ def surface(sock, data, epoch):
         os.close(fd)
 
 
+def check_panel_scroll(pipe, sock):
+    # Move only an inner box. Viewport scrolling and DOM edits would also
+    # trigger the old capture code and hide the quarter-second stall.
+    pipe.call("Runtime.evaluate", expression="""
+        document.body.innerHTML = '<section style="height:300px;overflow:auto">' +
+            document.body.innerHTML.repeat(3) + '</section>'
+    """)
+    pipe.call("Page.startScreencast", format="png", wbSurfaceV1=5, maxFramesInFlight=1)
+    samples = []
+    for i in range(6):
+        if i:
+            time.sleep(.025)
+            start = time.monotonic()
+            pipe.call("Input.dispatchMouseEvent", type="mouseWheel", x=110, y=130, deltaX=0, deltaY=80)
+        data = event(pipe)
+        with surface(sock, data, 5):
+            if i:
+                samples.append(1000 * (time.monotonic() - start))
+        pipe.call("Page.screencastFrameAck", sessionId=data["sessionId"])
+    pipe.call("Page.stopScreencast")
+    pos = pipe.call("Runtime.evaluate", expression="document.querySelector('section').scrollTop")
+    assert pos["result"]["value"] == 400
+    median = statistics.median(samples)
+    print(f"Median nested wheel to frame: {median:.1f} ms")
+    assert median < 180, "Scrolling waited for the 250 ms fallback capture"
+
+
 def compare(pipe, sock):
     target = pipe.call("Target.createTarget", url="about:blank")
     pipe.session = pipe.call("Target.attachToTarget", targetId=target["targetId"], flatten=True)["sessionId"]
@@ -96,10 +125,12 @@ def compare(pipe, sock):
             latest = png(frame(pipe)).tobytes()
             assert updated[:] == latest
     print("Verified that a pending change is delivered after frame acknowledgement.")
+    check_panel_scroll(pipe, sock)
+    latest = png(frame(pipe)).tobytes()
     # Stop accepting frames while CDP remains healthy. Every failed descriptor
     # handoff must fall back to the standard PNG event in that same capture.
     sock.close()
-    assert png(frame(pipe, 5)).tobytes() == latest
+    assert png(frame(pipe, 6)).tobytes() == latest
     for pixels, reference in saved:
         assert pixels[:] == reference.tobytes()
         pixels.close()
